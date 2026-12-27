@@ -1,0 +1,192 @@
+{
+  "version": "3.1",
+  "paletteCount": 61,
+  "outlineHex": "#3B2621",
+  "styleAnchor": "top-down 3/4 view 2D pixel art game asset, chunky clearly visible square pixels, chibi 2-head-tall proportions like Soul Knight, warm handcrafted retro palette like Stardew Valley, dark warm-brown outlines (no pure black), flat cel shading with 2-3 tones per color, top-left lighting, no gradients, no blur, no anti-aliasing, no text",
+  "assets": [
+    {
+      "id": "bg_l0_camp",
+      "type": "bg",
+      "rawFile": "bg_l0_camp.png",
+      "outputFile": "bg/l0_camp.png",
+      "targetSize": [640, 360],
+      "darkenSteps": 0,
+      "referenceIds": [],
+      "notes": "L0 树下营地：暮林深绿密林紧抱，中央温暖琥珀篝火与草地木牌",
+      "prompt": "top-down 3/4 view 2D pixel art game arena background, twilight deep ancient forest base camp at the giant World Tree roots, very dense tightly packed dark forest trees, thick roots and overhanging lush foliage enclosing all four edges tightly, small cozy campfire glowing amber in upper-center edge, wooden signpost and tiny tent tucked by the roots, center mossy dirt clearing mostly open and dark low-contrast for battle readability, moody dark shaded forest atmosphere, warm retro pixel art palette like Stardew Valley, crisp square pixels, no characters, no UI, no text, 16:9"
+    },
+    {
+      "id": "bg_l1_roots",
+      "type": "bg",
+      "rawFile": "bg_l1_roots.png",
+      "outputFile": "bg/l1_roots.png",
+      "targetSize": [640, 360],
+      "darkenSteps": 0,
+      "referenceIds": ["bg_l0_camp"],
+      "notes": "L1 树根回声洞：最暗幽绿深渊，粗壮盘根几乎全封闭围合，发光蘑菇微光",
+      "prompt": "top-down 3/4 view 2D pixel art game arena background, underground hollow cavern inside massive ancient tree roots, claustrophobic tightly interwoven thick gnarled tree roots and dark earth walls completely surrounding all four edges with small dark burrows for monster spawns, very dark eerie deep-green and warm-umber forest palette, tiny glowing teal and crimson forest mushrooms tucked along the root perimeter, center flat dark dirt and flat root platform mostly empty and low-contrast for combat, moody dark atmosphere, crisp pixel art, no characters, no UI, no text, 16:9"
+    },
+    {
+      "id": "bg_l2_trunk",
+      "type": "bg",
+      "rawFile": "bg_l2_trunk.png",
+      "outputFile": "bg/l2_trunk.png",
+      "targetSize": [640, 360],
+      "darkenSteps": 0,
+      "referenceIds": ["bg_l1_roots"],
+      "notes": "L2 树干藤廊：暗郁潮湿密林青苔色调，粗壮树干墙与垂藤紧逼木栈道",
+      "prompt": "top-down 3/4 view 2D pixel art game arena background, dark weathered wooden treehouse walkway platform wrapped around a colossal ancient tree trunk, claustrophobic dense mossy branches, thick dark bark walls and heavy hanging leafy vines tightly crowding all four edges, dark damp forest shade with deep emerald and dark brown palette, tiny warm firefly specks near the edge foliage, center dark worn wooden plank arena mostly empty and low-contrast for combat readability, moody dim lighting, crisp pixel art, no characters, no UI, no text, 16:9"
+    },
+    {
+      "id": "bg_l3_canopy",
+      "type": "bg",
+      "rawFile": "bg_l3_canopy.png",
+      "outputFile": "bg/l3_canopy.png",
+      "targetSize": [640, 360],
+      "darkenSteps": 0,
+      "referenceIds": ["bg_l2_trunk"],
+      "notes": "L3 树冠叶海（重制版）：四周树木树冠比 PoC 更密集紧迫，整体压暗，斑驳微光",
+      "prompt": "top-down 3/4 view 2D pixel art game arena background, octagonal dark weathered wooden duel platform nestled deep inside a dense ancient forest canopy, VERY thick tightly packed dark green leafy boughs, gnarled branches and vine railings tightly surrounding and encroaching on all four sides (no big open bright blue sky gaps), dark moody shaded forest duel atmosphere with only a few subtle dappled golden sunbeams filtering onto the dark wood planks, center floor flat dark low-contrast worn wood planks so pixel characters pop sharply, warm retro pixel art like Stardew Valley, crisp square pixels, no characters, no UI, no text, 16:9"
+    },
+    {
+      "id": "bg_l4_cloud",
+      "type": "bg",
+      "rawFile": "bg_l4_cloud.png",
+      "outputFile": "bg/l4_cloud.png",
+      "targetSize": [640, 360],
+      "darkenSteps": 0,
+      "referenceIds": ["bg_l3_canopy"],
+      "notes": "L4 云顶：冲出树梢，古树梢尖与翻涌浓云墙环抱的高空冷蓝决斗台",
+      "prompt": "top-down 3/4 view 2D pixel art game arena background, dramatic high-altitude wooden duel platform built at the very crown of a colossal ancient tree piercing above a sea of clouds, rugged windswept tree branches and swirling dense blue-white cloud banks tightly framing all four borders like a sky colosseum, cool crisp twilight-blue sky and misty cloud palette contrasting with the dark weathered central timber floor, center arena mostly clear and low-contrast for boss battle readability, crisp retro pixel art, no characters, no UI, no text, 16:9"
+    },
+    {
+      "id": "tile_bark",
+      "type": "tile",
+      "rawFile": "tile_bark.png",
+      "outputFile": "bg/bark_tile.png",
+      "targetSize": [64, 64],
+      "darkenSteps": 1,
+      "referenceIds": [],
+      "notes": "爬藤过场用 64×64 竖向无缝古树树皮贴图",
+      "prompt": "seamless tileable 2D pixel art texture of dark ancient forest tree bark with subtle moss cracks and vertical wood grain grooves, top-down flat texture, warm dark brown and deep moss green retro pixel art palette, crisp chunky pixels, low contrast, no text, square 1:1"
+    },
+    {
+      "id": "hero_acorn_knight",
+      "type": "sprite",
+      "rawFile": "hero_acorn_knight.png",
+      "outputFile": "heroes/acorn_knight_idle0.png",
+      "targetSize": [32, 32],
+      "deriveIdle1": true,
+      "deriveHurt": true,
+      "referenceIds": [],
+      "notes": "橡果骑士（风格锚点，不画剑，身体与武器拆分）",
+      "prompt": "top-down 3/4 view 2D pixel art game sprite, single cute chibi 2-head-tall male Acorn Knight hero facing right in 3/4 front-right view, wearing a brown acorn-cap helmet with little stem on top, royal blue tunic with belt, brown leather boots, UNARMED empty hands in ready battle stance (NO sword, NO weapon), big expressive eyes, dark warm-brown outlines, chunky square pixels like Soul Knight, warm cozy Stardew Valley palette, centered ~72% frame height, flat solid pure magenta #FF00FF background, no shadow, no text"
+    },
+    {
+      "id": "hero_acorn_knight_cast",
+      "type": "sprite",
+      "rawFile": "hero_acorn_knight_cast.png",
+      "outputFile": "heroes/acorn_knight_cast.png",
+      "targetSize": [32, 32],
+      "referenceIds": ["hero_acorn_knight"],
+      "notes": "橡果骑士释放绝招关键帧：振臂高举蓄能呐喊姿态",
+      "prompt": "top-down 3/4 view 2D pixel art game sprite matching the exact same chibi Acorn Knight character (brown acorn-cap helmet with stem, royal blue tunic, brown boots, UNARMED no weapon), facing right in heroic ultimate-skill casting pose with both arms raised triumphantly upward and determined excited expression, dark warm-brown outlines, chunky pixels like Soul Knight, centered ~72% frame height, flat solid pure magenta #FF00FF background, no shadow, no magic effects, no text"
+    },
+    {
+      "id": "hero_firefly_weaver",
+      "type": "sprite",
+      "rawFile": "hero_firefly_weaver.png",
+      "outputFile": "heroes/firefly_weaver_idle0.png",
+      "targetSize": [32, 32],
+      "deriveIdle1": true,
+      "deriveHurt": true,
+      "referenceIds": ["hero_acorn_knight"],
+      "notes": "萤火织者（参考橡果骑士，紫斗篷叶兜帽，不画法杖）",
+      "prompt": "top-down 3/4 view 2D pixel art game sprite matching the exact same chibi 2-head-tall proportions and pixel style as the reference knight, single cute female Firefly Weaver mage hero facing right in 3/4 front-right view, wearing a violet-purple cloak and pointed cozy mage hood trimmed with tiny golden leaf clasp, warm peach face with large bright eyes, UNARMED empty hands ready to cast (NO staff, NO weapon), dark warm-brown outlines, chunky square pixels like Soul Knight, centered ~72% frame height, flat solid pure magenta #FF00FF background, no shadow, no text"
+    },
+    {
+      "id": "hero_firefly_weaver_cast",
+      "type": "sprite",
+      "rawFile": "hero_firefly_weaver_cast.png",
+      "outputFile": "heroes/firefly_weaver_cast.png",
+      "targetSize": [32, 32],
+      "referenceIds": ["hero_firefly_weaver"],
+      "notes": "萤火织者释放绝招关键帧：双臂微扬吟唱姿态",
+      "prompt": "top-down 3/4 view 2D pixel art game sprite matching the exact same chibi female Firefly Weaver mage character (purple cloak, pointed hood with gold leaf clasp, UNARMED no staff), facing right in dramatic spellcasting ultimate pose with arms lifted high and cloak flaring outward, bright determined expression, dark warm-brown outlines, chunky square pixels, centered ~72% frame height, flat solid pure magenta #FF00FF background, no shadow, no glowing aura, no text"
+    },
+    {
+      "id": "hero_feather_ranger",
+      "type": "sprite",
+      "rawFile": "hero_feather_ranger.png",
+      "outputFile": "heroes/feather_ranger_idle0.png",
+      "targetSize": [32, 32],
+      "deriveIdle1": true,
+      "deriveHurt": true,
+      "referenceIds": ["hero_acorn_knight"],
+      "notes": "羽叶游侠（参考橡果骑士，Rust 锈橙主色避开绿叶，不画弓）",
+      "prompt": "top-down 3/4 view 2D pixel art game sprite matching the exact same chibi 2-head-tall proportions and pixel style as the reference knight, single cute male Feather Ranger archer hero facing right in 3/4 front-right view, wearing a rust-orange scarf, warm brown leather tunic and explorer cap with a bright cream-gold feather (NO green main outfit), UNARMED empty hands in agile ready stance (NO bow, NO weapon), large confident eyes, dark warm-brown outlines, chunky square pixels like Soul Knight, centered ~72% frame height, flat solid pure magenta #FF00FF background, no shadow, no text"
+    },
+    {
+      "id": "hero_feather_ranger_cast",
+      "type": "sprite",
+      "rawFile": "hero_feather_ranger_cast.png",
+      "outputFile": "heroes/feather_ranger_cast.png",
+      "targetSize": [32, 32],
+      "referenceIds": ["hero_feather_ranger"],
+      "notes": "羽叶游侠释放绝招关键帧：前倾蓄势疾风姿态",
+      "prompt": "top-down 3/4 view 2D pixel art game sprite matching the exact same chibi male Feather Ranger character (rust-orange scarf, brown leather tunic, explorer cap with cream-gold feather, UNARMED no bow), facing right in dynamic ultimate skill pose leaning forward with scarf billowing and arms raised in signal, fierce focused eyes, dark warm-brown outlines, chunky square pixels, centered ~72% frame height, flat solid pure magenta #FF00FF background, no shadow, no text"
+    },
+    {
+      "id": "mon_parrot",
+      "type": "sprite",
+      "rawFile": "mon_parrot.png",
+      "outputFile": "monsters/parrot_idle0.png",
+      "targetSize": [24, 24],
+      "deriveIdle1": true,
+      "deriveHurt": true,
+      "deriveAttack": true,
+      "referenceIds": ["hero_acorn_knight"],
+      "notes": "复读鹦鹉（24×24，Teal 青绿色阶高饱和；攻击/呼吸/受击帧像素派生）",
+      "prompt": "top-down 3/4 view 2D pixel art game monster sprite, single cute plump chibi Repeat Parrot enemy facing right, bright teal-turquoise feathers with pale cyan belly, bright golden curved beak, big cheeky eyes, tiny feet, dark warm-brown outlines, chunky square pixels like Soul Knight, warm cozy Stardew Valley palette, centered ~72% frame height, flat solid pure magenta #FF00FF background, no shadow, no text"
+    },
+    {
+      "id": "mon_squirrel",
+      "type": "sprite",
+      "rawFile": "mon_squirrel.png",
+      "outputFile": "monsters/squirrel_idle0.png",
+      "targetSize": [24, 24],
+      "deriveIdle1": true,
+      "deriveHurt": true,
+      "deriveAttack": true,
+      "referenceIds": ["hero_acorn_knight"],
+      "notes": "抬杠松鼠（24×24，高饱和亮橙 Rust 色阶，肩扛木杠）",
+      "prompt": "top-down 3/4 view 2D pixel art game monster sprite, single cute sassy chibi Contrarian Squirrel enemy facing right, bright vivid rust-orange fur with cream belly and big fluffy curled tail, carrying a chunky pale-wood pole bar resting on its shoulder (pun on carrying a bar to argue), smug half-lidded eyes, dark warm-brown outlines, chunky square pixels like Soul Knight, centered ~72% frame height, flat solid pure magenta #FF00FF background, no shadow, no text"
+    },
+    {
+      "id": "mon_scarecrow",
+      "type": "sprite",
+      "rawFile": "mon_scarecrow.png",
+      "outputFile": "monsters/scarecrow_idle0.png",
+      "targetSize": [40, 40],
+      "deriveIdle1": true,
+      "deriveHurt": true,
+      "deriveAttack": true,
+      "referenceIds": ["hero_acorn_knight"],
+      "notes": "稻草人精英（40×40，Straw 金黄色阶）",
+      "prompt": "top-down 3/4 view 2D pixel art game elite monster sprite, single quirky chibi forest Strawman Scarecrow elite enemy facing right, stitched burlap sack head with glowing amber button eyes and smug grin, ragged golden straw tufts bursting from sleeves, tilted pointed patched straw hat, wooden cross-branch arms, dark warm-brown outlines, chunky square pixels like Soul Knight, centered ~75% frame height, flat solid pure magenta #FF00FF background, no shadow, no text"
+    },
+    {
+      "id": "mon_owl_king",
+      "type": "sprite",
+      "rawFile": "mon_owl_king.png",
+      "outputFile": "monsters/owl_king_idle0.png",
+      "targetSize": [80, 80],
+      "deriveIdle1": true,
+      "deriveHurt": true,
+      "deriveAttack": true,
+      "referenceIds": ["hero_acorn_knight"],
+      "notes": "杠精枭王 Boss（80×80，云顶主宰，学士帽+金冠+绯红披风）",
+      "prompt": "top-down 3/4 view 2D pixel art game Boss sprite, grand imposing yet charmingly sassy giant Owl King boss facing right, plump snow-white and warm-cream feathered body, wearing a royal crimson cape with golden clasp, dark academic mortarboard graduation cap topped with a small golden crown, round monocle glasses with stern raised eyebrow, perched proudly with folded wings, dark warm-brown outlines, chunky crisp pixel art like Soul Knight boss, centered ~80% frame height, flat solid pure magenta #FF00FF background, no shadow, no text"
+    }
+  ]
+}

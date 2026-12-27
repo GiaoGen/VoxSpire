@@ -1,0 +1,166 @@
+# 《言灵地牢 / 言灵之树》实施进度与变更账本（LEDGER）
+
+> **维护规则**：每次开工、完成任务、调整方案、替换美术资产或变更设计决策，均同步更新本账本。
+> **状态图例**：`[ ]` 未开始 · `[/]` 进行中 · `[x]` 已完成 · `[!]` 阻塞/待确认 · `[-]` 已取消/顺延
+
+---
+
+## 1. 全局阶段进度仪表盘
+
+| 大阶段 | 子阶段 | 名称 | 状态 | 完成度 | 备注 |
+| :--- | :---: | :--- | :---: | :---: | :--- |
+| **第一阶段** | **阶段 0** | 美术管线、密林氛围定调与动效样张 | `[x]` | 8 / 8 | **已正式签收通过！87 张正式 PNG 全部 61 色零违规，已清理临时 PoC 目录，可无缝交接阶段 1** |
+| **第一阶段** | **阶段 1** | 战斗手感与完整动作循环（L3 单层） | `[ ]` | 0 / 8 | **下一接棒目标**（请先阅读文末 §7 交接清单） |
+| 第一阶段 | 阶段 2 | 真实语音管线、Space 时缓与话题火种 | `[ ]` | 0 / 5 | 依赖阶段 1 |
+| 第一阶段 | 关口 | 🚦 手感关口（5 人真麦实测） | `[ ]` | 0 / 1 | 决定是否进入第二阶段 |
+| **第二阶段** | 阶段 3 | AI 抬杠大脑、破防与绝招演出 | `[ ]` | 0 / 6 | 依赖手感关口通过 |
+| 第二阶段 | 阶段 4 | 言灵之树多层攀登、分层色调与双模式 | `[ ]` | 0 / 7 | 依赖阶段 3 |
+| **第三阶段** | 阶段 5 | 新手引导、树下营地大厅与局外成长 | `[ ]` | 0 / 4 | 依赖阶段 4 |
+| 第三阶段 | 阶段 6 | 金句战报、性能打磨与部署上线 | `[ ]` | 0 / 4 | 最终 V1.0 发布里程碑 |
+
+---
+
+## 2. 已确认决策池（全部锁定，阶段 1+ 必须沿用）
+
+| 编号 | 涉及需求 | 问题概要 | 决策结论 | 状态 |
+| :---: | :--- | :--- | :--- | :---: |
+| **Q-01** | 需求一（朝向） | 角色和小怪朝向贴图方案 | **定案 A**：左右镜像 + 360° 独立旋转武器（元气骑士/泰拉瑞亚风） | `[x]` |
+| **Q-02** | 需求二/三/四/五（动作帧） | 呼吸、平A、绝招、怪攻、受击帧数粒度 | **定案 A**：身体与武器拆分 + 轻量关键帧（2 帧真像素呼吸 + 绝招/攻击/受击/闪白帧）+ 程序化骨架动效 | `[x]` |
+| **Q-03** | 角色尺寸与造型 | 画布高度与造型方向 | **定案 A**：英雄 32×32 / 小怪 24×24 / 精英 40×40 / Boss 80×80 | `[x]` |
+| **Q-04** | 第 3 首 BGM 与旧目录清理 | 云顶 Boss 曲与 `art-src/0x72/` 处理 | **定案 B**：暂不转第 3 首 BGM（用户后续另找森林/星露谷风曲目）；已清理 `art-src/0x72/` 并更新 `LICENSES.md` | `[x]` |
+| **Q-05** | 武器与打击感扩展（CR-006） | 三职业平 A 区分与多武器路线 | **定案**：三职业严格区分剑斩/追踪能量球+星爆/穿透射箭；采用**路线 1（三阶武器进阶进化 Lv.1→Lv.3→Lv.5）** | `[x]` |
+
+---
+
+## 3. 阶段 0 详细任务账本（8 / 8 完工签收）
+
+| 任务 ID | 任务名称 | 状态 | 目标产出 | 验收记录 |
+| :---: | :--- | :---: | :--- | :--- |
+| **S0-01** | 工程配置、61 色色板与 `Viewport` 初始化 | `[x]` | `src/game/core/{palette,Viewport}.ts`, `globals.css`, `LICENSES.md`, `package.json` | 清理 `art-src/0x72/`，补齐单测（3/3 通过），61 色无 `#000000` |
+| **S0-02** | 编写《风格圣经》与 `assets.json` | `[x]` | `art/style-bible.md`, `art/assets.json` | 锁定 16 项 AI 资产（CR-005）、密林围合与 `darkenSteps: 0`（CR-004）、身体/武器拆分规范 |
+| **S0-03** | 像素化管线 `pixelize / preview / palette-swap / check-palette` | `[x]` | `scripts/art/*.mjs`, `scripts/check-palette.mjs` | Node+sharp 管线完工：边缘泛洪抠底、3×3 去杂点、自动派生 `idle1/attack/hurt/flash`、L5+ 色板替换与全量色板校验 |
+| **S0-04** | 生成并自检 5 层密林场景图 + 树皮贴图 + L5+ 变体 | `[x]` | `public/assets/bg/*.png`（9 张） | L0–L4 + `bark_tile` + L5 晚霞/星夜/极光全部像素化并视觉自检通过（已修复 L2/树皮互换及过暗问题） |
+| **S0-05** | 生成并自检 3 位英雄 + 9 把三阶独立武器 | `[x]` | `public/assets/heroes/*.png`（15 张）、`public/assets/weapons/*.png`（9 张） | 3 英雄完整 5 帧（`idle0/idle1/cast/hurt/flash`）+ 每职业 Lv.1/Lv.3/Lv.5 三阶武器全部过检（已纠偏萤火织者 idle/cast 互换） |
+| **S0-06** | 生成并自检 4 种怪物（含攻击/呼吸/受击/闪白帧） | `[x]` | `public/assets/monsters/*.png`（20 张） | 鹦鹉(24px)/松鼠(24px)/稻草人(40px)/枭王(80px) 全 5 帧全部视觉过检，灰度三层分离度优秀 |
+| **S0-07** | 代码生成藤蔓、九宫格 UI、图标、武器与战斗特效 | `[x]` | `scripts/gen-assets.mjs`, `public/assets/{ui,fx,weapons}/*.png`（43 张） | 产出藤蔓 4、UI/卡牌/图标 13、三阶武器 9、剑气/箭矢/能量球/星爆/砸地波/法阵/护盾/问号/光圈/粒子等 21，全部零违规 |
+| **S0-08** | 构建 `/dev/style` 画廊、静态样张与肉鸽动效实验室 | `[x]` | `src/app/dev/style/{page,StyleGalleryClient}.tsx` | 已含三职业专属平A（剑斩/能量球/射箭）+ Lv.1/3/5 进化 + 肉鸽高频连击 + 移动小跑 + L3/L4 样张 + `G` 键灰度，**用户验收通过** |
+
+---
+
+## 4. 阶段 0 美术资产台账（87 张正式 PNG 全部签收）
+
+| 资产 ID | 类别 | 规格与文件数 | 当前版本 | 调色板校验 | Agent 自检 | 人工确认 | 修改备注 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| `bg_l0_camp` | 场景 | 640×360 (1) | **v1.1** | `[x]` | 2 | `[x]` | `darkenSteps: 0`，暮林紫蓝天际 + 篝火帐篷 + 密林盘根 |
+| `bg_l1_roots` | 场景 | 640×360 (1) | **v1.1** | `[x]` | 2 | `[x]` | `darkenSteps: 0`，盘根洞口与发光蘑菇纹理清晰 |
+| `bg_l2_trunk` | 场景 | 640×360 (1) | **v1.1** | `[x]` | 2 | `[x]` | 修复原图互换 + `darkenSteps: 0`，巨树主干与垂藤栈道 |
+| `bg_l3_canopy` | 场景 | 640×360 (1) | **v1.1** | `[x]` | 2 | `[x]` | `darkenSteps: 0`，密林紧迫八角木台 + 斑驳光束 |
+| `bg_l4_cloud` | 场景 | 640×360 (1) | **v1.0** | `[x]` | 1 | `[x]` | 云顶古树梢与翻涌云海擂台 |
+| `bg_l5_variants` | 色板替换 | 640×360 (3) | **v1.0** | `[x]` | 1 | `[x]` | `l5_dusk` / `l5_night` / `l5_aurora` 自动色板替换 |
+| `tile_bark` | 贴图 | 64×64 (1) | **v1.0** | `[x]` | 1 | `[x]` | 爬藤过场用竖向无缝古树皮 |
+| `hero_acorn_knight` | 英雄 | 32×32 (5) | **v1.0** | `[x]` | 1 | `[x]` | `acorn_knight_{idle0,idle1,cast,hurt,flash}.png` |
+| `hero_firefly_weaver` | 英雄 | 32×32 (5) | **v1.1** | `[x]` | 2 | `[x]` | `firefly_weaver_{idle0,idle1,cast,hurt,flash}.png`（已修互换，紫斗篷完整） |
+| `hero_feather_ranger` | 英雄 | 32×32 (5) | **v1.0** | `[x]` | 1 | `[x]` | `feather_ranger_{idle0,idle1,cast,hurt,flash}.png`（Rust 锈橙避开绿叶） |
+| `weapon_tiers` | 三阶武器 | 9 张 (每职业 Lv.1/3/5) | **v1.1** | `[x]` | 1 | `[x]` | `acorn_sword{,_lv3,_lv5}`, `firefly_staff{,_lv3,_lv5}`, `leaf_bow{,_lv3,_lv5}` |
+| `mon_parrot` | 小怪 | 24×24 (5) | **v1.0** | `[x]` | 1 | `[x]` | `parrot_{idle0,idle1,attack,hurt,flash}.png` |
+| `mon_squirrel` | 小怪 | 24×24 (5) | **v1.0** | `[x]` | 1 | `[x]` | `squirrel_{idle0,idle1,attack,hurt,flash}.png` |
+| `mon_scarecrow` | 精英 | 40×40 (5) | **v1.0** | `[x]` | 1 | `[x]` | `scarecrow_{idle0,idle1,attack,hurt,flash}.png` |
+| `mon_owl_king` | Boss | 80×80 (5) | **v1.0** | `[x]` | 1 | `[x]` | `owl_king_{idle0,idle1,attack,hurt,flash}.png`（绯红披风完整） |
+| `ui_and_fx_pack` | 代码生成 | 34 张 (UI 13 + FX/藤蔓 21) | **v1.2** | `[x]` | 1 | `[x]` | 含九宫格气泡/面板、5 卡牌图标、藤蔓 4 件、剑气/箭矢/能量球/星爆/砸地波/护盾/法阵/问号/光圈/阴影/粒子 |
+
+---
+
+## 5. 阶段 1–6 里程碑清单（概览索引）
+
+### 第一阶段（续）
+- [ ] **S1-01** `GameEngine` 主循环、事件总线、UI 快照
+- [ ] **S1-02** `LayerStage`（L3 多边形、刷怪点、光源、粒子、`P` 键）
+- [ ] **S1-03** `AutoMoveSystem` + 需求一朝向优先级状态机
+- [ ] **S1-04** `density.ts` 密度公式 v2 + Vitest 单元测试
+- [ ] **S1-05** 双层伤害（声波弹 + 字弹防溢出）+ 需求三/CR-006（三职业专属平A：剑斩 / 追踪能量球+星爆 / 穿透箭 + 武器 Lv.1/3/5 进化）
+- [ ] **S1-06** 需求二（呼吸待机 + Q弹移动小跑）+ 需求四（鹦鹉/松鼠/稻草人攻击动作与特效）
+- [ ] **S1-07** 需求五（英雄/小怪受击、无敌闪烁、言灵护体、阵亡爆散）
+- [ ] **S1-08** `LightingSystem`（L3 遮罩与光圈）、`AudioSynth`、`DebugVoiceBar`、`F3` 面板
+- [ ] **S2-01** AudioWorklet + 自适应底噪 VAD + Onset + 回声防护
+- [ ] **S2-02** `/api/stt`（SenseVoice 标签清洗、BYOK、限流、无 Key 降级）
+- [ ] **S2-03** `BgmPlayer` 播放与说话压低音量
+- [ ] **S2-04** Space 时缓状态机 + 需求三（屏息咏唱蓄力姿态与爆发动作）
+- [ ] **S2-05** `BattleHUD` 基础版 + 话题火种 + 权限引导 + 试玩日志导出
+- [ ] **GATE-1** 🚦 手感关口（5 人真麦实测 + 每分钟藤蔓能量采集）
+
+### 第二阶段
+- [ ] **S3-01** `AIProvider` + Zod + Prompts + 限流 + `fallbacks.ts` 静态库
+- [ ] **S3-02** `/api/analyze` 服务端后处理 + 前端防并发/丢弃过期
+- [ ] **S3-03** `BubbleLayer` + 双通道破防 + 需求五（嘴硬格挡 + 破防眩晕摇晃）
+- [ ] **S3-04** Wow 映射 + 卡槽 + 需求三（3 大招 + Buff 专属起手与全屏演出）
+- [ ] **S3-05** `/api/topic-prep`（`topic` + `guardian` 双模式）
+- [ ] **S3-06** 30 条标注语料 Wow 校准（精确率 ≥ 70%）
+- [ ] **S4-01** `RunDirector` 状态机、计时暂停与高度计
+- [ ] **S4-02** `VineSystem`、藤蔓生长开花与 3s `ClimbCutscene`
+- [ ] **S4-03** L1–L5+ 配置 + 需求六（分层明暗色调体系 + 战局动态微调）
+- [ ] **S4-04** 三选一升级（`picking` 念卡名 + 10 张卡池）
+- [ ] **S4-05** 论战攀登 + 需求四/五（杠精枭王俯冲/召唤/展盾/破盾眩晕动作）
+- [ ] **S4-06** 自由攀登（时长、能量表、云顶守卫、`TimeUpPanel`）
+- [ ] **S4-07** 难度曲线与 L1–L3 / L4+ BGM 切换
+
+### 第三阶段
+- [ ] **S5-01** L0 树下营地 6 步新手教学房 `TutorialDirector`
+- [ ] **S5-02** `LobbyView`（暮林篝火营地、选角待机呼吸/平A预览、模式/议题/测麦）
+- [ ] **S5-03** 铁匠铺 Lv.1–5 数值与三阶武器视觉进化（CR-006）
+- [ ] **S5-04** `SettingsModal` + `useMetaStore` 持久化
+- [ ] **S6-01** `/api/summary` + `SummaryView` 金句战报页
+- [ ] **S6-02** `exportPoster.ts` 像素锐利 `1080×1440` 海报导出
+- [ ] **S6-03** 10 分钟稳定性压测、多视口与错误边界
+- [ ] **S6-04** `Dockerfile`、Vercel 说明、`README.md` 与 `LICENSES.md` 终检
+
+---
+
+## 6. 变更记录（Change Log）
+
+| 变更编号 | 日期 | 触发来源 | 变更内容摘要 | 影响阶段 |
+| :---: | :--- | :--- | :--- | :--- |
+| **CR-001** | 2026-12-26 | 用户需求 | 建立 `doc/execution/` 三阶段执行文档包与账本；纳入 6 项美术/动作/氛围核心要求：① 角色与小怪多位置朝向；② 静止呼吸感；③ 平A与绝招动作分别设计；④ 小怪攻击动作；⑤ 受击动作反馈；⑥ 密林树木更密集紧迫、整体更暗且分阶段明暗色调递进。明确 L3 正式场景需重制。 | 阶段 0、1、2、3、4、5 |
+| **CR-002** | 2026-12-26 | 用户确认 | 锁定阶段 0 四项决策：Q-01 选 A（左右镜像 + 360° 独立旋转武器）；Q-02 选 A（身体与武器拆分 + 轻量关键帧：2 帧真像素呼吸 + 绝招/攻击/受击关键帧 + 程序化动效）；Q-03 选 A（英雄 32×32 / 小怪 24×24 / 精英 40×40 / Boss 80×80）；Q-04 选 B（暂不转第 3 首 BGM，清理 `art-src/0x72/` 并更新 `LICENSES.md`）。 | 阶段 0、1、3、4 |
+| **CR-003** | 2026-12-26 | 外部配额阻塞 | 内置 `image-generator` 触发 HTTP 429 后，成功转由 Gemini 网页端完成全部 16 张原图生成并存入 `art-src/raw/`，全部经 `scripts/art/pixelize.mjs` 像素化并通过视觉自检。 | 阶段 0 |
+| **CR-004** | 2026-12-26 | 用户反馈 | 修复 L0–L3 场景因“暗调 Prompt + `darkenSteps` + 运行时遮罩”导致三重压暗的问题；所有场景图 `darkenSteps` 统一设为 `0`，层次明暗完全由运行时 `LightingSystem` 遮罩精准控制。 | 阶段 0、1、4 |
+| **CR-005** | 2026-12-26 | 用户确认（方案 A） | 独立小武器改由 `gen-assets.mjs` 代码精绘；4 只怪物仅需 AI 生成基础本体，其 `attack` 前倾打击帧连同 `idle1/hurt/flash` 由 `pixelize.mjs` 像素级自动派生。 | 阶段 0、1 |
+| **CR-006** | 2026-12-27 | 用户反馈 | 确立三职业严格区分攻击形态（骑士挥剑斩击 / 法师追踪能量球+星爆 / 游侠拉弓穿透箭，禁止复用小蓝球）并强化肉鸽高频打击感与特效；采用「路线 1：武器三阶进阶进化（Lv.1→Lv.3→Lv.5）」补齐 6 把进阶武器与 7 套战斗特效贴图，在 `/dev/style` 验收通过。 | 阶段 0、1、5 |
+| **CR-007** | 2026-12-27 | 用户签收 | 用户验收通过阶段 0；清理临时目录 `public/assets/poc/`，最终保留 **87 张正式 PNG**（`check-palette` 零违规），整理 §7 阶段 1 交接清单。 | 阶段 0 → 阶段 1 |
+| **CR-008** | 2026-12-27 | 用户定名 | 正式启用新项目名 **《言灵之树（VoxSpire）》**（原暂定名「言灵地牢 / VoxDungeon」），已同步页面标题并推送至 `https://github.com/GiaoGen/VoxSpire`。 | 全局 |
+
+---
+
+## 7. 阶段 0 → 阶段 1 交接清单（Stage 1 Handoff Brief）
+
+给即将接棒的 **阶段 1 实施 Agent**，开工前请先阅读以下要点（结合 [01_phase1_art_and_core_combat.md](./01_phase1_art_and_core_combat.md) 与 [04_art_and_animation_spec.md](./04_art_and_animation_spec.md)）：
+
+### 7.1 已就绪可直接复用的核心代码与资源
+- **调色板与层级明暗配置**：`src/game/core/palette.ts`（导出 `FOREST_PALETTE`、`OUTLINE_HEX`、`LAYER_ATMOSPHERES` 等；已配单测 `src/game/core/__tests__/stage0.test.ts`）。
+- **整数缩放视口工具**：`src/game/core/Viewport.ts`（`LOGICAL_WIDTH = 640`, `LOGICAL_HEIGHT = 360`, `computeIntegerViewport`, `applyViewportCssVar`）。
+- **像素字体与样式**：`src/app/globals.css` 已注册 `FusionPixel12` / `FusionPixel8`（位于 `public/fonts/`），页面底色为 `#141A16`。
+- **动作手感参考实现**：`src/app/dev/style/StyleGalleryClient.tsx` 已验证三职业武器挂载偏移、正反手挥剑、贝塞尔追踪法球+星爆、穿透羽箭+金箭、Q 弹小跑、受击闪白/击退/顿帧/震屏参数，可直接迁移到 PixiJS `CombatSystem` / `FxSystem` / `Player` / `Monster`。
+- **音频素材**：`public/audio/bgm_lobby.ogg`、`public/audio/bgm_battle.ogg` 已就绪（按 CR-002 暂不生成 `bgm_boss.ogg`）。
+
+### 7.2 全部 87 张正式像素资产命名约定（`public/assets/`）
+- **背景（9 张）**：`bg/{l0_camp,l1_roots,l2_trunk,l3_canopy,l4_cloud,l5_dusk,l5_night,l5_aurora,bark_tile}.png`
+- **英雄（3 × 5 = 15 张，32×32，锚点 `0.5, 0.95`，默认朝右）**：
+  - `heroes/{acorn_knight,firefly_weaver,feather_ranger}_{idle0,idle1,cast,hurt,flash}.png`
+- **三阶武器（3 × 3 = 9 张，默认朝右，独立 360° 旋转）**：
+  - `weapons/acorn_sword{,_lv3,_lv5}.png`
+  - `weapons/firefly_staff{,_lv3,_lv5}.png`
+  - `weapons/leaf_bow{,_lv3,_lv5}.png`
+- **怪物（4 × 5 = 20 张，锚点 `0.5, 0.95`，默认朝右）**：
+  - `monsters/{parrot,squirrel,scarecrow,owl_king}_{idle0,idle1,attack,hurt,flash}.png`
+- **UI（13 张）**：`ui/{bubble_9slice,panel_9slice,icon_heart,icon_heart_empty,icon_coin,icon_mic,icon_pause,icon_settings,card_meteor,card_storm,card_frost,card_charge,card_speechless}.png`
+- **特效与藤蔓（21 张）**：`fx/{vine_stem,vine_leaf,vine_bud,vine_bloom,slash_arc,slash_crit,slash_lv5,arrow_leaf,arrow_gold,orb_firefly,orb_star,starburst_fx,shockwave_slam,shield_ripple,ult_rune_ring,stun_question,light_halo_4step,voice_bolt,particle_firefly,particle_leaf,foot_shadow}.png`
+
+### 7.3 阶段 1 开发与验证注意事项
+1. **严格遵守设计红线**：
+   - PixiJS v8 必须设置 `TextureStyle.defaultOptions.scaleMode = 'nearest'`、`antialias: false`、`roundPixels: true`、`resolution: 1`；
+   - 游戏循环纯 TS、禁止依赖 React Hook、UI 快照 ≤15Hz 进 Zustand、全部计时乘 `effectiveDt`；
+   - **三职业平 A 形态严格区分**（骑士挥剑斩击、法师追踪能量球+星爆、游侠穿透羽箭，**绝不复用小蓝球**），支持在调试条中切换武器进化阶（Lv.1 / Lv.3 / Lv.5）预览效果；
+   - `public/assets/` 下如新增任何代码生成 PNG，必须通过 `scripts/gen-assets.mjs` 与 `npm run assets`（`check-palette` 零违规）。
+2. **构建验证说明**：
+   - 常规命令：`npm run assets && npm run typecheck && npm run lint && npm run test`；
+   - 在受限沙盒环境下，Next.js 16 默认 Turbopack 会因 `127.0.0.1` loopback IPC 被拦截报 `EPERM`，请使用 **`npx next build --webpack`** 进行生产构建验收（本地无沙盒直接 `npm run build` 亦可）。
+3. **交接纪律**：阶段 1 每完成一个子任务（`S1-01` ~ `S1-08`），请及时回写本账本进度与变更记录。
