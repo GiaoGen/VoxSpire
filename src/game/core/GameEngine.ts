@@ -10,8 +10,10 @@ import type {
   GuardianPrepResponse,
   TopicPrepResponse,
 } from '@/ai/schemas';
+import { WOW_REWARD_MAP } from '@/config/cards';
 import {
   getLayerConfigForFloor,
+  L0_CAMP_LAYER,
   L1_ROOTS_LAYER,
   polygonCenter,
 } from '@/config/layers';
@@ -33,7 +35,9 @@ import type {
   MonsterBubble,
   PlaytestReport,
   RunPhase,
+  RunResultPayload,
   RunStartOptions,
+  UltimateCard,
   WeaponTier,
   WowType,
 } from '@/game/core/types';
@@ -44,13 +48,21 @@ import { LayerStage } from '@/game/map/LayerStage';
 import { AiQueueSystem } from '@/game/systems/AiQueueSystem';
 import { AutoMoveSystem } from '@/game/systems/AutoMoveSystem';
 import { BubbleLayer } from '@/game/systems/BubbleLayer';
-import { CombatSystem } from '@/game/systems/CombatSystem';
+import {
+  clampWeaponLevel,
+  CombatSystem,
+  weaponTierFromLevel,
+} from '@/game/systems/CombatSystem';
 import { FxSystem } from '@/game/systems/FxSystem';
 import { LightingSystem } from '@/game/systems/LightingSystem';
 import { RunDirector } from '@/game/systems/RunDirector';
 import { SpawnSystem } from '@/game/systems/SpawnSystem';
 import { TargetingSystem } from '@/game/systems/TargetingSystem';
 import { Telemetry } from '@/game/systems/Telemetry';
+import {
+  TUTORIAL_SHORT_VINE_TARGET,
+  TutorialDirector,
+} from '@/game/systems/TutorialDirector';
 import { UpgradeSystem } from '@/game/systems/UpgradeSystem';
 import { VineSystem } from '@/game/systems/VineSystem';
 import { WowSystem } from '@/game/systems/WowSystem';
@@ -69,9 +81,20 @@ import type {
 export interface GameEngineInitOptions {
   heroId?: HeroId;
   weaponTier?: WeaponTier;
+  weaponLevel?: number;
   locale?: LocaleCode;
   rendererPreference?: 'webgl' | 'canvas';
+  bgmVolume?: number;
+  sfxVolume?: number;
+  autoCastCards?: boolean;
+  isTutorial?: boolean;
+  initialRunOpts?: RunStartOptions;
+  onRunFinished?: (result: RunResultPayload) => void;
+  onTutorialFinished?: () => void;
 }
+
+const BGM_LOBBY_URL = '/audio/bgm_lobby.ogg';
+const BGM_BATTLE_URL = '/audio/bgm_battle.ogg';
 
 interface TopicPrepApiEnvelope<T> {
   ok?: boolean;
@@ -152,15 +175,30 @@ export class GameEngine implements GameEngineHandle {
   private fx: FxSystem | null = null;
   private combat: CombatSystem | null = null;
 
-  // Stage 4 core systems
+  // Stage 4/5 core systems
   private readonly runDirector = new RunDirector();
   private readonly vineSystem = new VineSystem();
   private readonly upgradeSystem = new UpgradeSystem();
+  private readonly tutorial = new TutorialDirector();
   private currentLayerConfig: LayerConfig = L1_ROOTS_LAYER;
   private topicPrep: TopicPrepResponse | null = null;
   private guardianQuestion: GuardianPrepResponse | null = null;
   private recentPlayerUtterances: string[] = [];
   private runSeq = 0;
+  private wowHighlightUid = 0;
+
+  // Stage 5/6 lifecycle callbacks & tutorial climb state
+  private readonly initialAutoCastCards: boolean;
+  private readonly initialIsTutorial: boolean;
+  private readonly initialRunOpts?: RunStartOptions;
+  private readonly onRunFinished?: (result: RunResultPayload) => void;
+  private readonly onTutorialFinished?: () => void;
+  private runFinishedNotified = false;
+  private tutorialFinishedNotified = false;
+  private tutorialClimbing = false;
+  private tutorialClimbTimer = 0;
+  private tutorialMeteorDelayTimer = 0;
+  private settledEarly = false;
 
   private activeVoice: VoiceProvider | null = null;
   private mockVoice: MockTextVoiceProvider | null = null;
@@ -179,8 +217,11 @@ export class GameEngine implements GameEngineHandle {
 
   private heroId: HeroId;
   private weaponTier: WeaponTier;
+  private weaponLevel: number;
   private locale: LocaleCode;
   private readonly rendererPreference: 'webgl' | 'canvas';
+  private bgmVolume: number;
+  private sfxVolume: number;
 
   private ready = false;
   private destroyed = false;
@@ -226,6 +267,18 @@ export class GameEngine implements GameEngineHandle {
     }
   };
 
+  private readonly handleVisibilityChange = (): void => {
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'visible'
+    ) {
+      this.audio?.unlock();
+      if (!this.bgmMuted) {
+        this.bgm?.unlockAndPlay();
+      }
+    }
+  };
+
   constructor(
     container: HTMLElement,
     onSnapshot: (s: EngineSnapshot) => void,
@@ -234,9 +287,28 @@ export class GameEngine implements GameEngineHandle {
     this.container = container;
     this.onSnapshot = onSnapshot;
     this.heroId = initialOpts?.heroId ?? 'acorn_knight';
-    this.weaponTier = initialOpts?.weaponTier ?? 1;
+    if (initialOpts?.weaponLevel !== undefined) {
+      this.weaponLevel = clampWeaponLevel(initialOpts.weaponLevel);
+      this.weaponTier = weaponTierFromLevel(this.weaponLevel);
+    } else {
+      this.weaponTier = initialOpts?.weaponTier ?? 1;
+      this.weaponLevel = clampWeaponLevel(this.weaponTier);
+    }
     this.locale = initialOpts?.locale ?? 'zh-CN';
     this.rendererPreference = initialOpts?.rendererPreference ?? 'canvas';
+    this.bgmVolume =
+      initialOpts?.bgmVolume !== undefined
+        ? Math.max(0, Math.min(1, initialOpts.bgmVolume))
+        : 1.0;
+    this.sfxVolume =
+      initialOpts?.sfxVolume !== undefined
+        ? Math.max(0, Math.min(1, initialOpts.sfxVolume))
+        : 1.0;
+    this.initialAutoCastCards = Boolean(initialOpts?.autoCastCards);
+    this.initialIsTutorial = Boolean(initialOpts?.isTutorial);
+    this.initialRunOpts = initialOpts?.initialRunOpts;
+    this.onRunFinished = initialOpts?.onRunFinished;
+    this.onTutorialFinished = initialOpts?.onTutorialFinished;
   }
 
   async init(): Promise<void> {
@@ -304,10 +376,12 @@ export class GameEngine implements GameEngineHandle {
     this.bus = new GameEventBus();
     this.telemetry = new Telemetry();
 
-    // Wire loud SFX -> VAD echo protection hook
+    // Wire loud SFX -> VAD echo protection hook & initial audio volumes
     this.audio.setOnLoudSound(() => {
       this.activeVoice?.notifyLoudAudio?.();
     });
+    this.audio.setVolume(this.sfxVolume);
+    this.bgm.setVolume(this.bgmVolume);
     this.bgm.setMuted(this.bgmMuted);
 
     // Stage 4: Default boot into L1 Roots World Tree climb
@@ -344,6 +418,7 @@ export class GameEngine implements GameEngineHandle {
     stage.overlayLayer.addChild(bubbleLayer.container);
 
     const wowSystem = new WowSystem();
+    wowSystem.setAutoCastCards(this.initialAutoCastCards);
     const aiQueue = new AiQueueSystem();
     aiQueue.setByokConfig(this.byokConfig);
 
@@ -389,6 +464,15 @@ export class GameEngine implements GameEngineHandle {
           }
         },
         onHeroDied: () => {
+          if (this.tutorial.isActive()) {
+            // Hero cannot fail in L0 tutorial; softly revive with 35 HP
+            if (this.player) {
+              this.player.dead = false;
+              this.player.hp = Math.max(35, Math.round(this.player.maxHp * 0.35));
+            }
+            this.pushSnapshotNow();
+            return;
+          }
           if (this.focusState !== 'NORMAL') {
             this.releaseSpaceFocus();
           }
@@ -398,6 +482,7 @@ export class GameEngine implements GameEngineHandle {
           this.lighting?.setBossShieldPressure(false);
           this.lighting?.setFinalCountdownPulse(false, 0);
           this.pushSnapshotNow();
+          this.notifyRunFinishedOnce();
         },
         onWowStrike: (quote, wowType) => {
           this.wowBannerText = quote;
@@ -406,7 +491,37 @@ export class GameEngine implements GameEngineHandle {
           this.pushSnapshotNow();
         },
         onDefenseBreak: () => {
+          if (this.tutorial.isActive()) {
+            const adv = this.tutorial.onDefenseBreak();
+            if (adv.stepAdvanced) {
+              this.drainTutorialSpawnRequests();
+            }
+          }
           this.pushSnapshotNow();
+        },
+        onMonsterKilled: (monster) => {
+          if (this.tutorial.isActive() && monster.kind === 'parrot') {
+            const adv = this.tutorial.onParrotKilled();
+            this.syncVineVisual(this.tutorial.getShortVineProgress());
+            if (adv.stepAdvanced) {
+              this.audio?.playBuffChime();
+              this.lighting?.triggerGoldFlash(0.35);
+              this.drainTutorialSpawnRequests();
+            }
+            this.pushSnapshotNow();
+          }
+        },
+        onWordBulletHit: () => {
+          if (this.tutorial.isActive() && this.tutorial.getStep() === 3) {
+            const adv = this.tutorial.addShortVineEnergy(1);
+            this.syncVineVisual(this.tutorial.getShortVineProgress());
+            if (adv.stepAdvanced) {
+              this.audio?.playVineBloom();
+              this.lighting?.triggerGoldFlash(0.4);
+              this.drainTutorialSpawnRequests();
+              this.pushSnapshotNow();
+            }
+          }
         },
         onRefillInspiration: () => {
           const mods = this.upgradeSystem.getModifiers();
@@ -459,6 +574,7 @@ export class GameEngine implements GameEngineHandle {
       },
     });
 
+    combat.setWeaponLevel(this.weaponLevel);
     this.autoMove = autoMove;
     this.targeting = targeting;
     this.spawner = spawner;
@@ -475,7 +591,7 @@ export class GameEngine implements GameEngineHandle {
       return;
     }
 
-    // Unlock Web Audio + BGM on first user interaction
+    // Unlock Web Audio + BGM on first user interaction & recover on tab visibility return
     this.container.addEventListener('pointerdown', this.handleUserGesture, {
       passive: true,
     });
@@ -484,15 +600,31 @@ export class GameEngine implements GameEngineHandle {
         passive: true,
       });
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener(
+        'visibilitychange',
+        this.handleVisibilityChange
+      );
+    }
 
     this.ready = true;
 
-    // Boot directly into a fresh L1 Free Climb (5 min) run!
-    this.startNewRun({
-      mode: 'free',
-      freeDurationSec: 300,
-      startFloor: 1,
-    });
+    // Boot into L0 Tutorial, configured RunStartOptions, or default L1 Free Climb (5 min)
+    if (this.initialIsTutorial || this.initialRunOpts?.isTutorial) {
+      this.startTutorial({
+        heroId: this.initialRunOpts?.heroId ?? this.heroId,
+        weaponLevel: this.initialRunOpts?.weaponLevel ?? this.weaponLevel,
+        locale: this.initialRunOpts?.locale ?? this.locale,
+      });
+    } else if (this.initialRunOpts) {
+      this.startNewRun(this.initialRunOpts);
+    } else {
+      this.startNewRun({
+        mode: 'free',
+        freeDurationSec: 300,
+        startFloor: 1,
+      });
+    }
 
     app.ticker.add(this.tick);
   }
@@ -542,6 +674,11 @@ export class GameEngine implements GameEngineHandle {
     justFilled: boolean;
     crossedHalfway: boolean;
   }): void {
+    if (this.tutorial.isActive()) {
+      this.syncVineVisual(this.tutorial.getShortVineProgress());
+      return;
+    }
+
     this.syncVineVisual(info.progress);
 
     if (
@@ -647,6 +784,9 @@ export class GameEngine implements GameEngineHandle {
         );
       }
       this.activeVoice?.setMode('paused_focus');
+      this.pushSnapshotNow();
+      this.notifyRunFinishedOnce();
+      return;
     } else if (phase === 'TIME_UP') {
       this.onEnterTimeUp();
     } else if (phase === 'VINE_READY') {
@@ -919,6 +1059,9 @@ export class GameEngine implements GameEngineHandle {
   }
 
   private isCombatVoiceActivePhase(): boolean {
+    if (this.tutorial.isActive()) {
+      return !this.tutorialClimbing;
+    }
     const phase = this.runDirector.phase;
     return (
       phase === 'COMBAT' ||
@@ -972,6 +1115,11 @@ export class GameEngine implements GameEngineHandle {
   private onMonsterSpawned(monster: Monster): void {
     this.stage?.entityLayer.addChild(monster.container);
 
+    // Keep L0 tutorial visually focused on scripted bubbles only
+    if (this.tutorial.isActive()) {
+      return;
+    }
+
     // 30% chance on newly spawned parrot to attach a fun non-stubborn repeat bubble
     if (
       monster.kind === 'parrot' &&
@@ -1008,6 +1156,17 @@ export class GameEngine implements GameEngineHandle {
       locale: this.locale,
       heroId: this.player.heroId,
       elapsedSec: this.elapsedSec,
+    });
+
+    // Record Stage 6 Wow highlight for SummaryView & 1080x1440 Poster export
+    const cleanQuote =
+      opts.quoteSnippet.trim() || this.lastSubtitle.trim().slice(0, 22);
+    this.combat.recordWowHighlight({
+      id: `wow_${++this.wowHighlightUid}`,
+      wowType: opts.wowType,
+      quoteSnippet: cleanQuote,
+      fullText: this.lastSubtitle.trim() || cleanQuote,
+      score: opts.score,
     });
 
     // Stage 4: Wow grants +15 (+25 legendary) vine energy!
@@ -1110,6 +1269,37 @@ export class GameEngine implements GameEngineHandle {
   private handleIncomingUtterance(utterance: UtteranceResult): void {
     this.clearSparkAndSilence();
     this.lastSubtitle = utterance.text;
+
+    // L0 Tutorial utterance routing (100% deterministic, zero AI dependency)
+    if (this.tutorial.isActive()) {
+      if (this.tutorialClimbing || this.tutorialMeteorDelayTimer > 0) {
+        this.pushSnapshotNow();
+        return;
+      }
+      const result = this.combat?.handleUtterance(utterance, this.monsters);
+      if (result) {
+        const step = this.tutorial.getStep();
+        const bulletCount = result.density.isValid
+          ? result.density.bulletCount
+          : 0;
+        const energyForTutorial =
+          step === 3 && result.density.isValid
+            ? Math.max(result.vineEnergyGained, bulletCount * 2)
+            : 0;
+        const adv = this.tutorial.onUtteranceBullets(
+          bulletCount,
+          energyForTutorial
+        );
+        this.syncVineVisual(this.tutorial.getShortVineProgress());
+        if (adv.stepAdvanced) {
+          this.audio?.playBuffChime();
+          this.lighting?.triggerGoldFlash(0.38);
+          this.drainTutorialSpawnRequests();
+        }
+      }
+      this.pushSnapshotNow();
+      return;
+    }
 
     const phase = this.runDirector.phase;
 
@@ -1297,6 +1487,12 @@ export class GameEngine implements GameEngineHandle {
         this.wowBannerText = null;
         this.wowBannerType = null;
       }
+    }
+
+    // L0 Campfire Tutorial loop (steps 1..6 + 3s ClimbCutscene exit)
+    if (this.tutorial.isActive()) {
+      this.tickTutorial(rawDt);
+      return;
     }
 
     const phase = this.runDirector.phase;
@@ -1675,6 +1871,285 @@ export class GameEngine implements GameEngineHandle {
     }
   };
 
+  private notifyRunFinishedOnce(): void {
+    if (this.runFinishedNotified || this.tutorial.isActive()) return;
+    const phase = this.runDirector.phase;
+    if (phase !== 'VICTORY' && phase !== 'DEATH') return;
+    this.runFinishedNotified = true;
+    this.onRunFinished?.(this.getRunResultPayload());
+  }
+
+  private notifyTutorialFinishedOnce(): void {
+    if (this.tutorialFinishedNotified) return;
+    this.tutorialFinishedNotified = true;
+    this.onTutorialFinished?.();
+  }
+
+  private startTutorialClimbCutscene(): void {
+    if (this.tutorialClimbing || !this.tutorial.isActive()) return;
+    if (
+      this.focusState === 'FOCUS_PAUSED' ||
+      this.focusState === 'FOCUS_CHARGING'
+    ) {
+      this.releaseSpaceFocus();
+    }
+    this.tutorialClimbing = true;
+    this.tutorialClimbTimer = ENGINE_CONSTANTS.CLIMB_CUTSCENE_SEC;
+    this.clearArenaMonstersAndProjectiles();
+    this.activeVoice?.setMode('paused_focus');
+    this.climbCutscene?.start(
+      this.heroId,
+      0,
+      1,
+      L1_ROOTS_LAYER.name
+    );
+    this.pushSnapshotNow();
+  }
+
+  private drainTutorialSpawnRequests(): void {
+    if (!this.spawner || !this.combat) return;
+
+    let req = this.tutorial.getPendingSpawnRequest();
+    while (req !== null) {
+      if (req.kind === 'parrots') {
+        for (let i = 0; i < req.count; i++) {
+          this.spawner.spawnMonster(
+            'parrot',
+            this.monsters,
+            (m) => this.onMonsterSpawned(m),
+            { hpMult: req.hpMult, preferredSpawnIdx: i }
+          );
+        }
+      } else if (req.kind === 'rebuttal_squirrel') {
+        // Clear stray parrots so the arguing squirrel is the clear focal point of Step 5
+        for (let i = this.monsters.length - 1; i >= 0; i--) {
+          const m = this.monsters[i];
+          if (m.kind !== 'squirrel') {
+            m.clearBubble();
+            m.destroy();
+            this.monsters.splice(i, 1);
+          }
+        }
+        const bubbleText =
+          this.locale === 'en-US' ? req.bubbleTextEn : req.bubbleTextZh;
+        const bubble = this.combat.createBubble({
+          kind: 'rebuttal',
+          text: bubbleText,
+          counterKeywords: req.counterKeywords,
+          stubborn: true,
+          tone: 'sassy',
+        });
+        this.spawner.spawnMonster(
+          'squirrel',
+          this.monsters,
+          (m) => this.onMonsterSpawned(m),
+          { initialBubble: bubble, hpMult: req.hpMult, preferredSpawnIdx: 1 }
+        );
+      } else if (req.kind === 'grant_meteor_card' && this.wowSystem) {
+        const spec = WOW_REWARD_MAP.ANALOGY;
+        const isEn = this.locale === 'en-US';
+        const quote = isEn ? req.quoteSnippetEn : req.quoteSnippetZh;
+        const card: UltimateCard = {
+          id: `tutorial_meteor_${this.runSeq}`,
+          kind: 'meteor',
+          wowType: 'ANALOGY',
+          name: isEn ? spec.nameEn : spec.name,
+          badge: isEn ? spec.badgeEn : spec.badge,
+          quoteSnippet: quote,
+          iconPath: spec.iconPath,
+          legendary: false,
+          createdAtSec: this.elapsedSec,
+        };
+        this.wowSystem.cards.length = 0;
+        this.wowSystem.cards.push(card);
+        this.wowBannerText = isEn
+          ? `${card.badge} "${quote}" → ${card.name}`
+          : `${card.badge}「${quote}」→ ${card.name}`;
+        this.wowBannerType = 'ANALOGY';
+        this.wowBannerTimer = 2.6;
+        this.audio?.playBuffChime();
+        this.lighting?.triggerGoldFlash(0.5);
+      }
+
+      req = this.tutorial.getPendingSpawnRequest();
+    }
+  }
+
+  private tickTutorial(rawDt: number): void {
+    if (
+      !this.player ||
+      !this.autoMove ||
+      !this.targeting ||
+      !this.spawner ||
+      !this.combat ||
+      !this.fx ||
+      !this.stage ||
+      !this.lighting ||
+      !this.telemetry
+    ) {
+      return;
+    }
+
+    // 1. 3s ClimbCutscene after casting Step 6 Logic Meteor
+    if (this.tutorialClimbing) {
+      this.timeScale = 0;
+      this.stage.root.position.set(0, 0);
+      this.climbCutscene?.update(rawDt);
+      this.tutorialClimbTimer -= rawDt;
+      if (this.tutorialClimbTimer <= 0) {
+        this.climbCutscene?.stop();
+        this.tutorialClimbing = false;
+        this.tutorial.stop();
+        this.notifyTutorialFinishedOnce();
+        this.pushSnapshotNow();
+        return;
+      }
+
+      this.telemetry.recordFrame(rawDt, 0);
+      this.snapshotTimer += rawDt;
+      if (this.snapshotTimer >= ENGINE_CONSTANTS.UI_SNAPSHOT_INTERVAL_SEC) {
+        this.snapshotTimer = 0;
+        this.pushSnapshotNow();
+      }
+      return;
+    }
+
+    // Brief celebration pause after Step 6 Logic Meteor strike before launching 3s ClimbCutscene
+    if (this.tutorialMeteorDelayTimer > 0) {
+      this.tutorialMeteorDelayTimer -= rawDt;
+      if (this.tutorialMeteorDelayTimer <= 0) {
+        this.tutorialMeteorDelayTimer = 0;
+        this.startTutorialClimbCutscene();
+        return;
+      }
+    }
+
+    // 2. Space Focus Slow-Mo handling & Step 4 cumulative 1.0s check
+    const mods = this.upgradeSystem.getModifiers();
+    if (
+      this.focusState === 'FOCUS_PAUSED' ||
+      this.focusState === 'FOCUS_CHARGING'
+    ) {
+      this.inspirationSec = Math.max(0, this.inspirationSec - rawDt);
+      if (this.tutorial.getStep() === 4) {
+        const adv = this.tutorial.onFocusHoldTick(rawDt);
+        if (adv.stepAdvanced) {
+          this.audio?.playBuffChime();
+          this.lighting.triggerGoldFlash(0.42);
+          this.drainTutorialSpawnRequests();
+          this.pushSnapshotNow();
+        }
+      }
+      if (this.inspirationSec <= 0) {
+        this.releaseSpaceFocus();
+      }
+    } else {
+      // Keep inspiration topped up gently so player always has focus gauge ready for Step 4
+      this.inspirationSec = Math.min(
+        mods.maxInspirationSec,
+        this.inspirationSec + rawDt * 1.4
+      );
+    }
+
+    // 3. Time scale & camera shake
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
+      this.timeScale = 0.06;
+    } else if (
+      this.focusState === 'FOCUS_PAUSED' ||
+      this.focusState === 'FOCUS_CHARGING'
+    ) {
+      this.timeScale = ENGINE_CONSTANTS.FOCUS_TIME_SCALE;
+    } else {
+      this.timeScale = 1.0;
+    }
+
+    const effectiveDt = rawDt * this.timeScale;
+    this.animTimeSec += effectiveDt;
+    this.elapsedSec += effectiveDt;
+
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
+      this.shakeSeed += rawDt * 95;
+      const decay = Math.min(1, this.shakeTimer / 0.14);
+      const sx = Math.round(
+        Math.sin(this.shakeSeed * 1.1) * this.shakePower * decay
+      );
+      const sy = Math.round(
+        Math.cos(this.shakeSeed * 1.37) * this.shakePower * 0.75 * decay
+      );
+      this.stage.root.position.set(sx, sy);
+      if (this.shakeTimer <= 0) {
+        this.shakePower = 0;
+        this.stage.root.position.set(0, 0);
+      }
+    }
+
+    // 4. Keep tutorial training targets populated & vine synced
+    let aliveParrots = 0;
+    let aliveRebuttalSquirrels = 0;
+    for (let i = 0; i < this.monsters.length; i++) {
+      const m = this.monsters[i];
+      if (!m.isAlive()) continue;
+      if (m.kind === 'parrot') aliveParrots += 1;
+      if (m.kind === 'squirrel' && m.bubble !== null) {
+        aliveRebuttalSquirrels += 1;
+      }
+    }
+    this.tutorial.replenishTargetsIfNeeded(
+      aliveParrots,
+      aliveRebuttalSquirrels
+    );
+    this.drainTutorialSpawnRequests();
+    this.syncVineVisual(this.tutorial.getShortVineProgress());
+
+    // Keep hero safely alive throughout tutorial
+    if (this.player.hp < 25) {
+      this.player.hp = 25;
+    }
+
+    // 5. Movement, combat, FX, stage & lighting
+    this.autoMove.update(effectiveDt, this.player, this.monsters);
+    const nearest = this.targeting.findNearestMonster(
+      this.player.x,
+      this.player.y,
+      this.monsters
+    );
+    this.player.updateFacingAndAim(
+      nearest ? { x: nearest.x, y: nearest.y } : null,
+      this.player.vx,
+      this.player.vy,
+      effectiveDt
+    );
+    this.player.update(effectiveDt, this.animTimeSec, (dx, dy) => {
+      this.fx?.spawnFootDust(dx, dy);
+    });
+
+    this.combat.update(effectiveDt, this.monsters);
+    this.fx.update(effectiveDt);
+    this.stage.update(effectiveDt, this.animTimeSec);
+    this.lighting.update(
+      effectiveDt,
+      this.player.x,
+      this.player.y - 12,
+      this.player.speaking,
+      this.activeVoice?.getLevel() ?? 0,
+      this.animTimeSec,
+      rawDt
+    );
+
+    this.frameCounter += 1;
+    if (this.frameCounter === 12 && this.app) {
+      this.sampleCenterPixelDiagnostic();
+    }
+    this.telemetry.recordFrame(rawDt, effectiveDt);
+    this.snapshotTimer += rawDt;
+    if (this.snapshotTimer >= ENGINE_CONSTANTS.UI_SNAPSHOT_INTERVAL_SEC) {
+      this.snapshotTimer = 0;
+      this.pushSnapshotNow();
+    }
+  }
+
   private pushSnapshotNow(): void {
     if (this.destroyed || !this.player || !this.combat || !this.telemetry) {
       return;
@@ -1713,8 +2188,15 @@ export class GameEngine implements GameEngineHandle {
     }
 
     const activeBoss = this.findActiveBoss();
-    const vineProgress = this.vineSystem.getProgress();
-    const runPhase = this.runDirector.phase;
+    const isTutorialActive = this.tutorial.isActive();
+    const vineProgress = isTutorialActive
+      ? this.tutorial.getShortVineProgress()
+      : this.vineSystem.getProgress();
+    const runPhase: RunPhase = isTutorialActive
+      ? this.tutorialClimbing
+        ? 'CLIMB'
+        : 'COMBAT'
+      : this.runDirector.phase;
 
     const telemetrySnap = this.telemetry.buildSnapshot({
       monsterCount: this.monsters.length,
@@ -1737,6 +2219,7 @@ export class GameEngine implements GameEngineHandle {
       ready: this.ready,
       heroId: this.player.heroId,
       weaponTier: this.player.weaponTier,
+      weaponLevel: this.weaponLevel,
       locale: this.locale,
       hp: this.player.hp,
       maxHp: this.player.maxHp,
@@ -1758,7 +2241,7 @@ export class GameEngine implements GameEngineHandle {
       chargeUnlocked: mods.chargeUnlocked,
       chargeElapsedSec: Number(this.chargeElapsedSec.toFixed(2)),
       maxChargeSec: mods.chargeMaxSec,
-      activeSpark: this.activeSpark,
+      activeSpark: isTutorialActive ? null : this.activeSpark,
       bgmMuted: this.bgmMuted,
       cards: this.wowSystem?.getCardsSnapshot() ?? [],
       autoCastCards: this.wowSystem?.autoCastCards ?? false,
@@ -1775,32 +2258,44 @@ export class GameEngine implements GameEngineHandle {
       topicId: this.runDirector.topicId,
       topicTitle: this.runDirector.topicTitle,
       runPhase,
-      floor: this.runDirector.floor,
+      floor: isTutorialActive ? 0 : this.runDirector.floor,
       layerId: this.currentLayerConfig.id,
       layerName: this.currentLayerConfig.name,
       layerIntroTitle:
-        runPhase === 'LAYER_INTRO'
+        !isTutorialActive && runPhase === 'LAYER_INTRO'
           ? this.runDirector.getLayerTitle(
               this.runDirector.floor,
               this.currentLayerConfig.name
             )
           : null,
-      altitudeMeters: this.runDirector.getAltitudeMeters(vineProgress),
+      altitudeMeters: isTutorialActive
+        ? 0
+        : this.runDirector.getAltitudeMeters(vineProgress),
       vineProgress: Number(vineProgress.toFixed(3)),
-      vineEnergy: this.vineSystem.getEnergy(),
-      vineEnergyRequired: this.vineSystem.getEnergyRequired(),
-      elitesRemaining: this.vineSystem.getElitesRemaining(),
-      elitesTotal: this.vineSystem.getElitesTotal(),
-      elitesShaken: this.vineSystem.isElitesShaken(),
+      vineEnergy: isTutorialActive
+        ? this.tutorial.getShortVineEnergy()
+        : this.vineSystem.getEnergy(),
+      vineEnergyRequired: isTutorialActive
+        ? TUTORIAL_SHORT_VINE_TARGET
+        : this.vineSystem.getEnergyRequired(),
+      elitesRemaining: isTutorialActive ? 0 : this.vineSystem.getElitesRemaining(),
+      elitesTotal: isTutorialActive ? 0 : this.vineSystem.getElitesTotal(),
+      elitesShaken: isTutorialActive ? false : this.vineSystem.isElitesShaken(),
       freeDurationSec: this.runDirector.freeDurationSec,
-      remainingTimeSec:
-        this.runDirector.remainingTimeSec !== null
+      remainingTimeSec: isTutorialActive
+        ? null
+        : this.runDirector.remainingTimeSec !== null
           ? Math.ceil(this.runDirector.remainingTimeSec)
           : null,
-      isFinalCountdown: this.runDirector.isFinalCountdown,
-      upgradeChoices: this.upgradeSystem.getCurrentChoices(),
+      isFinalCountdown: isTutorialActive
+        ? false
+        : this.runDirector.isFinalCountdown,
+      upgradeChoices: isTutorialActive
+        ? []
+        : this.upgradeSystem.getCurrentChoices(),
       ownedUpgrades: this.upgradeSystem.getOwnedSnapshot(),
-      boss: activeBoss?.getBossSnapshot() ?? null,
+      boss: isTutorialActive ? null : (activeBoss?.getBossSnapshot() ?? null),
+      tutorial: this.tutorial.getSnapshot(this.locale),
       dead: this.player.dead,
       elapsedSec: this.elapsedSec,
       lastSubtitle: this.lastSubtitle,
@@ -1846,19 +2341,153 @@ export class GameEngine implements GameEngineHandle {
 
   // --- Public GameEngineHandle methods ---
 
-  startNewRun(opts: RunStartOptions): void {
+  startTutorial(opts?: {
+    heroId?: HeroId;
+    weaponLevel?: number;
+    locale?: LocaleCode;
+  }): void {
     if (this.destroyed || !this.player || !this.combat || !this.stage) return;
 
     this.runSeq += 1;
     this.audio?.unlock();
 
+    if (opts?.heroId && opts.heroId !== this.heroId) {
+      this.heroId = opts.heroId;
+      this.player.setHero(opts.heroId);
+    }
+    if (opts?.weaponLevel !== undefined) {
+      this.weaponLevel = clampWeaponLevel(opts.weaponLevel);
+      this.weaponTier = weaponTierFromLevel(this.weaponLevel);
+      this.player.setWeaponTier(this.weaponTier);
+      this.combat.setWeaponLevel(this.weaponLevel);
+    }
+    if (opts?.locale && opts.locale !== this.locale) {
+      this.locale = opts.locale;
+      this.combat.setLocale(opts.locale);
+    }
+
+    this.runFinishedNotified = false;
+    this.tutorialFinishedNotified = false;
+    this.tutorialClimbing = false;
+    this.tutorialClimbTimer = 0;
+    this.tutorialMeteorDelayTimer = 0;
+    this.settledEarly = false;
+
+    this.focusState = 'NORMAL';
+    this.bossReadSlowTimer = 0;
+    this.chargeElapsedSec = 0;
+    this.chargeParticleTimer = 0;
+    this.chargeTickTimer = 0;
+    this.lighting?.setFocusSlowMo(false);
+    this.lighting?.setBossShieldPressure(false);
+    this.lighting?.setFinalCountdownPulse(false, 0);
+    this.bgm?.setFocusLowpass(false);
+    this.bgm?.setBossIntensity(false);
+    this.audio?.setFocusLowpass(false);
+    this.climbCutscene?.stop();
+
+    this.upgradeSystem.reset();
+    this.inspirationSec = this.upgradeSystem.getModifiers().maxInspirationSec;
+
+    this.clearArenaMonstersAndProjectiles();
+    this.combat.reset();
+    this.combat.setMode('free');
+    this.wowSystem?.reset();
+    this.aiQueue?.reset();
+    this.fx?.clear();
+    this.telemetry?.reset();
+
+    this.elapsedSec = 0;
+    this.hitStopTimer = 0;
+    this.deathSlowMoTimer = 0;
+    this.timeScale = 1.0;
+    this.shakeTimer = 0;
+    this.shakePower = 0;
+    this.stage.root.position.set(0, 0);
+    this.silenceTimerSec = 0;
+    this.activeSpark = null;
+    this.lastSubtitle = '';
+    this.wowBannerText = null;
+    this.wowBannerType = null;
+    this.wowBannerTimer = 0;
+
+    // Switch stage, lighting, and auto-move to L0 Campfire layer
+    this.currentLayerConfig = L0_CAMP_LAYER;
+    this.stage.switchLayer(L0_CAMP_LAYER);
+    this.lighting?.setLayerConfig(L0_CAMP_LAYER);
+    this.autoMove?.setWalkPolygon(L0_CAMP_LAYER.walkPolygon);
+    this.spawner?.setLayer(L0_CAMP_LAYER, 1);
+    this.stage.vine.resetProgress();
+
+    const center = polygonCenter(L0_CAMP_LAYER.walkPolygon);
+    this.player.reset(center.x, center.y);
+
+    // Switch BGM to cozy campfire lobby track
+    this.bgm?.switchTrack(BGM_LOBBY_URL);
+
+    // Start 6-step TutorialDirector and spawn Step 1 targets
+    this.tutorial.start();
+    this.drainTutorialSpawnRequests();
+    this.activeVoice?.setMode('active');
+    this.pushSnapshotNow();
+  }
+
+  skipTutorial(): void {
+    if (this.destroyed) return;
+    if (
+      this.focusState === 'FOCUS_PAUSED' ||
+      this.focusState === 'FOCUS_CHARGING'
+    ) {
+      this.releaseSpaceFocus();
+    }
+    this.tutorialClimbing = false;
+    this.tutorialClimbTimer = 0;
+    this.tutorialMeteorDelayTimer = 0;
+    this.climbCutscene?.stop();
+    this.tutorial.stop();
+    this.notifyTutorialFinishedOnce();
+    this.pushSnapshotNow();
+  }
+
+  startNewRun(opts: RunStartOptions): void {
+    if (this.destroyed || !this.player || !this.combat || !this.stage) return;
+
+    if (opts.isTutorial) {
+      this.startTutorial({
+        heroId: opts.heroId,
+        weaponLevel: opts.weaponLevel,
+        locale: opts.locale,
+      });
+      return;
+    }
+
+    this.runSeq += 1;
+    this.audio?.unlock();
+
+    // Exit any active tutorial state cleanly
+    this.tutorial.stop();
+    this.tutorialClimbing = false;
+    this.tutorialClimbTimer = 0;
+    this.tutorialMeteorDelayTimer = 0;
+    this.runFinishedNotified = false;
+    this.settledEarly = false;
+
     if (opts.heroId && opts.heroId !== this.heroId) {
       this.heroId = opts.heroId;
       this.player.setHero(opts.heroId);
     }
-    if (opts.weaponTier && opts.weaponTier !== this.weaponTier) {
+    if (opts.weaponLevel !== undefined) {
+      this.weaponLevel = clampWeaponLevel(opts.weaponLevel);
+      this.weaponTier = weaponTierFromLevel(this.weaponLevel);
+      this.player.setWeaponTier(this.weaponTier);
+      this.combat.setWeaponLevel(this.weaponLevel);
+    } else if (opts.weaponTier && opts.weaponTier !== this.weaponTier) {
       this.weaponTier = opts.weaponTier;
+      this.weaponLevel = clampWeaponLevel(opts.weaponTier);
       this.player.setWeaponTier(opts.weaponTier);
+      this.combat.setWeaponLevel(this.weaponLevel);
+    } else {
+      this.combat.setWeaponLevel(this.weaponLevel);
     }
     if (opts.locale && opts.locale !== this.locale) {
       this.locale = opts.locale;
@@ -1870,13 +2499,15 @@ export class GameEngine implements GameEngineHandle {
     const startFloor = Math.max(1, Math.floor(opts.startFloor ?? 1));
     const topicId = opts.topicId ?? 'sweet_vs_salty_tofu';
     const topicDef = getTopicById(topicId);
+    const customTitle = opts.customTopicTitle?.trim();
     const topicTitle =
       mode === 'topic'
-        ? topicDef
-          ? this.locale === 'en-US'
-            ? topicDef.titleEn
-            : topicDef.titleZh
-          : topicId
+        ? customTitle ||
+          (topicDef
+            ? this.locale === 'en-US'
+              ? topicDef.titleEn
+              : topicDef.titleZh
+            : topicId)
         : '';
 
     // Reset focus, cutscene, and per-run systems
@@ -1932,6 +2563,7 @@ export class GameEngine implements GameEngineHandle {
       this.topicPrep = null;
     }
 
+    this.bgm?.switchTrack(BGM_BATTLE_URL);
     this.enterFloor(startFloor, { resetPlayerHp: true });
     this.pushSnapshotNow();
   }
@@ -1975,8 +2607,12 @@ export class GameEngine implements GameEngineHandle {
     const nextPhase = this.runDirector.phase as RunPhase;
 
     if (action === 'settle') {
+      this.settledEarly = false;
       this.audio?.playVineBloom();
       this.activeVoice?.setMode('paused_focus');
+      this.pushSnapshotNow();
+      this.notifyRunFinishedOnce();
+      return;
     } else {
       this.audio?.playBuffChime();
       this.activeVoice?.setMode('active');
@@ -2010,17 +2646,23 @@ export class GameEngine implements GameEngineHandle {
 
   settleRunNow(): void {
     if (this.destroyed || !this.ready) return;
+    if (this.tutorial.isActive()) {
+      this.skipTutorial();
+      return;
+    }
     if (
       this.focusState === 'FOCUS_PAUSED' ||
       this.focusState === 'FOCUS_CHARGING'
     ) {
       this.releaseSpaceFocus();
     }
+    this.settledEarly = true;
     this.climbCutscene?.stop();
     this.runDirector.settleNow();
     this.audio?.playVineBloom();
     this.activeVoice?.setMode('paused_focus');
     this.pushSnapshotNow();
+    this.notifyRunFinishedOnce();
   }
 
   debugJumpFloor(floor: number): void {
@@ -2081,7 +2723,9 @@ export class GameEngine implements GameEngineHandle {
 
   setWeaponTier(tier: WeaponTier): void {
     this.weaponTier = tier;
+    this.weaponLevel = clampWeaponLevel(tier);
     this.player?.setWeaponTier(tier);
+    this.combat?.setWeaponLevel(this.weaponLevel);
     this.pushSnapshotNow();
   }
 
@@ -2243,6 +2887,50 @@ export class GameEngine implements GameEngineHandle {
     this.pushSnapshotNow();
   }
 
+  setVolumes(bgmVolume: number, sfxVolume: number): void {
+    this.bgmVolume = Math.max(
+      0,
+      Math.min(1, Number.isFinite(bgmVolume) ? bgmVolume : 1)
+    );
+    this.sfxVolume = Math.max(
+      0,
+      Math.min(1, Number.isFinite(sfxVolume) ? sfxVolume : 1)
+    );
+    this.bgm?.setVolume(this.bgmVolume);
+    this.audio?.setVolume(this.sfxVolume);
+  }
+
+  getRunResultPayload(): RunResultPayload {
+    const vineProgress = this.vineSystem.getProgress();
+    return {
+      id: `run_${Date.now()}_${this.runSeq}`,
+      finishedAt: new Date().toISOString(),
+      mode: this.runDirector.mode,
+      locale: this.locale,
+      heroId: this.heroId,
+      weaponLevel: this.weaponLevel,
+      topicId: this.runDirector.topicId,
+      topicTitle: this.runDirector.topicTitle,
+      victory: this.runDirector.phase === 'VICTORY',
+      settledEarly: this.settledEarly,
+      maxFloor: this.runDirector.floor,
+      maxLayerId: this.currentLayerConfig.id,
+      maxLayerName: this.currentLayerConfig.name,
+      altitudeMeters: this.runDirector.getAltitudeMeters(vineProgress),
+      durationSec: Math.round(this.elapsedSec),
+      kills: this.combat?.kills ?? 0,
+      defenseBreaks: this.combat?.defenseBreaks ?? 0,
+      wowCount: this.wowSystem?.wowCount ?? 0,
+      coinsEarned: this.combat?.collectedCoins ?? 0,
+      maxSingleUtteranceBullets:
+        this.combat?.getMaxSingleUtteranceBullets() ?? 0,
+      avgNoveltyRatio: this.combat?.getAvgNoveltyRatio() ?? 0,
+      ownedUpgrades: this.upgradeSystem.getOwnedSnapshot(),
+      wowHighlights: this.combat?.getWowHighlights() ?? [],
+      utterances: this.combat?.getUtteranceLogShort() ?? [],
+    };
+  }
+
   setAutoCastCards(enabled: boolean): void {
     this.wowSystem?.setAutoCastCards(enabled);
     this.pushSnapshotNow();
@@ -2268,6 +2956,23 @@ export class GameEngine implements GameEngineHandle {
       this.bgm?.unlockAndPlay();
     }
     this.combat.executeUltimateCard(card, this.monsters);
+
+    if (this.tutorial.isActive()) {
+      const castRes = this.tutorial.onCardCast();
+      if (castRes.shouldStartClimb) {
+        this.audio?.playVineBloom();
+        this.fx?.spawnSparks(
+          this.player.x,
+          this.player.y - 18,
+          ['#FFD166', '#FFF8E7', '#E07A8E', '#B5CF6A'],
+          28,
+          1.45
+        );
+        // Brief celebration moment so player sees Logic Meteor smash before 3s ClimbCutscene
+        this.tutorialMeteorDelayTimer = 0.55;
+      }
+    }
+
     this.pushSnapshotNow();
   }
 
@@ -2464,6 +3169,12 @@ export class GameEngine implements GameEngineHandle {
     this.container.removeEventListener('pointerdown', this.handleUserGesture);
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.handleUserGesture);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener(
+        'visibilitychange',
+        this.handleVisibilityChange
+      );
     }
 
     this.audio?.setOnLoudSound(null);

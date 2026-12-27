@@ -24,6 +24,7 @@ export class AudioSynth {
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
+  private volume = 1.0;
   private speaking = false;
   private focusActive = false;
   private onLoudSound: (() => void) | null = null;
@@ -33,22 +34,34 @@ export class AudioSynth {
   unlock(): void {
     try {
       const ctx = this.ensureContext();
-      if (ctx && ctx.state === 'suspended') {
+      if (ctx && ctx.state !== 'running') {
         void ctx.resume().catch(() => {});
       }
+      this.applyMasterGain();
     } catch {
       // Ignore unavailable audio environments gracefully
     }
   }
 
+  setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+    this.applyMasterGain();
+  }
+
+  getVolume(): number {
+    return this.volume;
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
+    this.applyMasterGain();
+  }
+
+  private applyMasterGain(): void {
     try {
       if (this.masterGain && this.ctx) {
-        this.masterGain.gain.setValueAtTime(
-          muted ? 0 : MASTER_UNMUTED_GAIN,
-          this.ctx.currentTime
-        );
+        const target = this.muted ? 0 : MASTER_UNMUTED_GAIN * this.volume;
+        this.masterGain.gain.setValueAtTime(target, this.ctx.currentTime);
       }
     } catch {
       // No-op
@@ -1198,7 +1211,10 @@ export class AudioSynth {
     );
 
     const master = ctx.createGain();
-    master.gain.setValueAtTime(this.muted ? 0 : MASTER_UNMUTED_GAIN, now);
+    master.gain.setValueAtTime(
+      this.muted ? 0 : MASTER_UNMUTED_GAIN * this.volume,
+      now
+    );
 
     lowpass.connect(duck);
     duck.connect(master);
@@ -1212,11 +1228,11 @@ export class AudioSynth {
   }
 
   private getReadyContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || this.volume <= 0) return null;
     try {
       const ctx = this.ensureContext();
       if (!ctx) return null;
-      if (ctx.state === 'suspended') {
+      if (ctx.state !== 'running') {
         void ctx.resume().catch(() => {});
       }
       if (ctx.state !== 'running') return null;
@@ -1227,7 +1243,7 @@ export class AudioSynth {
   }
 
   private canTrigger(channel: string, minGapMs: number): boolean {
-    if (this.muted) return false;
+    if (this.muted || this.volume <= 0) return false;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const prev = this.lastPlayedMs.get(channel) ?? -Infinity;
     if (now - prev < minGapMs) return false;

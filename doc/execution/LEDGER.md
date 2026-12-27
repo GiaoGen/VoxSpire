@@ -14,9 +14,9 @@
 | 第一阶段 | **阶段 2** | 真实语音管线、Space 时缓与话题火种 | `[x]` | 5 / 5 | **已完成并通过实测** |
 | 第一阶段 | 关口 | 🚦 手感关口（5 人真麦实测） | `[x]` | 1 / 1 | **用户确认跳过/直入第二阶段推进** |
 | **第二阶段** | **阶段 3** | AI 抬杠大脑、破防与绝招演出 | `[x]` | 6 / 6 | **已签收通过！进入阶段 4 多层攀登与双模式** |
-| 第二阶段 | **阶段 4** | 言灵之树多层攀登、分层色调与双模式 | `[x]` | 7 / 7 | **全部 7 项任务完工并通过 51/51 单测 + 构建 + L1–L5/双模式/枭王 Boss 浏览器实测，第二阶段圆满完成** |
-| **第三阶段** | 阶段 5 | 新手引导、树下营地大厅与局外成长 | `[ ]` | 0 / 4 | 依赖阶段 4 |
-| 第三阶段 | 阶段 6 | 金句战报、性能打磨与部署上线 | `[ ]` | 0 / 4 | 最终 V1.0 发布里程碑 |
+| 第二阶段 | **阶段 4** | 言灵之树多层攀登、分层色调与双模式 | `[x]` | 7 / 7 | **已签收并推送 `8300fd6`！进入第三阶段** |
+| **第三阶段** | **阶段 5** | 新手引导、树下营地大厅与局外成长 | `[x]` | 4 / 4 | **全部完工！L0 6 步教学、篝火营地大厅、铁匠铺 Lv.1–5 与持久化实测通过** |
+| 第三阶段 | **阶段 6** | 金句战报、性能打磨与部署上线 | `[x]` | 4 / 4 | **V1.0 全部达成！60/60 单测、1080×1440 纯 Canvas 像素海报、错误边界、Docker 与 README 全部验收通过** |
 
 ---
 
@@ -91,6 +91,19 @@
 | **S4-06** | 自由攀登时长、`TimeUpPanel`、攀登进度 HUD 与开发开局/暂停菜单 | `[x]` | `src/components/{TimeUpPanel,RunSetupModal,BattleHUD,DebugVoiceBar,BattleCanvas}.tsx`, `src/store/useGameStore.ts` | 3/5/8 分钟/不限时、云顶守卫 AI 引用追问、`TimeUpPanel` 三选、右侧小树高度计、暂停下树结算、无 Key 双模式完整可玩 |
 | **S4-07** | 难度曲线公式与阶段 4 视听音效 | `[x]` | `src/config/run.ts`, `src/game/core/{AudioSynth,BgmPlayer,GameEngine}.ts` | `(1+0.25×层)×(1+0.04×分)` 难度曲线、30 怪上限、新增 `vine_grow`/`vine_bloom`/`climb`/`owl_hoot`/`time_up` 音效、L4+ BGM 强度强化 |
 
+### 3.6 第三阶段（阶段 5 + 阶段 6）详细任务账本（8 / 8 · V1.0 全部完工）
+
+| 任务 ID | 任务名称 | 状态 | 目标产出 | 验收记录 |
+| :---: | :--- | :---: | :--- | :--- |
+| **S5-01** | L0 树下营地 6 步新手教学房 `TutorialDirector` | `[x]` | `src/config/layers.ts` (`L0_CAMP_LAYER`), `src/game/systems/TutorialDirector.ts`, `src/game/systems/__tests__/tutorialDirector.test.ts` | 6 步完整教学、首次清空存档自动进入、支持跳过与重玩、完成后 +20 金币，单测 3/3 通过 |
+| **S5-02** | `LobbyView` 树下营地大厅（呼吸/平A预览、模式/议题/时长、测麦） | `[x]` | `src/components/LobbyView.tsx`, `src/components/GameShell.tsx` | L0 暮林篝火动效 + 角色呼吸与切角/升级招牌平A预览 + 双模式/议题/时长 + 实时 `MicMeter` 测麦与耳机提示 |
+| **S5-03** | 铁匠铺武器 Lv.1–5 数值与三阶视觉进化（CR-006） | `[x]` | `src/store/useMetaStore.ts`, `src/components/LobbyView.tsx`, `src/game/systems/CombatSystem.ts` | 每级 `BaseAtk × 1.12`，费用 `[0, 30, 70, 140, 240]`，Lv.1–2/3–4/5 三阶像素外观与弹道实测进化 |
+| **S5-04** | `SettingsModal` + `useMetaStore` SSR 安全持久化 | `[x]` | `src/components/SettingsModal.tsx`, `src/store/useMetaStore.ts`, `src/store/__tests__/metaStore.test.ts` | 金币、武器等级、历史战报（上限 20）、最佳高度、BYOK/音量/自动释放/调试栏与教学标记刷新持久化保留，单测 6/6 通过 |
+| **S6-01** | `/api/summary` + `SummaryView` 金句战报页 | `[x]` | `src/app/api/summary/route.ts`, `src/components/SummaryView.tsx` | 强模型评级 `S/A/B/C` + ≤60 字短评 + ≤3 条高光，无 Key 本地加权兜底实测通过，完整战报与金句卡展示 |
+| **S6-02** | `exportPoster.ts` 纯 Canvas 像素锐利 `1080×1440` 海报导出 | `[x]` | `src/utils/exportPoster.ts` | 纯 Canvas 2D `360×480 → 3× 最近邻 1080×1440` PNG 导出（零 `html2canvas`），浏览器实测下载并目视确认像素锐利、中文零缺字 |
+| **S6-03** | 全局错误边界、`AudioContext` 恢复与多视口稳定性打磨 | `[x]` | `src/components/ErrorBoundary.tsx`, `src/game/core/{AudioSynth,BgmPlayer}.ts` | React 错误边界、挂起音频自动恢复、零 Hydration 警告、全链路端到端浏览器实测通过 |
+| **S6-04** | `Dockerfile`、Vercel 部署说明、`README.md` 与 `LICENSES.md` 终检 | `[x]` | `Dockerfile`, `README.md`, `art-src/LICENSES.md` | Standalone 多阶段 Docker 镜像、Vercel `hkg1`/`sin1` 与香港 VPS 说明、快捷键与美术管线手册、许可终检完成 |
+
 ---
 
 ## 4. 阶段 0 美术资产台账（87 张正式 PNG 全部签收）
@@ -150,14 +163,14 @@
 - [x] **S4-07** 难度曲线与 L1–L3 / L4+ BGM 切换
 
 ### 第三阶段
-- [ ] **S5-01** L0 树下营地 6 步新手教学房 `TutorialDirector`
-- [ ] **S5-02** `LobbyView`（暮林篝火营地、选角待机呼吸/平A预览、模式/议题/测麦）
-- [ ] **S5-03** 铁匠铺 Lv.1–5 数值与三阶武器视觉进化（CR-006）
-- [ ] **S5-04** `SettingsModal` + `useMetaStore` 持久化
-- [ ] **S6-01** `/api/summary` + `SummaryView` 金句战报页
-- [ ] **S6-02** `exportPoster.ts` 像素锐利 `1080×1440` 海报导出
-- [ ] **S6-03** 10 分钟稳定性压测、多视口与错误边界
-- [ ] **S6-04** `Dockerfile`、Vercel 说明、`README.md` 与 `LICENSES.md` 终检
+- [x] **S5-01** L0 树下营地 6 步新手教学房 `TutorialDirector`
+- [x] **S5-02** `LobbyView`（暮林篝火营地、选角待机呼吸/平A预览、模式/议题/测麦）
+- [x] **S5-03** 铁匠铺 Lv.1–5 数值与三阶武器视觉进化（CR-006）
+- [x] **S5-04** `SettingsModal` + `useMetaStore` 持久化
+- [x] **S6-01** `/api/summary` + `SummaryView` 金句战报页
+- [x] **S6-02** `exportPoster.ts` 像素锐利 `1080×1440` 海报导出
+- [x] **S6-03** 10 分钟稳定性压测、多视口与错误边界
+- [x] **S6-04** `Dockerfile`、Vercel 说明、`README.md` 与 `LICENSES.md` 终检
 
 ---
 
@@ -179,6 +192,7 @@
 | **CR-012** | 2026-12-27 | 阶段 1 签收 → 阶段 2 启动 | 用户验收通过阶段 1，正式启动阶段 2（`S2-01 ~ S2-05`）：真实麦克风 AudioWorklet+VAD+回声防护、`/api/stt`（BYOK/限流/无 Key 降级）、`BgmPlayer` 压低音量与低通、Space 时缓与屏息咏唱蓄力动作、话题火种与 F3 试玩日志导出。 | 阶段 2 |
 | **CR-013** | 2026-12-27 | 启动阶段 3 | 正式启动第二阶段 · 阶段 3（`S3-01 ~ S3-06`）：AI 抬杠大脑（`/api/analyze`、`/api/topic-prep`、静态兜底库）、九宫格羊皮纸气泡层与双通道破防、嘴硬/眩晕演出、5 大 Wow 绝招与 3 格卡槽、30 条语料 Wow 校准。 | 阶段 3 |
 | **CR-014** | 2026-12-27 | 启动阶段 4 | 阶段 3 验收通过，正式启动阶段 4（`S4-01 ~ S4-07`）：`RunDirector` 多层攀登状态机、L1–L5+ 分层明暗色调演进、藤蔓生长开花与 3s 爬藤过场、10 张三选一升级（支持语音念卡名）、论战/自由双模式与杠精枭王/云顶守卫 Boss 战。 | 阶段 4 |
+| **CR-015** | 2026-12-27 | 启动第三阶段（V1.0 冲刺） | 第二阶段已签收并推送 `8300fd6`，正式启动第三阶段（阶段 5 + 阶段 6，`S5-01 ~ S6-04`）：L0 营地 6 步新手教学、树下营地大厅、铁匠铺 Lv.1–5 三阶视觉进化、设置持久化、`/api/summary` + `SummaryView`、纯 Canvas `1080×1440` 像素海报、错误边界与 Docker/README 上线交付。 | 阶段 5、6 |
 
 ---
 

@@ -39,57 +39,87 @@ export class BgmPlayer {
     Promise<AudioBuffer | null>
   >();
 
+  private desiredUrl: string = DEFAULT_BGM_URL;
   private activeUrl: string | null = null;
   private pendingUrl: string | null = null;
   private playGeneration = 0;
   private muted = false;
+  private volume = 1.0;
   private speaking = false;
   private focusActive = false;
   private bossIntensity = false;
   private destroyed = false;
 
-  unlockAndPlay(url = DEFAULT_BGM_URL): void {
+  unlockAndPlay(url?: string): void {
     if (this.destroyed || typeof window === 'undefined') return;
+    const targetUrl = url ?? this.desiredUrl;
+    this.desiredUrl = targetUrl;
 
     try {
       const ctx = this.ensureContext();
       if (!ctx) return;
 
-      if (ctx.state === 'suspended') {
+      if (ctx.state !== 'running') {
         void ctx.resume().catch(() => {});
       }
+      this.applyMasterGain();
 
       // Already playing or loading this exact track: never stack duplicate loops.
-      if (this.source && this.activeUrl === url) {
+      if (this.source && this.activeUrl === targetUrl) {
         return;
       }
-      if (this.pendingUrl === url) {
+      if (this.pendingUrl === targetUrl) {
         return;
       }
 
       const generation = ++this.playGeneration;
-      this.pendingUrl = url;
+      this.pendingUrl = targetUrl;
 
-      const cached = this.bufferCache.get(url);
+      const cached = this.bufferCache.get(targetUrl);
       if (cached) {
         this.pendingUrl = null;
-        this.startLoopBuffer(ctx, cached, url, generation);
+        this.startLoopBuffer(ctx, cached, targetUrl, generation);
         return;
       }
 
-      void this.loadBuffer(ctx, url).then((buffer) => {
-        if (this.pendingUrl === url) {
+      void this.loadBuffer(ctx, targetUrl).then((buffer) => {
+        if (this.pendingUrl === targetUrl) {
           this.pendingUrl = null;
         }
         if (!buffer || this.destroyed || generation !== this.playGeneration) {
           return;
         }
         if (!this.ctx || this.ctx !== ctx) return;
-        this.startLoopBuffer(ctx, buffer, url, generation);
+        this.startLoopBuffer(ctx, buffer, targetUrl, generation);
       });
     } catch {
       // Ignore unavailable audio environments gracefully
     }
+  }
+
+  /**
+   * Seamlessly switches the looping BGM track (e.g. `/audio/bgm_lobby.ogg` <-> `/audio/bgm_battle.ogg`)
+   * without ever overlapping two AudioBufferSourceNode loops.
+   */
+  switchTrack(url: string): void {
+    if (this.destroyed) return;
+    this.desiredUrl = url;
+    if (this.activeUrl === url && this.source) {
+      if (this.ctx && this.ctx.state !== 'running') {
+        void this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    this.unlockAndPlay(url);
+  }
+
+  setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+    this.applyMasterGain();
+  }
+
+  getVolume(): number {
+    return this.volume;
   }
 
   setSpeakingDuck(speaking: boolean): void {
@@ -172,13 +202,17 @@ export class BgmPlayer {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    this.applyMasterGain();
+  }
+
+  private applyMasterGain(): void {
     if (!this.masterGain || !this.ctx) return;
 
     try {
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
       this.masterGain.gain.setValueAtTime(
-        muted ? 0 : MASTER_UNMUTED_GAIN,
+        this.muted ? 0 : MASTER_UNMUTED_GAIN * this.volume,
         now
       );
     } catch {
@@ -246,7 +280,10 @@ export class BgmPlayer {
     );
 
     const master = ctx.createGain();
-    master.gain.setValueAtTime(this.muted ? 0 : MASTER_UNMUTED_GAIN, now);
+    master.gain.setValueAtTime(
+      this.muted ? 0 : MASTER_UNMUTED_GAIN * this.volume,
+      now
+    );
 
     lowpass.connect(duck);
     duck.connect(intensity);

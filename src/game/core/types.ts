@@ -16,6 +16,7 @@ export type FocusState =
 export type WowType = 'ANALOGY' | 'REBUTTAL' | 'HUMOR' | 'INSIGHT' | 'STORY';
 export type UltimateCardKind = 'meteor' | 'storm' | 'frost';
 export type GameMode = 'topic' | 'free';
+export type AppViewStage = 'lobby' | 'tutorial' | 'run' | 'summary';
 export type FreeDurationOption = 180 | 300 | 480 | 0; // 3m, 5m, 8m, 0=unlimited
 export type RunPhase =
   | 'LAYER_INTRO'
@@ -80,14 +81,70 @@ export interface BossSnapshot {
   stunned: boolean;
 }
 
+export interface TutorialStepSnapshot {
+  step: number; // 1..6
+  totalSteps: number; // 6
+  titleZh: string;
+  titleEn: string;
+  promptZh: string;
+  promptEn: string;
+  progressText: string;
+  highlightKeyword: string | null;
+  completed: boolean;
+}
+
+export interface WowHighlightItem {
+  id: string;
+  wowType: WowType;
+  quoteSnippet: string;
+  fullText: string;
+  score: number;
+}
+
+export interface RunResultPayload {
+  id: string;
+  finishedAt: string;
+  mode: GameMode;
+  locale: LocaleCode;
+  heroId: HeroId;
+  weaponLevel: number;
+  topicId: string;
+  topicTitle: string;
+  victory: boolean;
+  settledEarly: boolean;
+  maxFloor: number;
+  maxLayerId: string;
+  maxLayerName: string;
+  altitudeMeters: number;
+  durationSec: number;
+  kills: number;
+  defenseBreaks: number;
+  wowCount: number;
+  coinsEarned: number;
+  maxSingleUtteranceBullets: number;
+  avgNoveltyRatio: number;
+  ownedUpgrades: Partial<Record<UpgradeId, number>>;
+  wowHighlights: WowHighlightItem[];
+  utterances: Array<{ id: string; text: string }>;
+}
+
+export interface SummaryApiResponse {
+  grade: 'S' | 'A' | 'B' | 'C';
+  comment: string;
+  highlightIds: string[];
+}
+
 export interface RunStartOptions {
   mode: GameMode;
   topicId?: string;
+  customTopicTitle?: string;
   freeDurationSec?: FreeDurationOption;
   heroId?: HeroId;
   weaponTier?: WeaponTier;
+  weaponLevel?: number; // 1..5 blacksmith level
   locale?: LocaleCode;
   startFloor?: number;
+  isTutorial?: boolean;
 }
 
 export type BubbleKind =
@@ -285,6 +342,7 @@ export interface EngineSnapshot {
   ready: boolean;
   heroId: HeroId;
   weaponTier: WeaponTier;
+  weaponLevel: number;
   locale: LocaleCode;
   hp: number;
   maxHp: number;
@@ -335,6 +393,7 @@ export interface EngineSnapshot {
   upgradeChoices: UpgradeChoiceSnapshot[];
   ownedUpgrades: Partial<Record<UpgradeId, number>>;
   boss: BossSnapshot | null;
+  tutorial: TutorialStepSnapshot | null;
   dead: boolean;
   elapsedSec: number;
   lastSubtitle: string;
@@ -357,12 +416,16 @@ export interface GameEngineHandle {
   setSpaceFocusHold(holding: boolean): void;
   setChargeUnlocked(unlocked: boolean): void;
   setBgmMuted(muted: boolean): void;
+  setVolumes(bgmVolume: number, sfxVolume: number): void;
   setAutoCastCards(enabled: boolean): void;
   castCardSlot(index: number): void;
   dismissSttNotice(): void;
   exportPlaytestReport(): PlaytestReport;
-  /** Stage 4 run & climbing controls */
+  getRunResultPayload(): RunResultPayload;
+  /** Stage 4-5 run, tutorial & climbing controls */
   startNewRun(opts: RunStartOptions): void;
+  startTutorial(opts?: { heroId?: HeroId; weaponLevel?: number; locale?: LocaleCode }): void;
+  skipTutorial(): void;
   pickUpgrade(index: number): void;
   chooseTimeUpAction(action: 'settle' | 'extend_2m' | 'unlimited'): void;
   togglePause(): void;

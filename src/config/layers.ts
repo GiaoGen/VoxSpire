@@ -1,6 +1,46 @@
 import type { LayerConfig, Vec2 } from '@/game/core/types';
 
 /**
+ * L0 · 树下营地 (640×360 cozy campfire clearing beneath the World Tree for Tutorial).
+ */
+export const L0_CAMP_LAYER: LayerConfig = {
+  id: 'l0_camp',
+  name: 'L0 · 树下营地',
+  bgTextureKey: 'bg/l0_camp',
+  overlayHex: '#141A16',
+  overlayAlpha: 0.35,
+  walkPolygon: [
+    { x: 186, y: 150 },
+    { x: 454, y: 150 },
+    { x: 532, y: 212 },
+    { x: 516, y: 284 },
+    { x: 424, y: 310 },
+    { x: 216, y: 310 },
+    { x: 124, y: 284 },
+    { x: 108, y: 212 },
+  ],
+  spawnPoints: [
+    { x: 104, y: 178 },
+    { x: 536, y: 178 },
+    { x: 94, y: 252 },
+    { x: 546, y: 252 },
+    { x: 320, y: 326 },
+  ],
+  vineAnchor: {
+    baseX: 520,
+    baseY: 258,
+    segments: 5,
+  },
+  lightPoints: [
+    { x: 312, y: 128, radius: 84, colorHex: '#F5A84A', alpha: 0.44 },
+  ],
+  ambientParticles: 'leaves_fireflies',
+  monsterWeights: {
+    parrot: 1,
+  },
+};
+
+/**
  * L1 · 树根回声洞 (640×360 underground root cavern with glowing mushrooms).
  */
 export const L1_ROOTS_LAYER: LayerConfig = {

@@ -97,3 +97,66 @@ export const GuardianPrepResponseSchema = z.object({
 });
 
 export type GuardianPrepResponse = z.infer<typeof GuardianPrepResponseSchema>;
+
+export const SummaryWowHighlightSchema = z.object({
+  id: z.string().min(1).max(80),
+  wowType: z.enum(['ANALOGY', 'REBUTTAL', 'HUMOR', 'INSIGHT', 'STORY']),
+  quoteSnippet: z.string().max(120),
+  fullText: z.string().max(600).optional().default(''),
+  score: z.number().min(0).max(5).default(3),
+});
+
+export const SummaryUtteranceSchema = z.object({
+  id: z.string().min(1).max(80),
+  text: z.string().max(600),
+});
+
+const MAX_SUMMARY_UTTERANCES_CHARS = 3000;
+
+function capUtterancesToBudget(
+  items: Array<{ id: string; text: string }>
+): Array<{ id: string; text: string }> {
+  const result: Array<{ id: string; text: string }> = [];
+  let remaining = MAX_SUMMARY_UTTERANCES_CHARS;
+  for (const item of items) {
+    if (remaining <= 0) break;
+    const trimmed = item.text.trim();
+    if (!trimmed) continue;
+    const text =
+      trimmed.length <= remaining ? trimmed : trimmed.slice(0, remaining);
+    result.push({ id: item.id, text });
+    remaining -= text.length;
+  }
+  return result;
+}
+
+export const SummaryRequestSchema = z.object({
+  mode: z.enum(['topic', 'free']).default('free'),
+  locale: z.enum(['zh-CN', 'en-US']).default('zh-CN'),
+  heroId: z
+    .enum(['acorn_knight', 'firefly_weaver', 'feather_ranger'])
+    .default('acorn_knight'),
+  victory: z.boolean().default(false),
+  maxFloor: z.number().int().min(1).max(99).default(1),
+  altitudeMeters: z.number().min(0).max(999999).default(0),
+  kills: z.number().int().min(0).default(0),
+  defenseBreaks: z.number().int().min(0).default(0),
+  wowCount: z.number().int().min(0).default(0),
+  avgNoveltyRatio: z.number().min(0).max(1).default(0),
+  wowHighlights: z.array(SummaryWowHighlightSchema).max(30).default([]),
+  utterances: z
+    .array(SummaryUtteranceSchema)
+    .max(200)
+    .default([])
+    .transform(capUtterancesToBudget),
+});
+
+export type SummaryRequest = z.infer<typeof SummaryRequestSchema>;
+
+export const SummaryResponseSchema = z.object({
+  grade: z.enum(['S', 'A', 'B', 'C']),
+  comment: z.string().min(1).max(60),
+  highlightIds: z.array(z.string()).max(3),
+});
+
+export type SummaryResponse = z.infer<typeof SummaryResponseSchema>;

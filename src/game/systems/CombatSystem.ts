@@ -4,7 +4,6 @@ import {
   buildParrotStutter,
   matchesCounterKeywords,
 } from '@/combat-math/keywordMatch';
-import { WEAPON_TIER_MULTIPLIERS } from '@/config/characters';
 import { VINE_ENERGY_REWARDS } from '@/config/run';
 import type { AssetLoader } from '@/game/core/AssetLoader';
 import type { AudioSynth } from '@/game/core/AudioSynth';
@@ -16,6 +15,8 @@ import type {
   GameMode,
   MonsterBubble,
   UltimateCard,
+  WeaponTier,
+  WowHighlightItem,
 } from '@/game/core/types';
 import type { BossDiveLane, Monster } from '@/game/entities/Monster';
 import type { Player } from '@/game/entities/Player';
@@ -73,6 +74,36 @@ export interface CombatCallbacks {
     justFilled: boolean;
     crossedHalfway: boolean;
   }) => void;
+  onMonsterKilled?: (monster: Monster) => void;
+  onWordBulletHit?: () => void;
+}
+
+const MAX_UTTERANCE_LOG_SHORT = 40;
+const MAX_WOW_HIGHLIGHTS = 20;
+
+/**
+ * Clamps Blacksmith weapon level into the valid 1..5 range (pure TS helper).
+ */
+export function clampWeaponLevel(level: number): number {
+  if (!Number.isFinite(level)) return 1;
+  return Math.max(1, Math.min(5, Math.round(level)));
+}
+
+/**
+ * Maps Blacksmith weapon level (1..5) to visual weapon tier sprite (1 / 3 / 5).
+ */
+export function weaponTierFromLevel(level: number): WeaponTier {
+  const lv = clampWeaponLevel(level);
+  if (lv >= 5) return 5;
+  if (lv >= 3) return 3;
+  return 1;
+}
+
+/**
+ * Exact v3 §4.9 Blacksmith attack multiplier: 1.12^(lv - 1).
+ */
+export function weaponAtkMultFromLevel(level: number): number {
+  return Math.pow(1.12, clampWeaponLevel(level) - 1);
 }
 
 /**
@@ -135,6 +166,7 @@ export class CombatSystem {
   private readonly ricochetBullets = new WeakSet<WordBullet>();
   private locale: LocaleCode;
   private mode: GameMode = 'free';
+  private weaponLevel = 1;
 
   readonly voiceBolts: VoiceBolt[] = [];
   readonly wordBullets: WordBullet[] = [];
@@ -146,6 +178,13 @@ export class CombatSystem {
   defenseBreaks = 0;
   rangerCombo = 0;
   estimatedVineEnergyTotal = 0;
+
+  // Stage 6 run summary analytics
+  private maxSingleUtteranceBullets = 0;
+  private validUtteranceCount = 0;
+  private noveltySum = 0;
+  private readonly wowHighlights: WowHighlightItem[] = [];
+  private readonly utteranceLogShort: Array<{ id: string; text: string }> = [];
 
   private voiceBoltCooldown = 0;
   private swingParity = 1;
@@ -194,6 +233,42 @@ export class CombatSystem {
 
   setMode(mode: GameMode): void {
     this.mode = mode;
+  }
+
+  setWeaponLevel(level: number): void {
+    this.weaponLevel = clampWeaponLevel(level);
+  }
+
+  getWeaponLevel(): number {
+    return this.weaponLevel;
+  }
+
+  getWeaponAtkMultiplier(): number {
+    return weaponAtkMultFromLevel(this.weaponLevel);
+  }
+
+  recordWowHighlight(item: WowHighlightItem): void {
+    if (this.wowHighlights.length >= MAX_WOW_HIGHLIGHTS) {
+      this.wowHighlights.shift();
+    }
+    this.wowHighlights.push({ ...item });
+  }
+
+  getMaxSingleUtteranceBullets(): number {
+    return this.maxSingleUtteranceBullets;
+  }
+
+  getAvgNoveltyRatio(): number {
+    if (this.validUtteranceCount <= 0) return 0;
+    return Number((this.noveltySum / this.validUtteranceCount).toFixed(3));
+  }
+
+  getWowHighlights(): WowHighlightItem[] {
+    return this.wowHighlights.map((item) => ({ ...item }));
+  }
+
+  getUtteranceLogShort(): Array<{ id: string; text: string }> {
+    return this.utteranceLogShort.map((entry) => ({ ...entry }));
   }
 
   private getMaxBubbles(): number {
@@ -394,6 +469,11 @@ export class CombatSystem {
     this.defenseBreaks = 0;
     this.rangerCombo = 0;
     this.estimatedVineEnergyTotal = 0;
+    this.maxSingleUtteranceBullets = 0;
+    this.validUtteranceCount = 0;
+    this.noveltySum = 0;
+    this.wowHighlights.length = 0;
+    this.utteranceLogShort.length = 0;
     this.voiceBoltCooldown = 0;
     this.stormDamageTimer = 0;
     this.pendingVolley.length = 0;
@@ -648,7 +728,7 @@ export class CombatSystem {
 
     const passiveMult = this.wowSystem.getPassiveMultiplier(this.player.heroId);
     const legendaryMult = card.legendary ? 1.5 : 1.0;
-    const tierMult = WEAPON_TIER_MULTIPLIERS[this.player.weaponTier];
+    const atkMult = this.getWeaponAtkMultiplier();
 
     this.player.triggerUltimateCast();
     this.bus.emit('combat:card_cast', {
@@ -677,7 +757,7 @@ export class CombatSystem {
         10,
         Math.round(
           this.player.config.baseAtk *
-            tierMult *
+            atkMult *
             7 *
             passiveMult *
             legendaryMult
@@ -811,7 +891,7 @@ export class CombatSystem {
 
     const tip = this.player.getWeaponTipWorldPos();
     const tier = this.player.weaponTier;
-    const tierMult = WEAPON_TIER_MULTIPLIERS[tier];
+    const atkMult = this.getWeaponAtkMultiplier();
     const buffDmgMult = this.wowSystem.getDamageMultiplier();
     const mods = this.upgradeSystem.getModifiers();
     // VoiceBolt is light 0ms fallback (~0.55x BaseAtk, boosted by Overload Buff & Booming Voice)
@@ -820,7 +900,7 @@ export class CombatSystem {
       1,
       Math.round(
         this.player.config.baseAtk *
-          tierMult *
+          atkMult *
           0.55 *
           buffDmgMult *
           mods.voiceBoltDamageMult
@@ -941,7 +1021,7 @@ export class CombatSystem {
   handleUtterance(
     utterance: UtteranceResult,
     monsters: readonly Monster[]
-  ): { density: DensityResult; brokenCount: number } {
+  ): { density: DensityResult; brokenCount: number; vineEnergyGained: number } {
     const localeCfg = getLocaleConfig(this.locale);
     const mods = this.upgradeSystem.getModifiers();
     const isCharged = Boolean(utterance.isCharged);
@@ -1005,6 +1085,26 @@ export class CombatSystem {
 
     this.bus.emit('voice:utterance', { utterance, density });
 
+    // Record Stage 6 run summary analytics for valid utterances
+    if (density.isValid) {
+      this.validUtteranceCount += 1;
+      this.noveltySum += density.noveltyRatio;
+      this.maxSingleUtteranceBullets = Math.max(
+        this.maxSingleUtteranceBullets,
+        density.bulletCount
+      );
+      const trimmedText = utterance.text.trim();
+      if (trimmedText) {
+        if (this.utteranceLogShort.length >= MAX_UTTERANCE_LOG_SHORT) {
+          this.utteranceLogShort.shift();
+        }
+        this.utteranceLogShort.push({
+          id: utterance.id,
+          text: trimmedText.slice(0, 140),
+        });
+      }
+    }
+
     let vineEnergyGained = 0;
 
     if (this.player.dead) {
@@ -1013,7 +1113,7 @@ export class CombatSystem {
         utterance,
         vineEnergyGained,
       });
-      return { density, brokenCount: 0 };
+      return { density, brokenCount: 0, vineEnergyGained };
     }
 
     // Stage 3 Channel 1 (0ms instant): scan alive monsters with counterKeywords
@@ -1042,7 +1142,7 @@ export class CombatSystem {
         utterance,
         vineEnergyGained,
       });
-      return { density, brokenCount: brokenMonsters.length };
+      return { density, brokenCount: brokenMonsters.length, vineEnergyGained };
     }
 
     // Branch B: Valid converted utterance (or instant keyword defense break!) -> WordBullet volley
@@ -1055,11 +1155,10 @@ export class CombatSystem {
         utterance,
         vineEnergyGained,
       });
-      return { density, brokenCount: 0 };
+      return { density, brokenCount: 0, vineEnergyGained };
     }
 
-    const tier = this.player.weaponTier;
-    const tierMult = WEAPON_TIER_MULTIPLIERS[tier];
+    const atkMult = this.getWeaponAtkMultiplier();
     const buffDmgMult = this.wowSystem.getDamageMultiplier();
     const buffBulletMult = this.wowSystem.getBulletCountMultiplier();
 
@@ -1071,13 +1170,19 @@ export class CombatSystem {
       28 + mods.bulletCapBonus * 2,
       baseBullets * buffBulletMult
     );
+    if (density.isValid) {
+      this.maxSingleUtteranceBullets = Math.max(
+        this.maxSingleUtteranceBullets,
+        bulletCount
+      );
+    }
 
     const chargeMultAdd = isCharged ? mods.chargeBonusAdd : 0;
     const perBulletDmg = Math.max(
       1,
       Math.round(
         this.player.config.baseAtk *
-          tierMult *
+          atkMult *
           Math.max(0.85, density.bulletDamageMult + chargeMultAdd) *
           (density.isCrit ? 1.45 : 1.0) *
           buffDmgMult *
@@ -1161,7 +1266,7 @@ export class CombatSystem {
       vineEnergyGained,
     });
 
-    return { density, brokenCount: brokenMonsters.length };
+    return { density, brokenCount: brokenMonsters.length, vineEnergyGained };
   }
 
   private fireQueuedWordShot(
@@ -1199,10 +1304,10 @@ export class CombatSystem {
         isHeavyGoldenArrow = true;
         isCrit = true;
         isGolden = true;
-        const tierMult = WEAPON_TIER_MULTIPLIERS[this.player.weaponTier];
+        const atkMult = this.getWeaponAtkMultiplier();
         damage = Math.max(
           damage,
-          Math.round(this.player.config.baseAtk * tierMult * 3.0)
+          Math.round(this.player.config.baseAtk * atkMult * 3.0)
         );
       }
     }
@@ -1422,6 +1527,7 @@ export class CombatSystem {
     if (primaryHit) {
       if (isWordBullet) {
         this.grantVineEnergy(VINE_ENERGY_REWARDS.wordBulletHit);
+        this.callbacks.onWordBulletHit?.();
       }
       this.applyMonsterHit(
         primaryHit,
@@ -1569,6 +1675,7 @@ export class CombatSystem {
       if (m.dead) {
         m.clearBubble();
         this.kills += 1;
+        this.callbacks.onMonsterKilled?.(m);
 
         if (m.config.isBoss) {
           this.callbacks.onBossDefeated?.(m);
@@ -1636,7 +1743,7 @@ export class CombatSystem {
       this.stormDamageTimer += dt;
       if (this.stormDamageTimer >= 0.25) {
         this.stormDamageTimer -= 0.25;
-        const tierMult = WEAPON_TIER_MULTIPLIERS[this.player.weaponTier];
+        const atkMult = this.getWeaponAtkMultiplier();
         const passiveMult = this.wowSystem.getPassiveMultiplier(
           this.player.heroId
         );
@@ -1645,7 +1752,7 @@ export class CombatSystem {
           2,
           Math.round(
             this.player.config.baseAtk *
-              tierMult *
+              atkMult *
               0.9 *
               passiveMult *
               legendaryMult *
@@ -1782,6 +1889,7 @@ export class CombatSystem {
           if (dist <= wb.hitRadius + m.config.size * 0.42) {
             if (wb.registerHit(m.id)) {
               this.grantVineEnergy(VINE_ENERGY_REWARDS.wordBulletHit);
+              this.callbacks.onWordBulletHit?.();
               const wordForThisHit = !wb.wordPopped ? wb.impactWord : undefined;
               wb.wordPopped = true;
               this.applyMonsterHit(

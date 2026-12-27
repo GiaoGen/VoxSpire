@@ -11,8 +11,17 @@ import {
 import type {
   EngineSnapshot,
   GameEngineHandle,
+  RunResultPayload,
+  RunStartOptions,
 } from '@/game/core/types';
-import { useGameStore } from '@/store/useGameStore';
+import {
+  INITIAL_ENGINE_SNAPSHOT,
+  useGameStore,
+} from '@/store/useGameStore';
+import {
+  getWeaponTierForLevel,
+  useMetaStore,
+} from '@/store/useMetaStore';
 import BattleHUD from '@/components/BattleHUD';
 import TelemetryOverlay from '@/components/TelemetryOverlay';
 import DebugVoiceBar from '@/components/DebugVoiceBar';
@@ -20,6 +29,19 @@ import MicPermissionGuide from '@/components/MicPermissionGuide';
 import UpgradePicker from '@/components/UpgradePicker';
 import TimeUpPanel from '@/components/TimeUpPanel';
 import RunSetupModal from '@/components/RunSetupModal';
+
+export interface BattleCanvasProps {
+  initialRunOpts?: RunStartOptions;
+  isTutorial?: boolean;
+  weaponLevel?: number;
+  bgmVolume?: number;
+  sfxVolume?: number;
+  autoCastCards?: boolean;
+  onRunComplete?: (result: RunResultPayload) => void;
+  onTutorialComplete?: () => void;
+  onReturnLobby?: () => void;
+  onOpenSettings?: () => void;
+}
 
 const TIME_UP_SLOT_ACTIONS = ['settle', 'extend_2m', 'unlimited'] as const;
 
@@ -34,15 +56,48 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-export default function BattleCanvas() {
+export default function BattleCanvas({
+  initialRunOpts,
+  isTutorial = false,
+  weaponLevel,
+  bgmVolume,
+  sfxVolume,
+  autoCastCards,
+  onRunComplete,
+  onTutorialComplete,
+  onReturnLobby,
+  onOpenSettings,
+}: BattleCanvasProps = {}) {
   const snapshot = useGameStore((s) => s.snapshot);
   const debugBarOpen = useGameStore((s) => s.debugBarOpen);
   const telemetryOpen = useGameStore((s) => s.telemetryOpen);
   const grayscale = useGameStore((s) => s.grayscale);
+  const runSetupOpen = useGameStore((s) => s.runSetupOpen);
+  const gameStoreByok = useGameStore((s) => s.byok);
+  const metaByok = useMetaStore((s) => s.settings.byok);
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngineHandle | null>(null);
+
+  const onRunCompleteRef = useRef(onRunComplete);
+  const onTutorialCompleteRef = useRef(onTutorialComplete);
+  const initialBootConfigRef = useRef({
+    initialRunOpts,
+    isTutorial,
+    weaponLevel,
+    bgmVolume,
+    sfxVolume,
+    autoCastCards,
+  });
+
+  useEffect(() => {
+    onRunCompleteRef.current = onRunComplete;
+  }, [onRunComplete]);
+
+  useEffect(() => {
+    onTutorialCompleteRef.current = onTutorialComplete;
+  }, [onTutorialComplete]);
 
   const [initError, setInitError] = useState<string | null>(null);
   const [viewport, setViewport] = useState<ViewportMetrics>(() =>
@@ -89,6 +144,10 @@ export default function BattleCanvas() {
     let disposed = false;
     let instance: GameEngineHandle | null = null;
 
+    // Clear any prior run's terminal snapshot before booting a fresh session
+    useGameStore.getState().setSnapshot(INITIAL_ENGINE_SNAPSHOT);
+    useGameStore.getState().setRunSetupOpen(false);
+
     const boot = async () => {
       try {
         const { GameEngine } = await import('@/game/core/GameEngine');
@@ -96,6 +155,8 @@ export default function BattleCanvas() {
 
         host.innerHTML = '';
         const storeState = useGameStore.getState();
+        const metaState = useMetaStore.getState();
+        const bootCfg = initialBootConfigRef.current;
         const params =
           typeof window !== 'undefined'
             ? new URLSearchParams(window.location.search)
@@ -103,6 +164,28 @@ export default function BattleCanvas() {
         const rendererParam = params?.get('renderer');
         const rendererPreference =
           rendererParam === 'webgl' ? 'webgl' : 'canvas';
+
+        const resolvedWeaponLevel =
+          bootCfg.weaponLevel ??
+          bootCfg.initialRunOpts?.weaponLevel ??
+          storeState.snapshot.weaponLevel ??
+          1;
+        const resolvedWeaponTier =
+          bootCfg.initialRunOpts?.weaponTier ??
+          getWeaponTierForLevel(resolvedWeaponLevel);
+        const resolvedHeroId =
+          bootCfg.initialRunOpts?.heroId ?? storeState.snapshot.heroId;
+        const resolvedLocale =
+          bootCfg.initialRunOpts?.locale ??
+          metaState.settings.locale ??
+          storeState.snapshot.locale;
+        const resolvedBgmVolume =
+          bootCfg.bgmVolume ?? metaState.settings.bgmVolume;
+        const resolvedSfxVolume =
+          bootCfg.sfxVolume ?? metaState.settings.sfxVolume;
+        const resolvedAutoCast =
+          bootCfg.autoCastCards ?? metaState.settings.autoCastCards;
+
         const engine = new GameEngine(
           host,
           (nextSnapshot: EngineSnapshot) => {
@@ -111,10 +194,26 @@ export default function BattleCanvas() {
             }
           },
           {
-            heroId: storeState.snapshot.heroId,
-            weaponTier: storeState.snapshot.weaponTier,
-            locale: storeState.snapshot.locale,
+            heroId: resolvedHeroId,
+            weaponTier: resolvedWeaponTier,
+            weaponLevel: resolvedWeaponLevel,
+            locale: resolvedLocale,
             rendererPreference,
+            bgmVolume: resolvedBgmVolume,
+            sfxVolume: resolvedSfxVolume,
+            autoCastCards: resolvedAutoCast,
+            isTutorial: bootCfg.isTutorial,
+            initialRunOpts: bootCfg.initialRunOpts,
+            onRunFinished: (result: RunResultPayload) => {
+              if (!disposed) {
+                onRunCompleteRef.current?.(result);
+              }
+            },
+            onTutorialFinished: () => {
+              if (!disposed) {
+                onTutorialCompleteRef.current?.();
+              }
+            },
           }
         );
 
@@ -128,8 +227,20 @@ export default function BattleCanvas() {
         }
 
         const latestStore = useGameStore.getState();
-        engine.setByokConfig(latestStore.byok);
+        const latestMeta = useMetaStore.getState();
+        const effectiveByok = latestMeta.settings.byok.apiKey
+          ? latestMeta.settings.byok
+          : latestStore.byok;
+        engine.setByokConfig(effectiveByok);
         engine.setMockLatency(latestStore.mockLatencyMs);
+        engine.setVolumes(
+          bootCfg.bgmVolume ?? latestMeta.settings.bgmVolume,
+          bootCfg.sfxVolume ?? latestMeta.settings.sfxVolume
+        );
+        engine.setAutoCastCards(
+          bootCfg.autoCastCards ?? latestMeta.settings.autoCastCards
+        );
+
         engineRef.current = engine;
         setInitError(null);
       } catch (err) {
@@ -153,6 +264,32 @@ export default function BattleCanvas() {
       host.innerHTML = '';
     };
   }, []);
+
+  // Live-sync audio volumes whenever settings change
+  useEffect(() => {
+    if (bgmVolume === undefined && sfxVolume === undefined) return;
+    const meta = useMetaStore.getState().settings;
+    engineRef.current?.setVolumes(
+      bgmVolume ?? meta.bgmVolume,
+      sfxVolume ?? meta.sfxVolume
+    );
+  }, [bgmVolume, sfxVolume]);
+
+  // Live-sync auto-cast cards preference whenever settings change
+  useEffect(() => {
+    if (autoCastCards === undefined) return;
+    engineRef.current?.setAutoCastCards(autoCastCards);
+  }, [autoCastCards]);
+
+  // Live-sync BYOK config from SettingsModal (useMetaStore)
+  useEffect(() => {
+    engineRef.current?.setByokConfig(metaByok);
+  }, [metaByok]);
+
+  // Live-sync BYOK config from MicPermissionGuide (useGameStore)
+  useEffect(() => {
+    engineRef.current?.setByokConfig(gameStoreByok);
+  }, [gameStoreByok]);
 
   // Global keyboard controls (Space focus/charge + Escape pause + 1/2/3 modal/card routing + V/P/G/R/F3/Shift+D)
   useEffect(() => {
@@ -290,6 +427,15 @@ export default function BattleCanvas() {
     };
   }, []);
 
+  // When GameShell supplies onRunComplete, suppress RunSetupModal's fallback summary
+  // so SummaryView takes over cleanly without duplicate modals.
+  const isTerminalPhase =
+    snapshot.runPhase === 'VICTORY' ||
+    snapshot.runPhase === 'DEATH' ||
+    snapshot.dead;
+  const suppressRunSetupFallbackSummary =
+    Boolean(onRunComplete) && isTerminalPhase && !runSetupOpen;
+
   return (
     <main className="flex min-h-screen w-full flex-col items-center justify-center gap-2 bg-[#141A16] px-2.5 py-2 text-[#F4E6CC]">
       {/* Strict Integer-Scaled 640x360 Viewport Wrapper (box-content preserves exact integer canvas dimensions) */}
@@ -317,10 +463,10 @@ export default function BattleCanvas() {
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#141A16]/80">
             <div className="border-2 border-[#5A3D30] bg-[#1F2A22] px-5 py-3 text-center">
               <div className="text-sm text-[#FFD166]">
-                正在唤醒 {snapshot.layerName}...
+                正在唤醒 {isTutorial ? 'L0 · 树下营地' : snapshot.layerName}...
               </div>
               <div className="mt-1 font-pixel-8 text-[10px] text-[#DFC9A4]">
-                LOADING PIXEL ASSETS & AUDIO SYNTH
+                LOADING PIXEL ASSETS &amp; AUDIO SYNTH
               </div>
             </div>
           </div>
@@ -338,13 +484,20 @@ export default function BattleCanvas() {
           </div>
         )}
 
-        {/* Stage 4 In-Viewport Pixel HUD Overlay */}
-        <BattleHUD engineRef={engineRef} viewport={viewport} />
+        {/* Stage 4-5 In-Viewport Pixel HUD Overlay */}
+        <BattleHUD
+          engineRef={engineRef}
+          viewport={viewport}
+          onReturnLobby={onReturnLobby}
+          onOpenSettings={onOpenSettings}
+        />
 
-        {/* Stage 4 Modals: Upgrade 3-Pick, Time-Up Panel, Run Setup / Pause / Victory & Death Summary */}
+        {/* Stage 4 Modals: Upgrade 3-Pick, Time-Up Panel, Run Setup / Pause / Fallback Summary */}
         <UpgradePicker engineRef={engineRef} />
         <TimeUpPanel engineRef={engineRef} />
-        <RunSetupModal engineRef={engineRef} />
+        {!suppressRunSetupFallbackSummary && (
+          <RunSetupModal engineRef={engineRef} />
+        )}
       </div>
 
       {/* Stage 2 Voice, Charge & Combat Debug Bar (docked neatly below canvas) */}

@@ -1,0 +1,283 @@
+'use client';
+/* eslint-disable @next/next/no-img-element */
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import BattleCanvas from '@/components/BattleCanvas';
+import LobbyView from '@/components/LobbyView';
+import SettingsModal from '@/components/SettingsModal';
+import SummaryView from '@/components/SummaryView';
+import type {
+  AppViewStage,
+  HeroId,
+  RunResultPayload,
+  RunStartOptions,
+} from '@/game/core/types';
+import { useGameStore } from '@/store/useGameStore';
+import { getWeaponTierForLevel, useMetaStore } from '@/store/useMetaStore';
+
+export default function GameShell() {
+  const hydrated = useMetaStore((s) => s.hydrated);
+  const tutorialCompleted = useMetaStore((s) => s.tutorialCompleted);
+  const selectedHeroId = useMetaStore((s) => s.selectedHeroId);
+  const weaponLevels = useMetaStore((s) => s.weaponLevels);
+  const settings = useMetaStore((s) => s.settings);
+
+  const [stage, setStage] = useState<AppViewStage | null>(null);
+  const [activeRunOpts, setActiveRunOpts] = useState<RunStartOptions | null>(
+    null
+  );
+  const [lastResult, setLastResult] = useState<RunResultPayload | null>(null);
+  const [runKey, setRunKey] = useState(0);
+  const [tutorialKey, setTutorialKey] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [lobbyToast, setLobbyToast] = useState<string | null>(null);
+
+  const stageBootstrappedRef = useRef(false);
+  const lastRecordedRunIdRef = useRef<string | null>(null);
+
+  // Hydrate persisted meta save safely on client mount (ZERO SSR hydration mismatch)
+  useEffect(() => {
+    useMetaStore.getState().hydrate();
+  }, []);
+
+  // Once hydrated, route first-time players to mandatory L0 tutorial, returning players to Lobby
+  useEffect(() => {
+    if (!hydrated || stageBootstrappedRef.current) return;
+    stageBootstrappedRef.current = true;
+    useGameStore.getState().setDebugBarOpen(settings.showDebugBar);
+    setStage(tutorialCompleted ? 'lobby' : 'tutorial');
+  }, [hydrated, tutorialCompleted, settings.showDebugBar]);
+
+  // Keep debug bar visibility synced when toggled in SettingsModal
+  useEffect(() => {
+    if (!hydrated) return;
+    useGameStore.getState().setDebugBarOpen(settings.showDebugBar);
+  }, [hydrated, settings.showDebugBar]);
+
+  // Auto-dismiss lobby welcome/reward toast after 5 seconds
+  useEffect(() => {
+    if (!lobbyToast) return;
+    const timer = window.setTimeout(() => {
+      setLobbyToast(null);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [lobbyToast]);
+
+  const handleTutorialComplete = useCallback(() => {
+    const meta = useMetaStore.getState();
+    const firstCompletion = !meta.tutorialCompleted;
+    meta.completeTutorial(20);
+    if (firstCompletion) {
+      setLobbyToast('🎉 新手教学完成！营地赠礼 +20 金币已存入金库');
+    } else {
+      setLobbyToast('🌿 已返回树下营地，随时开启新一轮攀登！');
+    }
+    setStage('lobby');
+  }, []);
+
+  const handleReplayTutorial = useCallback(() => {
+    setSettingsOpen(false);
+    setLobbyToast(null);
+    useGameStore
+      .getState()
+      .setDebugBarOpen(useMetaStore.getState().settings.showDebugBar);
+    setTutorialKey((k) => k + 1);
+    setStage('tutorial');
+  }, []);
+
+  const handleStartRun = useCallback((opts: RunStartOptions) => {
+    const meta = useMetaStore.getState();
+    const heroId: HeroId = opts.heroId ?? meta.selectedHeroId;
+    const level = opts.weaponLevel ?? meta.weaponLevels[heroId] ?? 1;
+    const enrichedOpts: RunStartOptions = {
+      ...opts,
+      heroId,
+      weaponLevel: level,
+      weaponTier: opts.weaponTier ?? getWeaponTierForLevel(level),
+      locale: opts.locale ?? meta.settings.locale,
+      isTutorial: false,
+    };
+
+    setLobbyToast(null);
+    setActiveRunOpts(enrichedOpts);
+    useGameStore.getState().setDebugBarOpen(meta.settings.showDebugBar);
+    setRunKey((k) => k + 1);
+    setStage('run');
+  }, []);
+
+  const handleRunComplete = useCallback((result: RunResultPayload) => {
+    if (lastRecordedRunIdRef.current !== result.id) {
+      lastRecordedRunIdRef.current = result.id;
+      useMetaStore.getState().recordRunResult(result);
+    }
+    setLastResult(result);
+    setStage('summary');
+  }, []);
+
+  const handleClimbAgain = useCallback(() => {
+    const meta = useMetaStore.getState();
+    const heroId: HeroId =
+      activeRunOpts?.heroId ?? lastResult?.heroId ?? meta.selectedHeroId;
+    const updatedLevel = meta.weaponLevels[heroId] ?? 1;
+    const nextOpts: RunStartOptions = {
+      mode: activeRunOpts?.mode ?? lastResult?.mode ?? 'free',
+      topicId: activeRunOpts?.topicId ?? lastResult?.topicId,
+      customTopicTitle: activeRunOpts?.customTopicTitle,
+      freeDurationSec: activeRunOpts?.freeDurationSec ?? 300,
+      heroId,
+      weaponLevel: updatedLevel,
+      weaponTier: getWeaponTierForLevel(updatedLevel),
+      locale: meta.settings.locale,
+      startFloor: 1,
+      isTutorial: false,
+    };
+
+    setActiveRunOpts(nextOpts);
+    useGameStore.getState().setDebugBarOpen(meta.settings.showDebugBar);
+    setRunKey((k) => k + 1);
+    setStage('run');
+  }, [activeRunOpts, lastResult]);
+
+  const handleReturnLobby = useCallback(() => {
+    setSettingsOpen(false);
+    setStage('lobby');
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
+
+  // Pre-hydration dark forest loading card (identical on SSR & initial client render)
+  if (!hydrated || stage === null) {
+    return (
+      <main className="flex min-h-screen w-full items-center justify-center bg-[#141A16] p-4 text-[#F4E6CC]">
+        <div
+          className="w-full max-w-[360px] border-2 border-[#5A3D30] bg-[#1F2A22] p-1 text-center"
+          style={{ boxShadow: '4px 4px 0 #2A1A14' }}
+        >
+          <div className="border border-[#3B2621] bg-[#1F2A22] px-6 py-5">
+            <div className="font-pixel-8 text-[10px] tracking-widest text-[#B5CF6A]">
+              VOXSPIRE · 言灵之树
+            </div>
+            <div className="mt-2 text-base text-[#FFD166]">
+              正在点亮树下营地篝火...
+            </div>
+            <div className="mt-1.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
+              RESTORING CAMPFIRE ARCHIVE
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const tutorialHeroLevel = weaponLevels[selectedHeroId] ?? 1;
+  const runHeroId: HeroId = activeRunOpts?.heroId ?? selectedHeroId;
+  const runWeaponLevel =
+    activeRunOpts?.weaponLevel ?? weaponLevels[runHeroId] ?? 1;
+
+  return (
+    <div className="relative min-h-screen w-full bg-[#141A16] text-[#F4E6CC]">
+      {/* Lobby Reward Toast (+20 Coins on first tutorial completion) */}
+      {stage === 'lobby' && lobbyToast && (
+        <div className="pointer-events-none fixed inset-x-0 top-3 z-40 flex justify-center px-3">
+          <div
+            role="status"
+            className="pointer-events-auto flex items-center gap-2 border-2 border-[#FFD166] bg-[#3E2A20]/96 px-3.5 py-2 text-xs text-[#FFF1B8]"
+            style={{ boxShadow: '3px 3px 0 #141A16' }}
+          >
+            <img
+              src="/assets/ui/icon_coin.png"
+              alt=""
+              width={16}
+              height={16}
+              className="pixel-art shrink-0"
+            />
+            <span>{lobbyToast}</span>
+            <button
+              type="button"
+              onClick={() => setLobbyToast(null)}
+              className="ml-1 cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4] hover:text-[#FFF8E7]"
+              aria-label="关闭提示"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Stage 1: L0 Campfire Lobby */}
+      {stage === 'lobby' && (
+        <LobbyView
+          onStartRun={handleStartRun}
+          onReplayTutorial={handleReplayTutorial}
+          onOpenSettings={handleOpenSettings}
+        />
+      )}
+
+      {/* Stage 2: Mandatory First-Visit / Replayable L0 Tutorial */}
+      {stage === 'tutorial' && (
+        <BattleCanvas
+          key={`tutorial-${tutorialKey}`}
+          isTutorial
+          initialRunOpts={{
+            mode: 'free',
+            heroId: selectedHeroId,
+            weaponLevel: tutorialHeroLevel,
+            weaponTier: getWeaponTierForLevel(tutorialHeroLevel),
+            locale: settings.locale,
+            isTutorial: true,
+          }}
+          weaponLevel={tutorialHeroLevel}
+          bgmVolume={settings.bgmVolume}
+          sfxVolume={settings.sfxVolume}
+          autoCastCards={settings.autoCastCards}
+          onTutorialComplete={handleTutorialComplete}
+          onReturnLobby={handleReturnLobby}
+          onOpenSettings={handleOpenSettings}
+        />
+      )}
+
+      {/* Stage 3: Live Climbing Run */}
+      {stage === 'run' && (
+        <BattleCanvas
+          key={`run-${runKey}`}
+          initialRunOpts={
+            activeRunOpts ?? {
+              mode: 'free',
+              freeDurationSec: 300,
+              heroId: selectedHeroId,
+              weaponLevel: tutorialHeroLevel,
+              weaponTier: getWeaponTierForLevel(tutorialHeroLevel),
+              locale: settings.locale,
+              startFloor: 1,
+            }
+          }
+          weaponLevel={runWeaponLevel}
+          bgmVolume={settings.bgmVolume}
+          sfxVolume={settings.sfxVolume}
+          autoCastCards={settings.autoCastCards}
+          onRunComplete={handleRunComplete}
+          onReturnLobby={handleReturnLobby}
+          onOpenSettings={handleOpenSettings}
+        />
+      )}
+
+      {/* Stage 4: Post-Run AI/Local Summary & 1080x1440 Poster Export */}
+      {stage === 'summary' && lastResult && (
+        <SummaryView
+          result={lastResult}
+          onClimbAgain={handleClimbAgain}
+          onReturnLobby={handleReturnLobby}
+        />
+      )}
+
+      {/* Global Pixel Settings Modal (accessible from any stage) */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onReplayTutorial={handleReplayTutorial}
+      />
+    </div>
+  );
+}

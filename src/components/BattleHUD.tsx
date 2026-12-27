@@ -8,9 +8,11 @@ import type { GameEngineHandle } from '@/game/core/types';
 import type { ViewportMetrics } from '@/game/core/Viewport';
 import { useGameStore } from '@/store/useGameStore';
 
-interface BattleHUDProps {
+export interface BattleHUDProps {
   engineRef: React.RefObject<GameEngineHandle | null>;
   viewport: ViewportMetrics;
+  onReturnLobby?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const TOTAL_HEARTS = 5;
@@ -34,7 +36,12 @@ function formatCountdown(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
-export default function BattleHUD({ engineRef, viewport }: BattleHUDProps) {
+export default function BattleHUD({
+  engineRef,
+  viewport,
+  onReturnLobby,
+  onOpenSettings,
+}: BattleHUDProps) {
   const snapshot = useGameStore((s) => s.snapshot);
   const debugBarOpen = useGameStore((s) => s.debugBarOpen);
   const telemetryOpen = useGameStore((s) => s.telemetryOpen);
@@ -522,6 +529,36 @@ export default function BattleHUD({ engineRef, viewport }: BattleHUDProps) {
               </button>
             )}
 
+            {onReturnLobby && (
+              <button
+                type="button"
+                onClick={onReturnLobby}
+                className="cursor-pointer border border-[#C2973F] bg-[#3B2621]/95 px-1.5 py-1 text-[11px] leading-none text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#563A2B]"
+                title="返回树下营地大厅"
+              >
+                🏕 营地
+              </button>
+            )}
+
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="flex cursor-pointer items-center gap-1 border border-[#5A3D30] bg-[#141A16]/90 px-1.5 py-1 text-[11px] leading-none text-[#FFD166] hover:border-[#FFD166] hover:bg-[#3E2A20]"
+                title="打开音频、BYOK 与教学设置"
+                aria-label="打开设置"
+              >
+                <img
+                  src="/assets/ui/icon_settings.png"
+                  alt=""
+                  width={10}
+                  height={10}
+                  className="pixel-art shrink-0"
+                />
+                <span>⚙</span>
+              </button>
+            )}
+
             <Link
               href="/dev/style"
               className="border border-[#5A3D30] bg-[#3B2621]/95 px-1.5 py-1 text-[11px] leading-none text-[#FFD166] hover:border-[#FFD166] hover:bg-[#563A2B]"
@@ -531,9 +568,84 @@ export default function BattleHUD({ engineRef, viewport }: BattleHUDProps) {
           </div>
         </div>
 
-        {/* Top-Center: Mode Timer / Topic Progress + Boss Shield/HP Bar + Wow Banner + Buffs */}
+        {/* Top-Center: L0 Tutorial Banner OR Mode Timer/Topic + Boss Bar + Wow Banner + Buffs */}
         <div className="flex flex-col items-center gap-1">
-          {modeCenterPill}
+          {snapshot.tutorial ? (
+            <div
+              role="region"
+              aria-label="L0 新手教学引导"
+              className="pointer-events-auto w-full border-2 border-[#FFD166] bg-[#141A16]/95 p-0.5 text-[#F4E6CC]"
+              style={{
+                maxWidth: hudScaleCompact ? '430px' : '540px',
+                boxShadow: '3px 3px 0 #2A1A14',
+              }}
+            >
+              <div className="border border-[#5A3D30] bg-[#1F2A22]/96 px-3 py-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-8 text-[10px] leading-none text-[#FFD166]">
+                      教学 {snapshot.tutorial.step}/{snapshot.tutorial.totalSteps}
+                    </span>
+                    <span className="text-xs font-bold text-[#FFF1B8]">
+                      {snapshot.locale === 'en-US'
+                        ? snapshot.tutorial.titleEn
+                        : snapshot.tutorial.titleZh}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {snapshot.tutorial.progressText && (
+                      <span
+                        className={`border px-1.5 py-0.5 font-pixel-8 text-[10px] leading-none ${
+                          snapshot.tutorial.completed
+                            ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7]'
+                            : 'border-[#5F94B8] bg-[#253C4F] text-[#E4F6FA]'
+                        }`}
+                      >
+                        {snapshot.tutorial.progressText}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.skipTutorial()}
+                      className="cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 text-[10px] leading-none text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
+                      title="跳过新手教学，直接进入树下营地"
+                    >
+                      跳过教学
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  className={`mt-1 leading-snug text-[#FFF8E7] ${
+                    hudScaleCompact ? 'text-xs' : 'text-sm'
+                  }`}
+                >
+                  {snapshot.locale === 'en-US'
+                    ? snapshot.tutorial.promptEn
+                    : snapshot.tutorial.promptZh}
+                </div>
+
+                {snapshot.tutorial.highlightKeyword && (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <span className="font-pixel-8 text-[10px] text-[#DFC9A4]">
+                      反驳关键词：
+                    </span>
+                    <span
+                      className="animate-pulse border-2 border-[#FFD166] bg-[#6A2430] px-2 py-0.5 text-xs font-bold leading-none text-[#FFF1B8]"
+                      style={{
+                        boxShadow: '0 0 0 1px #E07A3A, 2px 2px 0 #141A16',
+                      }}
+                    >
+                      「{snapshot.tutorial.highlightKeyword}」
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            modeCenterPill
+          )}
 
           {/* Boss Shield & HP Bar */}
           {boss && (
