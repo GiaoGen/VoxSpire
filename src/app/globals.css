@@ -48,3 +48,8 @@ img.pixel-art {
 .grayscale-check {
   filter: grayscale(100%);
 }
+
+* {
+  scrollbar-color: #5a3d30 #141a16;
+  scrollbar-width: thin;
+}

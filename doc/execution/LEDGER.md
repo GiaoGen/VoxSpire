@@ -10,11 +10,11 @@
 | 大阶段 | 子阶段 | 名称 | 状态 | 完成度 | 备注 |
 | :--- | :---: | :--- | :---: | :---: | :--- |
 | **第一阶段** | **阶段 0** | 美术管线、密林氛围定调与动效样张 | `[x]` | 8 / 8 | **已正式签收通过！87 张正式 PNG 全部 61 色零违规，已清理临时 PoC 目录，可无缝交接阶段 1** |
-| **第一阶段** | **阶段 1** | 战斗手感与完整动作循环（L3 单层） | `[ ]` | 0 / 8 | **下一接棒目标**（请先阅读文末 §7 交接清单） |
-| 第一阶段 | 阶段 2 | 真实语音管线、Space 时缓与话题火种 | `[ ]` | 0 / 5 | 依赖阶段 1 |
-| 第一阶段 | 关口 | 🚦 手感关口（5 人真麦实测） | `[ ]` | 0 / 1 | 决定是否进入第二阶段 |
-| **第二阶段** | 阶段 3 | AI 抬杠大脑、破防与绝招演出 | `[ ]` | 0 / 6 | 依赖手感关口通过 |
-| 第二阶段 | 阶段 4 | 言灵之树多层攀登、分层色调与双模式 | `[ ]` | 0 / 7 | 依赖阶段 3 |
+| **第一阶段** | **阶段 1** | 战斗手感与完整动作循环（L3 单层） | `[x]` | 8 / 8 | **已正式签收通过！L3 单层战斗、三职业差异、头顶弹词与 Wow 绝招闭环完成，进入阶段 2** |
+| 第一阶段 | **阶段 2** | 真实语音管线、Space 时缓与话题火种 | `[x]` | 5 / 5 | **已完成并通过实测** |
+| 第一阶段 | 关口 | 🚦 手感关口（5 人真麦实测） | `[x]` | 1 / 1 | **用户确认跳过/直入第二阶段推进** |
+| **第二阶段** | **阶段 3** | AI 抬杠大脑、破防与绝招演出 | `[x]` | 6 / 6 | **已签收通过！进入阶段 4 多层攀登与双模式** |
+| 第二阶段 | **阶段 4** | 言灵之树多层攀登、分层色调与双模式 | `[x]` | 7 / 7 | **全部 7 项任务完工并通过 51/51 单测 + 构建 + L1–L5/双模式/枭王 Boss 浏览器实测，第二阶段圆满完成** |
 | **第三阶段** | 阶段 5 | 新手引导、树下营地大厅与局外成长 | `[ ]` | 0 / 4 | 依赖阶段 4 |
 | 第三阶段 | 阶段 6 | 金句战报、性能打磨与部署上线 | `[ ]` | 0 / 4 | 最终 V1.0 发布里程碑 |
 
@@ -45,6 +45,52 @@
 | **S0-07** | 代码生成藤蔓、九宫格 UI、图标、武器与战斗特效 | `[x]` | `scripts/gen-assets.mjs`, `public/assets/{ui,fx,weapons}/*.png`（43 张） | 产出藤蔓 4、UI/卡牌/图标 13、三阶武器 9、剑气/箭矢/能量球/星爆/砸地波/法阵/护盾/问号/光圈/粒子等 21，全部零违规 |
 | **S0-08** | 构建 `/dev/style` 画廊、静态样张与肉鸽动效实验室 | `[x]` | `src/app/dev/style/{page,StyleGalleryClient}.tsx` | 已含三职业专属平A（剑斩/能量球/射箭）+ Lv.1/3/5 进化 + 肉鸽高频连击 + 移动小跑 + L3/L4 样张 + `G` 键灰度，**用户验收通过** |
 
+### 3.2 阶段 1 详细任务账本（8 / 8 · 已完工待签收）
+
+| 任务 ID | 任务名称 | 状态 | 目标产出 | 验收记录 |
+| :---: | :--- | :---: | :--- | :--- |
+| **S1-01** | `GameEngine` 主循环、资源加载、事件总线与状态快照 | `[x]` | `src/game/core/{types,constants,events,AssetLoader,PixelGlyphCache,GameEngine}.ts`, `src/store/useGameStore.ts` | 纯 TS `effectiveDt` 主循环、71 张阶段 1 资产预加载、`PixelGlyphCache` 二值化像素字体缓存、≤15Hz 快照进 Zustand，默认 PixiJS v8 `canvas` 渲染（CR-011） |
+| **S1-02** | `LayerStage` 场景容器、L3 多边形、环境粒子与静态藤蔓 | `[x]` | `src/config/{layers,characters,monsters}.ts`, `src/game/map/LayerStage.ts`, `src/game/entities/Vine.ts` | 贴合 `l3_canopy.png` 八角木台边界配置 `walkPolygon`/6 刷怪点/双挂灯/静态藤蔓/落叶与萤火粒子，`P` 键多边形叠加核验对齐准确 |
+| **S1-03** | `AutoMoveSystem` 智能风筝走位与需求一朝向状态机 | `[x]` | `src/game/entities/Player.ts`, `src/game/systems/{AutoMoveSystem,TargetingSystem}.ts` | 多边形内自动风筝 + 躲避前摇怪 + 底部安全区避让；锁定目标优先朝向 + `\|dx\| < 6px` 死区防抖 + 360° 独立旋转武器 |
+| **S1-04** | 密度公式 v2、`fillers` 语言表与 Vitest 单元测试 | `[x]` | `src/combat-math/{density,fillers}.ts`, `src/combat-math/__tests__/density.test.ts`, `src/locales/{types,zh-CN,en-US,index}.ts` | 全部 8 条基线单测 + 扩展检查 9/9 通过（总计 12/12 全绿）；废话 0 弹、长句暴击、复读衰减、SenseVoice 标签清洗均实测通过 |
+| **S1-05** | 双层伤害、三职业专属平A（CR-006）、命中头顶字显与全屏 Wow 绝招（CR-010） | `[x]` | `src/game/entities/{VoiceBolt,WordBullet,Coin}.ts`, `src/game/systems/CombatSystem.ts`, `src/voice/{types,MockTextVoiceProvider}.ts` | 0ms 声波弹 + 有效语句字弹（按血量防溢出、命中瞬间在被击小怪头顶弹出像素词）；三职业严格区分剑斩/追踪球+星爆/穿透箭+5 层金羽箭 + Lv.1/3/5 进化；Wow 全屏金句绝招打击实测通过 |
+| **S1-06** | 需求二（呼吸待机/小跑）与需求四（怪物攻击循环） | `[x]` | `src/game/entities/Monster.ts`, `src/game/systems/TempSpawnSystem.ts` | 全实体随机相位 2 帧呼吸 + Q 弹小跑落尘；鹦鹉扑啄/松鼠举杠砸地波/稻草人横扫完整前摇→打击→冷却状态机；30 怪上限压测通过 |
+| **S1-07** | 需求五（受击反馈、言灵护体、伤害合并与阵亡爆散） | `[x]` | `src/game/systems/FxSystem.ts`（联动 `Player` / `Monster` / `CombatSystem`） | 英雄受击红白闪+后仰+0.6s 无敌闪烁+红边暗角+说话 -30% 言灵护体+0.25× 慢放阵亡；怪物 80ms 闪白+击退+150ms 伤害合并+暴击顿帧+60ms 爆散+金币磁吸 |
+| **S1-08** | `LightingSystem`、`AudioSynth`、`DebugVoiceBar`、`F3` 与页面集成 | `[x]` | `src/game/systems/{LightingSystem,Telemetry}.ts`, `src/game/core/AudioSynth.ts`, `src/components/{BattleCanvas,DebugVoiceBar,TelemetryOverlay}.tsx`, `src/app/page.tsx` | L3 遮罩 `#1F2A22/0.32` + 20Hz 4 级阶梯言灵之光光圈 + 双灯暖光；8-bit 音效；首页 `/` 直入实战台，`Shift+D`/`V`/`F3`/`P`/`G`/`R` 全通，30 怪 91–109 FPS |
+
+### 3.3 阶段 2 详细任务账本（5 / 5 · 已完工待签收）
+
+| 任务 ID | 任务名称 | 状态 | 目标产出 | 验收记录 |
+| :---: | :--- | :---: | :--- | :--- |
+| **S2-01** | AudioWorklet + 自适应底噪 VAD + Onset + 回声防护 + WAV 编码 | `[x]` | `public/worklets/vad-processor.js`, `src/voice/{wavEncoder,OnsetDetector,VadEngine,VadRestSttProvider,MicMeter}.ts`, `src/voice/__tests__/voicePipeline.test.ts` | 16kHz 10ms 帧、自适应底噪 EMA、200ms 前置缓冲、450ms 切段、300ms 预录防吞字、150ms 1.8× 回声防护、并发 ≤2 与 5s 超时、ScriptProcessor 降级，单测 11/11 通过 |
+| **S2-02** | `/api/stt` 路由、SenseVoice 清洗、BYOK 与独立限流 | `[x]` | `src/ai/rateLimit.ts`, `src/ai/__tests__/rateLimit.test.ts`, `src/app/api/stt/route.ts` | ≤2MB 校验、按 IP 独立限流（60/min）、BYOK 豁免全局预算且不落盘、SenseVoice 标签清洗、无 Key 返回 `200 STT_UNAVAILABLE` 零报错，单测 4/4 通过 |
+| **S2-03** | `BgmPlayer` 播放、说话压低音量与总线低通滤波 | `[x]` | `src/game/core/BgmPlayer.ts`, `src/game/core/AudioSynth.ts` | `bgm_battle.ogg` 无缝循环，说话时 BGM `-8dB` / SFX `-4dB`（120ms 过渡），时缓低通 `16kHz → 800Hz`，强音联动 150ms 回声防护 |
+| **S2-04** | Space 时缓状态机、灵感槽与屏息咏唱蓄力演出（需求三延伸） | `[x]` | `src/game/core/GameEngine.ts`, `src/game/entities/Player.ts`, `src/game/systems/{CombatSystem,FxSystem,LightingSystem,Telemetry}.ts` | `NORMAL / FOCUS_PAUSED（300ms 预录） / FOCUS_CHARGING（12s 上限）`、6s 灵感槽消耗/回充、冷蓝暗角 `#34506A`、聚能姿态 + 65ms 顿帧金色爆发（实测 24 颗金字弹） |
+| **S2-05** | `BattleHUD` 基础版、话题火种、权限引导与 F3 试玩日志导出 | `[x]` | `src/config/sparks.ts`, `src/components/{BattleHUD,MicPermissionGuide,TelemetryOverlay,DebugVoiceBar,BattleCanvas}.tsx`, `src/store/useGameStore.ts` | 中/英各 50 条话题火种（沉默 4s 出现、开口消失）、羊皮纸字幕条+声波格+灵感槽、麦克风权限引导与 BYOK 设置、F3 VAD/延迟 P50/P90 与 JSON 试玩日志下载实测通过 |
+
+### 3.4 阶段 3 详细任务账本（6 / 6 · 已完工待签收）
+
+| 任务 ID | 任务名称 | 状态 | 目标产出 | 验收记录 |
+| :---: | :--- | :---: | :--- | :--- |
+| **S3-01** | `AIProvider` + Zod Schemas + Prompts + `fallbacks.ts` 静态库 | `[x]` | `src/ai/{AIProvider,schemas,prompts,fallbacks}.ts`, `src/config/{cards,topics}.ts` | OpenAI 兼容客户端、BYOK 透传不落盘、LLM 20/min 限流、6 议题×中英 + 45 中/26 英抬杠句 + 稻草人模板 + 12×2 守卫追问全部落地 |
+| **S3-02** | `/api/analyze` 服务端后处理 + 前端 `AiQueueSystem` 防并发/防过期 | `[x]` | `src/app/api/analyze/route.ts`, `src/game/systems/AiQueueSystem.ts` | 原文子串校验 + `wowOnCooldown` 硬拦截 + 2 句/6s 触发 + 并发 1 + 6s 超时与过期丢弃，无 Key 返回 `200 source: fallback` 零报错 |
+| **S3-03** | `BubbleLayer` + `keywordMatch.ts` + 双通道破防 + 嘴硬/眩晕演出 | `[x]` | `src/combat-math/keywordMatch.ts`, `src/combat-math/__tests__/keywordMatch.test.ts`, `src/game/systems/BubbleLayer.ts`, `src/game/entities/Monster.ts` | 2 行羊皮纸气泡与防重叠、复读鹦鹉/抬杠松鼠嘴硬(-50%)/稻草人谬误、关键词+AI 双通道破防、1.5s 眩晕摇晃问号+气泡炸字+×2易伤×3金币，单测 8/8 通过 |
+| **S3-04** | `localWow.ts` + `WowSystem` 卡槽 + 5 大绝招/Buff 专属起手与全屏演出 | `[x]` | `src/combat-math/localWow.ts`, `src/game/systems/WowSystem.ts`, `src/game/systems/FxSystem.ts`, `src/components/{BattleHUD,DebugVoiceBar}.tsx` | 5 种 Wow 演出（刻字巨型橡果陨石 / 3 落叶旋风 / 霜露冻结 / 灵感过载光柱 / 哑口无言波）、3 格卡槽+`1/2/3`释放+自动释放开关、萤火织者 +35% 被动全部实测通过 |
+| **S3-05** | `/api/topic-prep`（`topic` + `guardian` 双模式超时兜底） | `[x]` | `src/app/api/topic-prep/route.ts` | `topic` 4s / `guardian` 3s 超时自动切静态库，无 Key 实测返回完整论点与追问 JSON |
+| **S3-06** | 30 条标注语料 Wow 校准脚本与单测（精确率 ≥ 70%） | `[x]` | `scripts/calibrate-wow.mjs`, `src/ai/__tests__/wowCalibration.test.ts` | 10 正例 + 20 负例离线校准 **TP=10 FP=0 FN=0 TN=20（Precision 100%, Recall 100%, 10/10 精确匹配类型）**，支持 `--live` 真模型实测 |
+
+### 3.5 阶段 4 详细任务账本（7 / 7 · 已完工待签收）
+
+| 任务 ID | 任务名称 | 状态 | 目标产出 | 验收记录 |
+| :---: | :--- | :---: | :--- | :--- |
+| **S4-01** | `RunDirector` 状态机、计时暂停规则与高度计 | `[x]` | `src/config/run.ts`, `src/game/systems/RunDirector.ts`, `src/game/systems/__tests__/runDirector.test.ts` | 全状态机流转、爬藤/选卡/守卫/时间到计时暂停与每层 30m 高度计，12 条新单测全部通过（总 51/51） |
+| **S4-02** | `VineSystem`、动态生长开花藤蔓与 3s `ClimbCutscene` | `[x]` | `src/game/systems/VineSystem.ts`, `src/game/entities/Vine.ts`, `src/game/map/ClimbCutscene.ts` | 论战精英/自由内容涨能（声波弹 0 能量）、能量飘字、分节弹性生长开花+残怪逃离、3s 树皮 120px/s 视差爬藤过场实测通过 |
+| **S4-03** | L1–L5+ 多层配置、分层明暗色调曲线与战局动态微调 | `[x]` | `src/config/layers.ts`, `src/game/core/AssetLoader.ts`, `src/game/map/LayerStage.ts`, `src/game/systems/LightingSystem.ts` | L1 极暗根洞(0.62) → L2 暗藤廊(0.48) → L3 叶海(0.32) → L4 云顶(0.28) → L5+ 晚霞/星夜/极光循环；枭王展盾压暗与最后 30s 红脉动 |
+| **S4-04** | 10 张三选一升级池、`UpgradeSystem` 与 `UpgradePicker`（语音+点击） | `[x]` | `src/config/upgrades.ts`, `src/game/systems/UpgradeSystem.ts`, `src/components/UpgradePicker.tsx` | 10 张卡含「藤蔓亲和」、首次必出「屏息咏唱」、叠层上限 3 级、支持 `picking` 语音念卡名/序号及点击/`1/2/3` 选择 |
+| **S4-05** | 论战攀登、150s 论点动摇与杠精枭王 Boss 战动作/三通道破盾 | `[x]` | `src/game/entities/Monster.ts`, `src/game/systems/{AutoMoveSystem,SpawnSystem,CombatSystem}.ts` | L1(2)/L2(2)/L3(3) 论点精英 + 150s 动摇；L4 枭王 3 层 80 盾、2s 审题时缓、三通道破盾 2.5s 眩晕、8s 红线俯冲躲避、12s 召鹦鹉实测通过 |
+| **S4-06** | 自由攀登时长、`TimeUpPanel`、攀登进度 HUD 与开发开局/暂停菜单 | `[x]` | `src/components/{TimeUpPanel,RunSetupModal,BattleHUD,DebugVoiceBar,BattleCanvas}.tsx`, `src/store/useGameStore.ts` | 3/5/8 分钟/不限时、云顶守卫 AI 引用追问、`TimeUpPanel` 三选、右侧小树高度计、暂停下树结算、无 Key 双模式完整可玩 |
+| **S4-07** | 难度曲线公式与阶段 4 视听音效 | `[x]` | `src/config/run.ts`, `src/game/core/{AudioSynth,BgmPlayer,GameEngine}.ts` | `(1+0.25×层)×(1+0.04×分)` 难度曲线、30 怪上限、新增 `vine_grow`/`vine_bloom`/`climb`/`owl_hoot`/`time_up` 音效、L4+ BGM 强度强化 |
+
 ---
 
 ## 4. 阶段 0 美术资产台账（87 张正式 PNG 全部签收）
@@ -73,35 +119,35 @@
 ## 5. 阶段 1–6 里程碑清单（概览索引）
 
 ### 第一阶段（续）
-- [ ] **S1-01** `GameEngine` 主循环、事件总线、UI 快照
-- [ ] **S1-02** `LayerStage`（L3 多边形、刷怪点、光源、粒子、`P` 键）
-- [ ] **S1-03** `AutoMoveSystem` + 需求一朝向优先级状态机
-- [ ] **S1-04** `density.ts` 密度公式 v2 + Vitest 单元测试
-- [ ] **S1-05** 双层伤害（声波弹 + 字弹防溢出）+ 需求三/CR-006（三职业专属平A：剑斩 / 追踪能量球+星爆 / 穿透箭 + 武器 Lv.1/3/5 进化）
-- [ ] **S1-06** 需求二（呼吸待机 + Q弹移动小跑）+ 需求四（鹦鹉/松鼠/稻草人攻击动作与特效）
-- [ ] **S1-07** 需求五（英雄/小怪受击、无敌闪烁、言灵护体、阵亡爆散）
-- [ ] **S1-08** `LightingSystem`（L3 遮罩与光圈）、`AudioSynth`、`DebugVoiceBar`、`F3` 面板
-- [ ] **S2-01** AudioWorklet + 自适应底噪 VAD + Onset + 回声防护
-- [ ] **S2-02** `/api/stt`（SenseVoice 标签清洗、BYOK、限流、无 Key 降级）
-- [ ] **S2-03** `BgmPlayer` 播放与说话压低音量
-- [ ] **S2-04** Space 时缓状态机 + 需求三（屏息咏唱蓄力姿态与爆发动作）
-- [ ] **S2-05** `BattleHUD` 基础版 + 话题火种 + 权限引导 + 试玩日志导出
+- [x] **S1-01** `GameEngine` 主循环、事件总线、UI 快照
+- [x] **S1-02** `LayerStage`（L3 多边形、刷怪点、光源、粒子、`P` 键）
+- [x] **S1-03** `AutoMoveSystem` + 需求一朝向优先级状态机
+- [x] **S1-04** `density.ts` 密度公式 v2 + Vitest 单元测试
+- [x] **S1-05** 双层伤害（声波弹 + 字弹防溢出）+ 需求三/CR-006（三职业专属平A + 武器 Lv.1/3/5）+ CR-010（命中头顶弹词 + Wow 全屏绝招）
+- [x] **S1-06** 需求二（呼吸待机 + Q弹移动小跑）+ 需求四（鹦鹉/松鼠/稻草人攻击动作与特效）
+- [x] **S1-07** 需求五（英雄/小怪受击、无敌闪烁、言灵护体、阵亡爆散）
+- [x] **S1-08** `LightingSystem`（L3 遮罩与光圈）、`AudioSynth`、`DebugVoiceBar`、`F3` 面板
+- [x] **S2-01** AudioWorklet + 自适应底噪 VAD + Onset + 回声防护
+- [x] **S2-02** `/api/stt`（SenseVoice 标签清洗、BYOK、限流、无 Key 降级）
+- [x] **S2-03** `BgmPlayer` 播放与说话压低音量
+- [x] **S2-04** Space 时缓状态机 + 需求三（屏息咏唱蓄力姿态与爆发动作）
+- [x] **S2-05** `BattleHUD` 基础版 + 话题火种 + 权限引导 + 试玩日志导出
 - [ ] **GATE-1** 🚦 手感关口（5 人真麦实测 + 每分钟藤蔓能量采集）
 
 ### 第二阶段
-- [ ] **S3-01** `AIProvider` + Zod + Prompts + 限流 + `fallbacks.ts` 静态库
-- [ ] **S3-02** `/api/analyze` 服务端后处理 + 前端防并发/丢弃过期
-- [ ] **S3-03** `BubbleLayer` + 双通道破防 + 需求五（嘴硬格挡 + 破防眩晕摇晃）
-- [ ] **S3-04** Wow 映射 + 卡槽 + 需求三（3 大招 + Buff 专属起手与全屏演出）
-- [ ] **S3-05** `/api/topic-prep`（`topic` + `guardian` 双模式）
-- [ ] **S3-06** 30 条标注语料 Wow 校准（精确率 ≥ 70%）
-- [ ] **S4-01** `RunDirector` 状态机、计时暂停与高度计
-- [ ] **S4-02** `VineSystem`、藤蔓生长开花与 3s `ClimbCutscene`
-- [ ] **S4-03** L1–L5+ 配置 + 需求六（分层明暗色调体系 + 战局动态微调）
-- [ ] **S4-04** 三选一升级（`picking` 念卡名 + 10 张卡池）
-- [ ] **S4-05** 论战攀登 + 需求四/五（杠精枭王俯冲/召唤/展盾/破盾眩晕动作）
-- [ ] **S4-06** 自由攀登（时长、能量表、云顶守卫、`TimeUpPanel`）
-- [ ] **S4-07** 难度曲线与 L1–L3 / L4+ BGM 切换
+- [x] **S3-01** `AIProvider` + Zod + Prompts + 限流 + `fallbacks.ts` 静态库
+- [x] **S3-02** `/api/analyze` 服务端后处理 + 前端防并发/丢弃过期
+- [x] **S3-03** `BubbleLayer` + 双通道破防 + 需求五（嘴硬格挡 + 破防眩晕摇晃）
+- [x] **S3-04** Wow 映射 + 卡槽 + 需求三（3 大招 + Buff 专属起手与全屏演出）
+- [x] **S3-05** `/api/topic-prep`（`topic` + `guardian` 双模式）
+- [x] **S3-06** 30 条标注语料 Wow 校准（精确率 ≥ 70%）
+- [x] **S4-01** `RunDirector` 状态机、计时暂停与高度计
+- [x] **S4-02** `VineSystem`、藤蔓生长开花与 3s `ClimbCutscene`
+- [x] **S4-03** L1–L5+ 配置 + 需求六（分层明暗色调体系 + 战局动态微调）
+- [x] **S4-04** 三选一升级（`picking` 念卡名 + 10 张卡池）
+- [x] **S4-05** 论战攀登 + 需求四/五（杠精枭王俯冲/召唤/展盾/破盾眩晕动作）
+- [x] **S4-06** 自由攀登（时长、能量表、云顶守卫、`TimeUpPanel`）
+- [x] **S4-07** 难度曲线与 L1–L3 / L4+ BGM 切换
 
 ### 第三阶段
 - [ ] **S5-01** L0 树下营地 6 步新手教学房 `TutorialDirector`
@@ -127,6 +173,12 @@
 | **CR-006** | 2026-12-27 | 用户反馈 | 确立三职业严格区分攻击形态（骑士挥剑斩击 / 法师追踪能量球+星爆 / 游侠拉弓穿透箭，禁止复用小蓝球）并强化肉鸽高频打击感与特效；采用「路线 1：武器三阶进阶进化（Lv.1→Lv.3→Lv.5）」补齐 6 把进阶武器与 7 套战斗特效贴图，在 `/dev/style` 验收通过。 | 阶段 0、1、5 |
 | **CR-007** | 2026-12-27 | 用户签收 | 用户验收通过阶段 0；清理临时目录 `public/assets/poc/`，最终保留 **87 张正式 PNG**（`check-palette` 零违规），整理 §7 阶段 1 交接清单。 | 阶段 0 → 阶段 1 |
 | **CR-008** | 2026-12-27 | 用户定名 | 正式启用新项目名 **《言灵之树（VoxSpire）》**（原暂定名「言灵地牢 / VoxDungeon」），已同步页面标题并推送至 `https://github.com/GiaoGen/VoxSpire`。 | 全局 |
+| **CR-009** | 2026-12-27 | 阶段 1 启动规划 | 完成阶段 1（`S1-01` ~ `S1-08`）工程架构拆解、L3 八角木台几何与刷怪点规划、PixiJS v8 像素字弹缓存方案（`PixelGlyphCache`）及预期验收效果说明，并同步建立 `§3.2 阶段 1 详细任务账本`。 | 阶段 1 |
+| **CR-010** | 2026-12-27 | 用户确认与补充需求 | ① 确认首页 `/` 直接作为阶段 1 L3 实战台入口（保留跳 `/dev/style` 链接）；② 调整中英文字弹显示逻辑：**仅经过过滤/AI 判定有必要转化的有效语句才触发文字显示，且在武器/弹道命中怪物瞬间弹出在被击小怪头顶**（预留 AI 返回语句字段接口）；③ **Wow Point 触发全屏超级爽感绝招打击**（全屏像素金句横幅 + 英雄施法阵 + 全场冲击波/陨石/星爆打击 + 强顿帧震屏 + 暴击爆散），阶段 1 先落地完整演出管线与调试触发。 | 阶段 1、3 |
+| **CR-011** | 2026-12-27 | 浏览器实测修复 | PixiJS v8 在 640×360 像素画布下默认改用原生 `canvas` 渲染器（保留 `?renderer=webgl` 切换），彻底消除无 GPU/软件 WebGL 环境空白帧问题，同时配合 `LightingSystem` 20Hz 光照图节流使 30 怪满屏压测帧率跃升至 **91–109 FPS**；修复 `BattleCanvas` `box-content` 严格整数尺寸与 `F3` 面板锚定位置。 | 阶段 1+ |
+| **CR-012** | 2026-12-27 | 阶段 1 签收 → 阶段 2 启动 | 用户验收通过阶段 1，正式启动阶段 2（`S2-01 ~ S2-05`）：真实麦克风 AudioWorklet+VAD+回声防护、`/api/stt`（BYOK/限流/无 Key 降级）、`BgmPlayer` 压低音量与低通、Space 时缓与屏息咏唱蓄力动作、话题火种与 F3 试玩日志导出。 | 阶段 2 |
+| **CR-013** | 2026-12-27 | 启动阶段 3 | 正式启动第二阶段 · 阶段 3（`S3-01 ~ S3-06`）：AI 抬杠大脑（`/api/analyze`、`/api/topic-prep`、静态兜底库）、九宫格羊皮纸气泡层与双通道破防、嘴硬/眩晕演出、5 大 Wow 绝招与 3 格卡槽、30 条语料 Wow 校准。 | 阶段 3 |
+| **CR-014** | 2026-12-27 | 启动阶段 4 | 阶段 3 验收通过，正式启动阶段 4（`S4-01 ~ S4-07`）：`RunDirector` 多层攀登状态机、L1–L5+ 分层明暗色调演进、藤蔓生长开花与 3s 爬藤过场、10 张三选一升级（支持语音念卡名）、论战/自由双模式与杠精枭王/云顶守卫 Boss 战。 | 阶段 4 |
 
 ---
 
