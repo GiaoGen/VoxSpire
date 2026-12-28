@@ -2,10 +2,10 @@
 /* eslint-disable @next/next/no-img-element */
 
 import React, { useCallback, useState } from 'react';
+import { getWeaponsForHero } from '@/config/weapons';
 import type {
   GameEngineHandle,
   HeroId,
-  WeaponTier,
   WowType,
 } from '@/game/core/types';
 import type { LocaleCode } from '@/locales/types';
@@ -25,7 +25,6 @@ const HERO_BUTTONS: ReadonlyArray<{
   { id: 'feather_ranger', label: '羽叶游侠', accent: '#E39256' },
 ];
 
-const WEAPON_TIERS: readonly WeaponTier[] = [1, 3, 5];
 const DEBUG_FLOORS: readonly number[] = [1, 2, 3, 4, 5];
 
 const QUICK_SENTENCES: Record<
@@ -294,6 +293,22 @@ export default function DebugVoiceBar({ engineRef }: DebugVoiceBarProps) {
           </button>
           <button
             type="button"
+            onClick={() => engineRef.current?.debugGrantCoins(100)}
+            className="cursor-pointer border border-[#C2973F] bg-[#3E2A20] px-1.5 py-0.5 text-[11px] leading-none text-[#FFD166] hover:bg-[#563A2B]"
+            title="调试一键 +100 局内金币"
+          >
+            +100金
+          </button>
+          <button
+            type="button"
+            onClick={() => engineRef.current?.debugOpenShop()}
+            className="cursor-pointer border border-[#86AE4C] bg-[#1E3A2A] px-1.5 py-0.5 text-[11px] leading-none text-[#B5CF6A] hover:bg-[#2C5234]"
+            title="调试立即弹出金币兑换商店与升级界面"
+          >
+            开商店
+          </button>
+          <button
+            type="button"
             onClick={() => setRunSetupOpen(true)}
             className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 text-[11px] leading-none text-[#FFF1B8] hover:bg-[#563A2B]"
             title="打开模式/议题/时长与开局选择器"
@@ -483,22 +498,23 @@ export default function DebugVoiceBar({ engineRef }: DebugVoiceBarProps) {
             })}
           </div>
 
-          {/* Weapon Tier Switcher */}
+          {/* V1.1 Class Weapon Switcher (All 6 Bespoke Weapons for Active Hero) */}
           <div className="flex items-center border border-[#3B2621] bg-[#141A16] p-0.5">
-            {WEAPON_TIERS.map((tier) => {
-              const active = snapshot.weaponTier === tier;
+            {getWeaponsForHero(snapshot.heroId).map((w, idx) => {
+              const active = snapshot.weaponId === w.id;
               return (
                 <button
-                  key={tier}
+                  key={w.id}
                   type="button"
-                  onClick={() => engineRef.current?.setWeaponTier(tier)}
-                  className={`cursor-pointer px-1.5 py-0.5 text-[11px] ${
+                  onClick={() => engineRef.current?.setWeaponId(w.id)}
+                  className={`cursor-pointer px-1.5 py-0.5 text-[10px] ${
                     active
                       ? 'bg-[#563A2B] text-[#FFD166]'
                       : 'text-[#B8946A] hover:text-[#F4E6CC]'
                   }`}
+                  title={`${w.nameZh} (${w.vfxTagZh})`}
                 >
-                  Lv.{tier}
+                  W{idx + 1}
                 </button>
               );
             })}

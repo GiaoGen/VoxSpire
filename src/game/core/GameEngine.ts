@@ -21,6 +21,7 @@ import { computeEndlessScaling } from '@/config/progression';
 import { isBossFloor, TOPIC_ELITES_BY_FLOOR } from '@/config/run';
 import { pickRandomSpark } from '@/config/sparks';
 import { getTopicById } from '@/config/topics';
+import { getStarterWeaponId, getWeaponDef } from '@/config/weapons';
 import { AssetLoader } from '@/game/core/AssetLoader';
 import { AudioSynth } from '@/game/core/AudioSynth';
 import { BgmPlayer } from '@/game/core/BgmPlayer';
@@ -39,6 +40,7 @@ import type {
   RunResultPayload,
   RunStartOptions,
   UltimateCard,
+  WeaponId,
   WeaponTier,
   WowType,
 } from '@/game/core/types';
@@ -57,6 +59,7 @@ import { FxSystem } from '@/game/systems/FxSystem';
 import { LightingSystem } from '@/game/systems/LightingSystem';
 import { RunDirector } from '@/game/systems/RunDirector';
 import { ScoreSystem } from '@/game/systems/ScoreSystem';
+import { ShopSystem } from '@/game/systems/ShopSystem';
 import { SpawnSystem } from '@/game/systems/SpawnSystem';
 import { TargetingSystem } from '@/game/systems/TargetingSystem';
 import { Telemetry } from '@/game/systems/Telemetry';
@@ -174,9 +177,12 @@ export class GameEngine implements GameEngineHandle {
   // V1.1 core systems
   private readonly runDirector = new RunDirector();
   private readonly scoreSystem = new ScoreSystem();
+  private readonly shopSystem = new ShopSystem();
   private readonly upgradeSystem = new UpgradeSystem();
   private readonly tutorial = new TutorialDirector();
   private heroLevel = 1;
+  private weaponId: WeaponId;
+  private weaponRefine = 0;
   private currentLayerConfig: LayerConfig = L1_ROOTS_LAYER;
   private topicPrep: TopicPrepResponse | null = null;
   private guardianQuestion: GuardianPrepResponse | null = null;
@@ -284,6 +290,8 @@ export class GameEngine implements GameEngineHandle {
     this.container = container;
     this.onSnapshot = onSnapshot;
     this.heroId = initialOpts?.heroId ?? 'acorn_knight';
+    this.weaponId = getStarterWeaponId(this.heroId);
+    this.weaponRefine = 0;
     if (initialOpts?.weaponLevel !== undefined) {
       this.weaponLevel = clampWeaponLevel(initialOpts.weaponLevel);
       this.weaponTier = weaponTierFromLevel(this.weaponLevel);
@@ -686,17 +694,31 @@ export class GameEngine implements GameEngineHandle {
     }
     this.bossReadSlowTimer = 0;
     this.focusState = 'NORMAL';
+
+    const fromLevel = this.heroLevel;
     this.heroLevel += 1;
 
-    if (opts?.healHero && this.player) {
+    let maxHpGain = 15;
+    let healedHp = 0;
+    if (this.player) {
+      const lvRes = this.player.applyHeroLevel(this.heroLevel, {
+        grantHpGain: true,
+      });
+      maxHpGain = lvRes.maxHpGain;
       const healAmt = Math.max(
         1,
         Math.round(this.player.maxHp * ENGINE_CONSTANTS.STAGE_CLEAR_HEAL_RATIO)
       );
-      const healed = this.player.heal(healAmt);
-      if (healed > 0) {
-        this.audio?.playHeroHeal();
-        this.fx?.spawnHealNumber(this.player.x, this.player.y, healed);
+      healedHp = this.player.heal(healAmt);
+      this.fx?.spawnSparks(
+        this.player.x,
+        this.player.y - 16,
+        ['#FFD166', '#FFF8E7', '#B5CF6A'],
+        18,
+        1.2
+      );
+      if (healedHp > 0) {
+        this.fx?.spawnHealNumber(this.player.x, this.player.y, healedHp);
       }
     }
 
@@ -707,7 +729,27 @@ export class GameEngine implements GameEngineHandle {
       });
     }
 
-    this.upgradeSystem.rollChoices();
+    this.audio?.playLevelUp();
+    this.audio?.playShopOpen();
+
+    this.shopSystem.openShop({
+      heroId: this.heroId,
+      heroLevel: this.heroLevel,
+      equippedWeaponId: this.weaponId,
+      weaponRefine: this.weaponRefine,
+      runCoins: this.combat?.collectedCoins ?? 0,
+      hpRatio: this.player
+        ? this.player.hp / Math.max(1, this.player.maxHp)
+        : 1,
+      upgradeSystem: this.upgradeSystem,
+      levelUpBanner: {
+        fromLevel,
+        toLevel: this.heroLevel,
+        atkPctGain: 15,
+        maxHpGain,
+        healedHp,
+      },
+    });
     this.activeVoice?.setMode('picking');
     this.pushSnapshotNow();
   }
@@ -802,6 +844,7 @@ export class GameEngine implements GameEngineHandle {
       this.combat.wordBullets.length = 0;
       for (const c of this.combat.coins) c.destroy();
       this.combat.coins.length = 0;
+      this.combat.clearEnemyProjectiles();
     }
     this.bubbleLayer?.clear();
     this.fx?.renderBossDiveLane(null);
@@ -851,7 +894,12 @@ export class GameEngine implements GameEngineHandle {
     this.spawner.spawnInitialWave(
       this.monsters,
       (m) => this.onMonsterSpawned(m),
-      this.elapsedSec
+      this.elapsedSec,
+      {
+        mode: this.runDirector.mode,
+        score: this.scoreSystem.getTotalScore(),
+        wave: this.runDirector.wave,
+      }
     );
 
     // Topic mode non-boss floors: spawn the floor's argument Scarecrow elites (L1:2 / L2:2 / L3:3)
@@ -894,6 +942,9 @@ export class GameEngine implements GameEngineHandle {
       {
         isGuardian,
         elapsedSec: this.elapsedSec,
+        mode: this.runDirector.mode,
+        score: this.scoreSystem.getTotalScore(),
+        wave: this.runDirector.wave,
         questions,
         onBossShieldDeployed: (boss, phase, q) => {
           this.handleBossShieldDeployed(boss, phase, q);
@@ -1288,14 +1339,22 @@ export class GameEngine implements GameEngineHandle {
 
     const phase = this.runDirector.phase;
 
-    // V1.1 Voice Picking during SHOP_OPEN
+    // V1.1 Voice Shopping during SHOP_OPEN (买一/二/三/四, 刷新, 磨砺升级, 继续)
     if (phase === 'SHOP_OPEN') {
-      const idx = this.upgradeSystem.matchVoiceChoice(
+      const action = this.shopSystem.matchVoiceAction(
         utterance.text,
         this.locale
       );
-      if (idx !== null) {
-        this.pickUpgrade(idx);
+      if (action) {
+        if (action.type === 'buy_slot') {
+          this.buyShopSlot(action.index);
+        } else if (action.type === 'reroll') {
+          this.rerollShop();
+        } else if (action.type === 'hone_level') {
+          this.buyShopLevelUp();
+        } else if (action.type === 'close') {
+          this.closeShop();
+        }
       } else {
         this.pushSnapshotNow();
       }
@@ -2197,6 +2256,8 @@ export class GameEngine implements GameEngineHandle {
     this.onSnapshot({
       ready: this.ready,
       heroId: this.player.heroId,
+      weaponId: this.player.weaponId,
+      weaponRefine: this.player.weaponRefine,
       weaponTier: this.player.weaponTier,
       weaponLevel: this.weaponLevel,
       locale: this.locale,
@@ -2287,6 +2348,7 @@ export class GameEngine implements GameEngineHandle {
       upgradeChoices: isTutorialActive
         ? []
         : this.upgradeSystem.getCurrentChoices(),
+      shop: isTutorialActive ? null : this.shopSystem.getSnapshot(),
       ownedUpgrades: this.upgradeSystem.getOwnedSnapshot(),
       boss: isTutorialActive ? null : (activeBoss?.getBossSnapshot() ?? null),
       tutorial: this.tutorial.getSnapshot(this.locale),
@@ -2367,7 +2429,10 @@ export class GameEngine implements GameEngineHandle {
     this.tutorialMeteorDelayTimer = 0;
     this.settledEarly = false;
     this.heroLevel = 1;
+    this.weaponId = getStarterWeaponId(this.heroId);
+    this.weaponRefine = 0;
     this.scoreSystem.reset();
+    this.shopSystem.reset();
 
     this.focusState = 'NORMAL';
     this.bossReadSlowTimer = 0;
@@ -2466,11 +2531,15 @@ export class GameEngine implements GameEngineHandle {
     this.settledEarly = false;
     this.heroLevel = 1;
     this.scoreSystem.reset();
+    this.shopSystem.reset();
 
     if (opts.heroId && opts.heroId !== this.heroId) {
       this.heroId = opts.heroId;
       this.player.setHero(opts.heroId);
     }
+    this.weaponId = getStarterWeaponId(this.heroId);
+    this.weaponRefine = 0;
+    this.player.setWeaponId(this.weaponId, 0);
     if (opts.weaponLevel !== undefined) {
       this.weaponLevel = clampWeaponLevel(opts.weaponLevel);
       this.weaponTier = weaponTierFromLevel(this.weaponLevel);
@@ -2570,23 +2639,66 @@ export class GameEngine implements GameEngineHandle {
   }
 
   pickUpgrade(index: number): void {
-    if (this.destroyed || this.runDirector.phase !== 'SHOP_OPEN') return;
-    const prevMaxInsp = this.upgradeSystem.getModifiers().maxInspirationSec;
-    const picked = this.upgradeSystem.pickByIndex(index);
-    if (!picked) return;
+    this.buyShopSlot(index);
+  }
 
-    this.audio?.unlock();
-    this.audio?.playBuffChime();
-
-    const nextMaxInsp = this.upgradeSystem.getModifiers().maxInspirationSec;
-    if (nextMaxInsp > prevMaxInsp) {
-      this.inspirationSec = Math.min(
-        nextMaxInsp,
-        this.inspirationSec + (nextMaxInsp - prevMaxInsp)
-      );
+  buyShopSlot(index: number): void {
+    if (
+      this.destroyed ||
+      this.runDirector.phase !== 'SHOP_OPEN' ||
+      !this.combat ||
+      !this.player
+    ) {
+      return;
     }
 
-    if (this.player) {
+    const res = this.shopSystem.buySlot(index, this.combat.collectedCoins);
+    if (!res.ok || !res.slot) {
+      return;
+    }
+
+    this.audio?.unlock();
+    if (res.cost > 0) {
+      this.combat.spendCoins(res.cost);
+    }
+
+    const slot = res.slot;
+    if (slot.kind === 'weapon' && slot.weaponId) {
+      this.weaponId = slot.weaponId;
+      this.weaponRefine = 0;
+      this.player.setWeaponId(slot.weaponId, 0);
+      this.audio?.playLevelUp();
+      this.lighting?.triggerGoldFlash(0.42);
+      this.fx?.spawnSparks(
+        this.player.x,
+        this.player.y - 16,
+        ['#FFD166', '#FFF8E7', getWeaponDef(slot.weaponId).accentHex],
+        24,
+        1.45
+      );
+    } else if (slot.kind === 'weapon_refine') {
+      this.weaponRefine += 1;
+      this.player.setWeaponId(this.weaponId, this.weaponRefine);
+      this.audio?.playLevelUp();
+      this.lighting?.triggerGoldFlash(0.35);
+      this.fx?.spawnSparks(
+        this.player.x,
+        this.player.y - 16,
+        ['#FFD166', '#FFF8E7', '#F5A84A'],
+        20,
+        1.35
+      );
+    } else if (slot.kind === 'upgrade' && slot.upgradeId) {
+      const prevMaxInsp = this.upgradeSystem.getModifiers().maxInspirationSec;
+      this.upgradeSystem.grantUpgrade(slot.upgradeId);
+      const nextMaxInsp = this.upgradeSystem.getModifiers().maxInspirationSec;
+      if (nextMaxInsp > prevMaxInsp) {
+        this.inspirationSec = Math.min(
+          nextMaxInsp,
+          this.inspirationSec + (nextMaxInsp - prevMaxInsp)
+        );
+      }
+      this.audio?.playShopBuy();
       this.fx?.spawnSparks(
         this.player.x,
         this.player.y - 16,
@@ -2594,11 +2706,114 @@ export class GameEngine implements GameEngineHandle {
         16,
         1.2
       );
+    } else if (slot.kind === 'card' && slot.cardKind && this.wowSystem) {
+      this.wowSystem.addPurchasedCard(
+        slot.cardKind,
+        this.locale,
+        this.elapsedSec
+      );
+      this.audio?.playShopBuy();
+      this.fx?.spawnSparks(
+        this.player.x,
+        this.player.y - 16,
+        ['#FFD166', '#A9D8EC', '#FFF8E7'],
+        16,
+        1.2
+      );
+    } else if (slot.kind === 'heal') {
+      const amt = Math.max(
+        1,
+        Math.round(this.player.maxHp * (slot.healRatio ?? 0.45))
+      );
+      const healed = this.player.heal(amt);
+      this.audio?.playHeroHeal();
+      this.audio?.playShopBuy();
+      if (healed > 0) {
+        this.fx?.spawnHealNumber(this.player.x, this.player.y, healed);
+      }
     }
 
+    this.pushSnapshotNow();
+  }
+
+  rerollShop(): void {
+    if (
+      this.destroyed ||
+      this.runDirector.phase !== 'SHOP_OPEN' ||
+      !this.combat ||
+      !this.player
+    ) {
+      return;
+    }
+    const res = this.shopSystem.reroll({
+      heroId: this.heroId,
+      heroLevel: this.heroLevel,
+      equippedWeaponId: this.weaponId,
+      weaponRefine: this.weaponRefine,
+      runCoins: this.combat.collectedCoins,
+      hpRatio: this.player.hp / Math.max(1, this.player.maxHp),
+      upgradeSystem: this.upgradeSystem,
+    });
+    if (!res.ok) return;
+    this.audio?.unlock();
+    this.combat.spendCoins(res.cost);
+    this.audio?.playShopBuy();
+    this.pushSnapshotNow();
+  }
+
+  buyShopLevelUp(): void {
+    if (
+      this.destroyed ||
+      this.runDirector.phase !== 'SHOP_OPEN' ||
+      !this.combat ||
+      !this.player
+    ) {
+      return;
+    }
+    const cost = this.shopSystem.getHoneLevelCost(this.heroLevel);
+    if (this.combat.collectedCoins < cost) return;
+
+    this.audio?.unlock();
+    this.combat.spendCoins(cost);
+    this.heroLevel += 1;
+    this.player.applyHeroLevel(this.heroLevel, { grantHpGain: true });
+    const bonusHeal = Math.max(1, Math.round(this.player.maxHp * 0.1));
+    this.player.heal(bonusHeal);
+    this.shopSystem.onHeroLevelChanged(this.heroLevel);
+
+    this.audio?.playLevelUp();
+    this.lighting?.triggerGoldFlash(0.32);
+    this.fx?.spawnSparks(
+      this.player.x,
+      this.player.y - 16,
+      ['#FFD166', '#FFF8E7', '#B5CF6A'],
+      18,
+      1.3
+    );
+    this.pushSnapshotNow();
+  }
+
+  closeShop(): void {
+    if (this.destroyed || this.runDirector.phase !== 'SHOP_OPEN') return;
+    this.audio?.unlock();
+    this.shopSystem.closeShop();
     this.runDirector.completeShopClose();
     this.activeVoice?.setMode('active');
     this.pushSnapshotNow();
+  }
+
+  debugGrantCoins(amount = 100): void {
+    if (this.destroyed || !this.combat) return;
+    this.audio?.unlock();
+    this.combat.grantBonusCoins(amount);
+    this.pushSnapshotNow();
+  }
+
+  debugOpenShop(): void {
+    if (this.destroyed || !this.ready || this.tutorial.isActive()) return;
+    if (!this.runDirector.openDebugShop()) return;
+    this.audio?.unlock();
+    this.onEnterShopOpen({ healHero: false });
   }
 
   skipPortraitTransition(): void {
@@ -2737,10 +2952,33 @@ export class GameEngine implements GameEngineHandle {
 
   setHero(heroId: HeroId): void {
     this.heroId = heroId;
+    this.weaponId = getStarterWeaponId(heroId);
+    this.weaponRefine = 0;
     this.runDirector.setHeroId(heroId);
     this.player?.setHero(heroId);
     if (this.combat && heroId !== 'feather_ranger') {
       this.combat.rangerCombo = 0;
+    }
+    this.pushSnapshotNow();
+  }
+
+  setWeaponId(weaponId: WeaponId): void {
+    const def = getWeaponDef(weaponId);
+    if (!def) return;
+    if (def.heroId !== this.heroId) {
+      this.setHero(def.heroId);
+    }
+    this.weaponId = weaponId;
+    this.weaponRefine = 0;
+    this.player?.setWeaponId(weaponId, 0);
+    if (this.player) {
+      this.fx?.spawnSparks(
+        this.player.x,
+        this.player.y - 16,
+        ['#FFD166', '#FFF8E7', def.accentHex],
+        18,
+        1.3
+      );
     }
     this.pushSnapshotNow();
   }
@@ -2957,6 +3195,8 @@ export class GameEngine implements GameEngineHandle {
       validUtteranceCount: scoreSnap.validUtteranceCount,
       waveReached: this.runDirector.wave,
       heroLevel: this.heroLevel,
+      finalWeaponId: this.weaponId,
+      weaponRefine: this.weaponRefine,
       maxSingleUtteranceBullets:
         this.combat?.getMaxSingleUtteranceBullets() ?? 0,
       avgNoveltyRatio: this.combat?.getAvgNoveltyRatio() ?? 0,

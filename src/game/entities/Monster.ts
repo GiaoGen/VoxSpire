@@ -49,6 +49,14 @@ export interface MonsterStrikeEvent {
   impactX: number;
   impactY: number;
   reach: number;
+  rangedProjectile?: {
+    startX: number;
+    startY: number;
+    targetX: number;
+    targetY: number;
+    speed: number;
+    damage: number;
+  };
 }
 
 export interface MonsterDamageResult {
@@ -57,6 +65,7 @@ export interface MonsterDamageResult {
   wasStubborn: boolean;
   hitShield: boolean;
   shieldJustBroke: boolean;
+  armorJustShattered?: boolean;
 }
 
 let nextMonsterUid = 1;
@@ -78,6 +87,8 @@ export class Monster {
   y: number;
   hp: number;
   maxHp: number;
+  dmgMult: number;
+  speedMult: number;
   facing: 1 | -1 = -1;
 
   state: MonsterState = 'chase';
@@ -88,6 +99,7 @@ export class Monster {
   // Stage 3: Bubble, defense break, stun, freeze & speechless states
   bubble: MonsterBubble | null = null;
   brokenVulnerable = false;
+  armorBroken = false;
   stunTimer = 0;
   freezeTimer = 0;
   speechlessTimer = 0;
@@ -136,13 +148,19 @@ export class Monster {
   private breathPhase: number;
   private readonly breathSpeed: number;
   private walkPhase: number;
+  private behaviorPhase: number;
+  private specialTimer: number;
+  private specialActiveTimer = 0;
+  private flankSign: 1 | -1;
 
   constructor(
     assets: AssetLoader,
     kind: MonsterId,
     startX: number,
     startY: number,
-    hpMult = 1
+    hpMult = 1,
+    dmgMult = 1,
+    speedMult = 1
   ) {
     this.id = `mon_${nextMonsterUid++}`;
     this.kind = kind;
@@ -153,11 +171,16 @@ export class Monster {
     this.y = startY;
     this.maxHp = Math.max(1, Math.round(this.config.maxHp * Math.max(0.2, hpMult)));
     this.hp = this.maxHp;
+    this.dmgMult = Math.max(0.5, dmgMult);
+    this.speedMult = Math.max(0.6, Math.min(1.65, speedMult));
 
     // Requirement 2: Randomized breathPhase so 30 monsters breathe out of phase
     this.breathPhase = Math.random() * Math.PI * 2;
     this.breathSpeed = (Math.PI * 2) / (1.8 + Math.random() * 0.6);
     this.walkPhase = Math.random() * Math.PI * 2;
+    this.behaviorPhase = Math.random() * Math.PI * 2;
+    this.specialTimer = 1.4 + Math.random() * 1.8;
+    this.flankSign = Math.random() < 0.5 ? 1 : -1;
 
     this.container = new Container();
     this.container.position.set(Math.round(startX), Math.round(startY));
@@ -466,6 +489,22 @@ export class Monster {
 
     const wasStubborn = this.isStubborn();
     let effectiveAmount = amount;
+    let armorJustShattered = false;
+
+    // V1.1 Thorn Beetle armored carapace (-25% normal damage; crit/break shatters carapace!)
+    if (
+      this.kind === 'thorn_beetle' &&
+      !this.armorBroken &&
+      !this.brokenVulnerable
+    ) {
+      if (isCrit) {
+        this.armorBroken = true;
+        armorJustShattered = true;
+      } else {
+        effectiveAmount *= 0.75;
+      }
+    }
+
     if (wasStubborn) {
       effectiveAmount *= ENGINE_CONSTANTS.STUBBORN_DAMAGE_MULT;
     }
@@ -521,6 +560,7 @@ export class Monster {
         wasStubborn,
         hitShield: false,
         shieldJustBroke: false,
+        armorJustShattered,
       };
     }
 
@@ -530,6 +570,7 @@ export class Monster {
       wasStubborn,
       hitShield: false,
       shieldJustBroke: false,
+      armorJustShattered,
     };
   }
 
@@ -563,6 +604,11 @@ export class Monster {
       this.hpBarGfx
         .rect(bx, by, Math.max(1, Math.round(barW * ratio)), barH)
         .fill(fillColor);
+    }
+
+    // Thorn Beetle intact carapace indicator pip
+    if (this.kind === 'thorn_beetle' && !this.armorBroken && !this.brokenVulnerable) {
+      this.hpBarGfx.rect(bx, by - 2, barW, 1).fill(0xa9d8ec);
     }
 
     // Boss bright sky/gold shield bar stacked neatly above HP bar
@@ -934,21 +980,86 @@ export class Monster {
     }
 
     // Requirement 4: Full attack cycle state machine (chase -> telegraph -> strike -> cooldown)
+    this.behaviorPhase += dt * 3.8;
+    let bodyAlpha = 1.0;
+
+    // Species periodic stealth / burrow cycles during chase
+    if (this.kind === 'mole_nitpicker' || this.kind === 'chameleon_sophist') {
+      if (this.state === 'chase' && playerAlive) {
+        if (this.specialActiveTimer > 0) {
+          this.specialActiveTimer = Math.max(0, this.specialActiveTimer - dt);
+        } else {
+          this.specialTimer -= dt;
+          if (this.specialTimer <= 0) {
+            this.specialActiveTimer =
+              this.kind === 'mole_nitpicker' ? 1.05 : 1.55;
+            this.specialTimer =
+              this.kind === 'mole_nitpicker' ? 3.5 : 4.2;
+          }
+        }
+      } else {
+        this.specialActiveTimer = 0;
+      }
+
+      if (this.specialActiveTimer > 0) {
+        bodyAlpha = this.kind === 'mole_nitpicker' ? 0.38 : 0.35;
+        if (this.kind === 'mole_nitpicker') {
+          // Dirt burrow trail puffs
+          this.indicatorGfx
+            .rect(-7, -2, 4, 2)
+            .fill(0xb8946a);
+          this.indicatorGfx
+            .rect(3, -3, 4, 2)
+            .fill(0xdfc9a4);
+        }
+      }
+    }
+
     if (this.state === 'chase') {
-      if (playerAlive && distToPlayer <= this.config.attackRange) {
+      const canTelegraph =
+        this.kind === 'pollen_wisp'
+          ? playerAlive && distToPlayer <= this.config.attackRange && distToPlayer >= 55
+          : playerAlive && distToPlayer <= this.config.attackRange;
+
+      if (canTelegraph) {
         // Enter telegraph windup
         this.state = 'telegraph';
         this.stateTimer = this.config.telegraphSec;
+        this.specialActiveTimer = 0;
+        bodyAlpha = 1.0;
       } else {
-        // Move toward player with gentle crowd separation
+        // Move toward player with species-specific movement patterns & gentle crowd separation
         let moveX = distToPlayer > 1 ? dxToPlayer / distToPlayer : 0;
         let moveY = distToPlayer > 1 ? dyToPlayer / distToPlayer : 0;
 
         if (!playerAlive) {
-          // Idle sway when hero is defeated
           moveX = 0;
           moveY = 0;
         } else {
+          const perpX = -moveY;
+          const perpY = moveX;
+
+          if (this.kind === 'pollen_wisp' && distToPlayer < 78) {
+            // Back off to maintain mid-range 90-130px casting sweet spot
+            moveX = -moveX * 0.75 + perpX * 0.4 * this.flankSign;
+            moveY = -moveY * 0.75 + perpY * 0.4 * this.flankSign;
+          } else if (this.kind === 'vine_bat') {
+            // Fast sinusoidal Z-pattern zigzag weave
+            const zig = Math.sin(this.behaviorPhase * 2.1) * 0.72;
+            moveX += perpX * zig;
+            moveY += perpY * zig;
+          } else if (this.kind === 'chameleon_sophist') {
+            // Semi-stealth flank circling toward player side
+            const flankBias = this.specialActiveTimer > 0 ? 0.55 : 0.25;
+            moveX += perpX * flankBias * this.flankSign;
+            moveY += perpY * flankBias * this.flankSign;
+          } else if (this.kind === 'cloud_crow') {
+            // Sweeping diagonal wind-swoop
+            const swoop = Math.sin(this.behaviorPhase * 1.4) * 0.36;
+            moveX += perpX * swoop;
+            moveY += perpY * swoop;
+          }
+
           const sepRadius = this.config.size * 0.85;
           for (let i = 0; i < neighbors.length; i++) {
             const other = neighbors[i];
@@ -966,8 +1077,16 @@ export class Monster {
           const mLen = Math.hypot(moveX, moveY);
           if (mLen > 0.01) {
             const speechlessMult = this.speechlessTimer > 0 ? 0.5 : 1.0;
+            const burrowBurst =
+              this.kind === 'mole_nitpicker' && this.specialActiveTimer > 0
+                ? 1.65
+                : this.kind === 'chameleon_sophist' && this.specialActiveTimer > 0
+                  ? 1.25
+                  : 1.0;
             const spd =
               this.config.moveSpeed *
+              this.speedMult *
+              burrowBurst *
               speechlessMult *
               (this.hurtTimer > 0 ? 0.35 : 1);
             this.x += (moveX / mLen) * spd * dt;
@@ -977,13 +1096,33 @@ export class Monster {
 
         // Species-specific locomotion flavor (Req 2)
         if (playerAlive) {
-          this.walkPhase += dt * (this.kind === 'parrot' ? 11 : this.kind === 'scarecrow' ? 5.5 : 10);
-          if (this.kind === 'parrot') {
+          const walkRate =
+            this.kind === 'vine_bat' || this.kind === 'hornet_heckler' || this.kind === 'cloud_crow'
+              ? 14
+              : this.kind === 'parrot' || this.kind === 'mole_nitpicker'
+                ? 11
+                : this.kind === 'scarecrow' || this.kind === 'root_golem'
+                  ? 5.5
+                  : 9.5;
+          this.walkPhase += dt * walkRate;
+          if (
+            this.kind === 'vine_bat' ||
+            this.kind === 'hornet_heckler' ||
+            this.kind === 'cloud_crow' ||
+            this.kind === 'pollen_wisp'
+          ) {
+            // Aerial hovering / wing flutter
+            hop = 5.5 + Math.sin(this.walkPhase) * 2.8;
+            rot = Math.sin(this.walkPhase * 0.7) * 0.1;
+          } else if (this.kind === 'parrot') {
             hop = Math.abs(Math.sin(this.walkPhase)) * 4.2;
             rot = Math.sin(this.walkPhase) * 0.09;
-          } else if (this.kind === 'scarecrow') {
+          } else if (this.kind === 'scarecrow' || this.kind === 'root_golem') {
             hop = Math.abs(Math.sin(this.walkPhase)) * 1.4;
             rot = Math.sin(this.walkPhase) * 0.11;
+          } else if (this.kind === 'mole_nitpicker' && this.specialActiveTimer > 0) {
+            hop = -2;
+            rot = Math.sin(this.walkPhase * 2) * 0.06;
           } else {
             hop = Math.abs(Math.sin(this.walkPhase)) * 3.0;
             rot = Math.sin(this.walkPhase) * 0.07;
@@ -995,24 +1134,51 @@ export class Monster {
       const p =
         1 - Math.max(0, this.stateTimer) / Math.max(0.05, this.config.telegraphSec);
 
-      if (this.kind === 'parrot') {
-        // Wing-flap lean-back telegraph
+      if (this.kind === 'parrot' || this.kind === 'cloud_crow' || this.kind === 'vine_bat') {
         lungeOffsetX = -this.facing * p * 5;
-        hop = 2 + Math.sin(p * Math.PI * 4) * 1.5;
+        hop = 3 + Math.sin(p * Math.PI * 4) * 1.8;
         rot = -this.facing * (0.14 + p * 0.18);
-        // Crisp red-amber "!" warning above head
         this.indicatorGfx
           .rect(-1, -this.config.size - 12, 2, 5)
           .fill(0xf08a6e);
         this.indicatorGfx
           .rect(-1, -this.config.size - 6, 2, 2)
           .fill(0xffd166);
-      } else if (this.kind === 'squirrel') {
-        // Overhead wooden-bar windup + bright glint
+      } else if (this.kind === 'pollen_wisp') {
+        // Golden orb charge glint
+        hop = 6 + Math.sin(p * Math.PI * 3) * 2;
+        scaleY = 1 + p * 0.12;
+        const r = Math.round(3 + p * 3);
+        this.indicatorGfx
+          .rect(-r, -16 - r, r * 2, r * 2)
+          .stroke({ width: 1, color: 0xffd166, alpha: 0.85 });
+      } else if (this.kind === 'mushroom_goblin') {
+        // Swells up before releasing purple spore ring
+        scaleX = this.facing * (1 + p * 0.16);
+        scaleY = 1 - p * 0.14;
+        bodyTint = p > 0.45 ? 0xf7b3be : 0xffffff;
+        this.indicatorGfx
+          .ellipse(0, -2, 10 + p * 14, 5 + p * 7)
+          .stroke({ width: 1, color: 0xe07a8e, alpha: 0.7 });
+      } else if (this.kind === 'hornet_heckler') {
+        // Short crimson dash warning line toward player
+        hop = 7;
+        lungeOffsetX = -this.facing * p * 6;
+        rot = -this.facing * 0.22;
+        const dLen = Math.max(1, distToPlayer);
+        const lx = (dxToPlayer / dLen) * 34;
+        const ly = (dyToPlayer / dLen) * 34;
+        this.indicatorGfx
+          .moveTo(0, -14)
+          .lineTo(Math.round(lx), Math.round(-14 + ly))
+          .stroke({ width: 2, color: 0xd9584e, alpha: 0.85 });
+        this.indicatorGfx
+          .rect(-2, -this.config.size - 12, 4, 6)
+          .fill(0xd9584e);
+      } else if (this.kind === 'squirrel' || this.kind === 'root_golem') {
         lungeOffsetX = -this.facing * p * 4;
         rot = -this.facing * (0.16 + p * 0.2);
-        scaleY = 1 + p * 0.1;
-        // Bright gold glint at top of raised wooden bar
+        scaleY = 1 + p * 0.12;
         const gx = -this.facing * 4;
         const gy = -this.config.size - 4;
         const r = Math.round(2 + Math.sin(p * Math.PI) * 3);
@@ -1020,7 +1186,6 @@ export class Monster {
         this.indicatorGfx.rect(gx, gy - r, 1, r * 2 + 1).fill(0xfff8e7);
         this.indicatorGfx.rect(gx - 1, gy - 1, 3, 3).fill(0xffd166);
       } else if (this.kind === 'scarecrow') {
-        // Arm-twist windup + crimson pulse tint
         lungeOffsetX = -this.facing * p * 5;
         rot = -this.facing * (0.18 + p * 0.16);
         bodyTint = p > 0.45 ? 0xf08a6e : 0xffffff;
@@ -1031,11 +1196,11 @@ export class Monster {
           .rect(-2, -this.config.size - 6, 4, 2)
           .fill(0xffd166);
       } else {
-        // Owl King windup
-        hop = 4 + p * 4;
-        rot = -this.facing * 0.2;
+        // Mole, Thorn Beetle, Chameleon, Owl King windup
+        lungeOffsetX = -this.facing * p * 4;
+        rot = -this.facing * 0.18;
         this.indicatorGfx
-          .rect(-2, -this.config.size - 14, 4, 7)
+          .rect(-2, -this.config.size - 12, 4, 6)
           .fill(0xd9584e);
       }
 
@@ -1046,13 +1211,21 @@ export class Monster {
         this.strikeOriginY = this.y;
         const dirLen = Math.max(1, distToPlayer);
         const lungeDist =
-          this.kind === 'parrot'
-            ? 17
-            : this.kind === 'squirrel'
-              ? 11
-              : this.kind === 'scarecrow'
-                ? 14
-                : 26;
+          this.kind === 'pollen_wisp'
+            ? 4
+            : this.kind === 'hornet_heckler'
+              ? 34
+              : this.kind === 'cloud_crow'
+                ? 24
+                : this.kind === 'chameleon_sophist'
+                  ? 20
+                  : this.kind === 'parrot' || this.kind === 'vine_bat' || this.kind === 'mole_nitpicker'
+                    ? 17
+                    : this.kind === 'squirrel' || this.kind === 'thorn_beetle' || this.kind === 'mushroom_goblin'
+                      ? 11
+                      : this.kind === 'scarecrow' || this.kind === 'root_golem'
+                        ? 15
+                        : 26;
         this.strikeTargetX = this.x + (dxToPlayer / dirLen) * lungeDist;
         this.strikeTargetY = this.y + (dyToPlayer / dirLen) * lungeDist;
         this.strikeHitDelivered = false;
@@ -1067,25 +1240,53 @@ export class Monster {
       lungeOffsetX = (this.strikeTargetX - this.strikeOriginX) * snap;
       lungeOffsetY = (this.strikeTargetY - this.strikeOriginY) * snap;
 
-      if (this.kind === 'parrot') {
-        hop = snap * 4;
+      if (this.kind === 'parrot' || this.kind === 'cloud_crow' || this.kind === 'vine_bat') {
+        hop = snap * 5;
         rot = this.facing * snap * 0.28;
-      } else if (this.kind === 'squirrel') {
+      } else if (this.kind === 'squirrel' || this.kind === 'root_golem') {
         rot = this.facing * snap * 0.3;
         scaleY = 1 - snap * 0.14;
         scaleX = this.facing * (1 + snap * 0.14);
+      } else if (this.kind === 'hornet_heckler') {
+        hop = 5;
+        rot = this.facing * snap * 0.32;
       } else {
         rot = this.facing * snap * 0.22;
       }
 
       if (!this.strikeHitDelivered && p >= 0.42) {
         this.strikeHitDelivered = true;
-        onStrikeImpact({
-          monster: this,
-          impactX: this.x + lungeOffsetX + this.facing * 6,
-          impactY: this.y + lungeOffsetY - 4,
-          reach: this.config.attackRange + 9,
-        });
+        if (this.kind === 'pollen_wisp') {
+          onStrikeImpact({
+            monster: this,
+            impactX: this.x + this.facing * 8,
+            impactY: this.getCenterY(),
+            reach: 0,
+            rangedProjectile: {
+              startX: this.x + this.facing * 8,
+              startY: this.getCenterY(),
+              targetX: playerPos.x,
+              targetY: playerPos.y - 10,
+              speed: 105 * this.speedMult,
+              damage: Math.max(1, Math.round(this.config.contactDamage * this.dmgMult)),
+            },
+          });
+        } else {
+          const strikeReach =
+            this.kind === 'mushroom_goblin'
+              ? 36
+              : this.kind === 'root_golem'
+                ? 46
+                : this.kind === 'hornet_heckler'
+                  ? 44
+                  : this.config.attackRange + 9;
+          onStrikeImpact({
+            monster: this,
+            impactX: this.x + lungeOffsetX + this.facing * 6,
+            impactY: this.y + lungeOffsetY - 4,
+            reach: strikeReach,
+          });
+        }
       }
 
       if (this.stateTimer <= 0) {
@@ -1105,16 +1306,19 @@ export class Monster {
     if (this.flashTimer > 0) {
       bodyTexKey = `monsters/${this.kind}_flash`;
       bodyTint = 0xffffff;
+      bodyAlpha = 1.0;
       scaleX = this.facing * 1.18;
       scaleY = 0.84;
       rot = -this.facing * 0.16;
     } else if (this.hurtTimer > 0 && this.state !== 'strike') {
       bodyTexKey = `monsters/${this.kind}_hurt`;
+      bodyAlpha = 1.0;
       rot = -this.facing * 0.14;
     }
 
     this.bodySprite.texture = this.assets.get(bodyTexKey);
     this.bodySprite.tint = bodyTint;
+    this.bodySprite.alpha = bodyAlpha;
     this.bodySprite.position.set(
       Math.round(lungeOffsetX),
       Math.round(-hop + lungeOffsetY)

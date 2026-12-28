@@ -398,6 +398,25 @@ export class FxSystem {
     });
   }
 
+  spawnSporeRing(x: number, y: number, scale = 1): void {
+    const sp = new Sprite(this.assets.get('fx/spore_ring'));
+    sp.anchor.set(0.5, 0.5);
+    sp.position.set(Math.round(x), Math.round(y));
+    sp.scale.set(0.5 * scale, 0.5 * scale);
+    this.fxLayer.addChild(sp);
+    this.spriteBursts.push({
+      sprite: sp,
+      age: 0,
+      maxAge: 0.36,
+      startScaleX: 0.5 * scale,
+      startScaleY: 0.5 * scale,
+      endScaleX: 1.45 * scale,
+      endScaleY: 1.45 * scale,
+      spin: 1.2,
+    });
+    this.spawnSparks(x, y, ['#E07A8E', '#F7B3BE', '#C9A2E0'], 8, 0.85);
+  }
+
   spawnKnightMeleeSlash(
     x: number,
     y: number,

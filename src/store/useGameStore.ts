@@ -74,6 +74,8 @@ export const INITIAL_VAD_DIAGNOSTICS: VadDiagnostics = {
 export const INITIAL_ENGINE_SNAPSHOT: EngineSnapshot = {
   ready: false,
   heroId: 'acorn_knight',
+  weaponId: 'knight_acorn_blade',
+  weaponRefine: 0,
   weaponTier: 1,
   weaponLevel: 1,
   locale: 'zh-CN',
@@ -140,6 +142,7 @@ export const INITIAL_ENGINE_SNAPSHOT: EngineSnapshot = {
   remainingTimeSec: null,
   isFinalCountdown: false,
   upgradeChoices: [],
+  shop: null,
   ownedUpgrades: {},
   boss: null,
   tutorial: null,

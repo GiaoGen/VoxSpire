@@ -1,4 +1,6 @@
-import type { Container } from 'pixi.js';
+import { Sprite, type Container } from 'pixi.js';
+import { computeHeroLevelStats } from '@/config/progression';
+import { getWeaponDef, getWeaponRefineDamageMult } from '@/config/weapons';
 import { analyzeUtterance, NoveltyHistory } from '@/combat-math/density';
 import {
   buildParrotStutter,
@@ -43,6 +45,17 @@ interface QueuedWordShot {
   impactWord: string;
   isCrit: boolean;
   isGolden: boolean;
+}
+
+interface EnemyPollenProjectile {
+  sprite: Sprite;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  damage: number;
+  age: number;
+  maxAge: number;
 }
 
 export interface CombatCallbacks {
@@ -166,6 +179,7 @@ export class CombatSystem {
   readonly voiceBolts: VoiceBolt[] = [];
   readonly wordBullets: WordBullet[] = [];
   readonly coins: Coin[] = [];
+  private readonly enemyProjectiles: EnemyPollenProjectile[] = [];
   private readonly pendingVolley: QueuedWordShot[] = [];
 
   kills = 0;
@@ -239,7 +253,107 @@ export class CombatSystem {
   }
 
   getWeaponAtkMultiplier(): number {
-    return weaponAtkMultFromLevel(this.weaponLevel);
+    const blacksmithMult = weaponAtkMultFromLevel(this.weaponLevel);
+    const weaponDef = getWeaponDef(this.player.weaponId);
+    const refineMult = getWeaponRefineDamageMult(this.player.weaponRefine);
+    return blacksmithMult * weaponDef.damageMult * refineMult;
+  }
+
+  private getEffectiveHeroStats() {
+    const lvStats = computeHeroLevelStats(
+      this.player.heroLevel,
+      this.player.config.baseAtk,
+      this.player.config.maxHp
+    );
+    const weaponMult = this.getWeaponAtkMultiplier();
+    return {
+      effectiveAtk: lvStats.effectiveBaseAtk * weaponMult,
+      attackCadenceMult: lvStats.attackCadenceMult,
+      critChanceBonus: lvStats.critChanceBonus,
+    };
+  }
+
+  spendCoins(amount: number): boolean {
+    const safe = Math.max(0, Math.round(amount));
+    if (safe > this.collectedCoins) return false;
+    this.collectedCoins -= safe;
+    return true;
+  }
+
+  clearEnemyProjectiles(): void {
+    for (const p of this.enemyProjectiles) {
+      p.sprite.destroy();
+    }
+    this.enemyProjectiles.length = 0;
+  }
+
+  private spawnEnemyPollenOrb(opts: {
+    startX: number;
+    startY: number;
+    targetX: number;
+    targetY: number;
+    speed: number;
+    damage: number;
+  }): void {
+    const dx = opts.targetX - opts.startX;
+    const dy = opts.targetY - opts.startY;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const sp = new Sprite(this.assets.get('fx/proj_pollen'));
+    sp.anchor.set(0.5, 0.5);
+    sp.position.set(Math.round(opts.startX), Math.round(opts.startY));
+    this.fxLayer.addChild(sp);
+    this.enemyProjectiles.push({
+      sprite: sp,
+      x: opts.startX,
+      y: opts.startY,
+      vx: (dx / len) * opts.speed,
+      vy: (dy / len) * opts.speed,
+      damage: opts.damage,
+      age: 0,
+      maxAge: 2.8,
+    });
+  }
+
+  private applyHeroDamage(rawDamage: number, srcX: number, srcY: number): void {
+    if (this.player.dead) return;
+    const mods = this.upgradeSystem.getModifiers();
+    let incomingDamage = rawDamage;
+    if (this.player.isSpeechShieldActive()) {
+      const baseMult = 1 - ENGINE_CONSTANTS.SPEECH_SHIELD_REDUCTION;
+      const upgradedMult = 1 - mods.speechShieldReduction;
+      incomingDamage = incomingDamage * (upgradedMult / Math.max(0.1, baseMult));
+    }
+    const res = this.player.takeDamage(incomingDamage, srcX, srcY);
+    if (res) {
+      this.audio.playHeroHurt(res.shielded);
+      this.lighting.triggerRedVignette(res.shielded ? 0.35 : 0.72);
+      this.callbacks.onRequestShake(res.shielded ? 2 : 3.2, 0.16);
+      this.fx.spawnSparks(
+        this.player.x,
+        this.player.y - 14,
+        res.shielded
+          ? ['#9BE0D8', '#FFD166', '#FFF8E7']
+          : ['#D9584E', '#FFF8E7'],
+        res.shielded ? 8 : 6
+      );
+
+      this.bus.emit('combat:hero_hurt', {
+        x: this.player.x,
+        y: this.player.y,
+        damage: res.dealt,
+        shielded: res.shielded,
+        hp: this.player.hp,
+        maxHp: this.player.maxHp,
+      });
+
+      if (res.died) {
+        this.bus.emit('combat:hero_dead', {
+          x: this.player.x,
+          y: this.player.y,
+        });
+        this.callbacks.onHeroDied();
+      }
+    }
   }
 
   recordWowHighlight(item: WowHighlightItem): void {
@@ -433,7 +547,11 @@ export class CombatSystem {
   }
 
   getProjectileCount(): number {
-    return this.voiceBolts.length + this.wordBullets.length;
+    return (
+      this.voiceBolts.length +
+      this.wordBullets.length +
+      this.enemyProjectiles.length
+    );
   }
 
   getCoinCount(): number {
@@ -467,6 +585,8 @@ export class CombatSystem {
 
     for (const c of this.coins) c.destroy();
     this.coins.length = 0;
+
+    this.clearEnemyProjectiles();
   }
 
   countActiveBubbles(monsters: readonly Monster[]): number {
@@ -708,7 +828,7 @@ export class CombatSystem {
 
     const passiveMult = this.wowSystem.getPassiveMultiplier(this.player.heroId);
     const legendaryMult = card.legendary ? 1.5 : 1.0;
-    const atkMult = this.getWeaponAtkMultiplier();
+    const heroStats = this.getEffectiveHeroStats();
 
     this.player.triggerUltimateCast();
     this.bus.emit('combat:card_cast', {
@@ -735,13 +855,7 @@ export class CombatSystem {
 
       const dmg = Math.max(
         10,
-        Math.round(
-          this.player.config.baseAtk *
-            atkMult *
-            7 *
-            passiveMult *
-            legendaryMult
-        )
+        Math.round(heroStats.effectiveAtk * 7 * passiveMult * legendaryMult)
       );
       const impactLabel = quote.slice(0, 4) || '陨石';
       for (let i = 0; i < monsters.length; i++) {
@@ -855,7 +969,11 @@ export class CombatSystem {
   handleVoiceOnset(level: number, monsters: readonly Monster[]): void {
     if (this.player.dead || this.voiceBoltCooldown > 0) return;
 
-    const rateCap = Math.max(1, this.player.config.voiceBoltRateCap);
+    const heroStats = this.getEffectiveHeroStats();
+    const rateCap = Math.max(
+      1,
+      this.player.config.voiceBoltRateCap * heroStats.attackCadenceMult
+    );
     this.voiceBoltCooldown = 1 / rateCap;
 
     const target = this.targeting.findNearestMonster(
@@ -871,16 +989,13 @@ export class CombatSystem {
 
     const tip = this.player.getWeaponTipWorldPos();
     const tier = this.player.weaponTier;
-    const atkMult = this.getWeaponAtkMultiplier();
     const buffDmgMult = this.wowSystem.getDamageMultiplier();
     const mods = this.upgradeSystem.getModifiers();
-    // VoiceBolt is light 0ms fallback (~0.55x BaseAtk, boosted by Overload Buff & Booming Voice)
-    // VoiceBolt grants ZERO vine energy!
+    // VoiceBolt is light 0ms fallback (~0.55x EffectiveAtk, boosted by Overload Buff & Booming Voice)
     const dmg = Math.max(
       1,
       Math.round(
-        this.player.config.baseAtk *
-          atkMult *
+        heroStats.effectiveAtk *
           0.55 *
           buffDmgMult *
           mods.voiceBoltDamageMult
@@ -1143,7 +1258,7 @@ export class CombatSystem {
       return { density, brokenCount: 0, instantLangScore };
     }
 
-    const atkMult = this.getWeaponAtkMultiplier();
+    const heroStats = this.getEffectiveHeroStats();
     const buffDmgMult = this.wowSystem.getDamageMultiplier();
     const buffBulletMult = this.wowSystem.getBulletCountMultiplier();
 
@@ -1162,14 +1277,21 @@ export class CombatSystem {
       );
     }
 
+    const totalCritChance = Math.min(
+      0.85,
+      heroStats.critChanceBonus + mods.critChanceBonus
+    );
+    const bonusCritRoll = !density.isCrit && Math.random() < totalCritChance;
+    const isVolleyCrit = density.isCrit || bonusCritRoll;
+    const critMult = isVolleyCrit ? 1.45 + mods.critDamageBonus : 1.0;
+
     const chargeMultAdd = isCharged ? mods.chargeBonusAdd : 0;
     const perBulletDmg = Math.max(
       1,
       Math.round(
-        this.player.config.baseAtk *
-          atkMult *
+        heroStats.effectiveAtk *
           Math.max(0.85, density.bulletDamageMult + chargeMultAdd) *
-          (density.isCrit ? 1.45 : 1.0) *
+          critMult *
           buffDmgMult *
           mods.bulletDamageMult
       )
@@ -1219,9 +1341,9 @@ export class CombatSystem {
         ? impactWords
         : [density.cleanText.slice(0, 4) || utterance.text.trim().slice(0, 4) || '言灵'];
 
-    const staggerSec = isCharged
-      ? 0.03
-      : ENGINE_CONSTANTS.WORD_BULLET_STAGGER_SEC;
+    const staggerSec =
+      (isCharged ? 0.03 : ENGINE_CONSTANTS.WORD_BULLET_STAGGER_SEC) /
+      Math.min(1.5, heroStats.attackCadenceMult);
 
     for (let i = 0; i < bulletCount; i++) {
       const target = targets[i];
@@ -1234,8 +1356,8 @@ export class CombatSystem {
         fallbackY: target ? target.getCenterY() : this.player.y - 12,
         damage: perBulletDmg,
         impactWord: wordsPool[i % wordsPool.length],
-        isCrit: density.isCrit || brokenMonsters.length > 0,
-        isGolden: isCharged || density.isCrit || brokenMonsters.length > 0,
+        isCrit: isVolleyCrit || brokenMonsters.length > 0,
+        isGolden: isCharged || isVolleyCrit || brokenMonsters.length > 0,
       });
     }
 
@@ -1283,11 +1405,8 @@ export class CombatSystem {
         isHeavyGoldenArrow = true;
         isCrit = true;
         isGolden = true;
-        const atkMult = this.getWeaponAtkMultiplier();
-        damage = Math.max(
-          damage,
-          Math.round(this.player.config.baseAtk * atkMult * 3.0)
-        );
+        const heroStats = this.getEffectiveHeroStats();
+        damage = Math.max(damage, Math.round(heroStats.effectiveAtk * 3.0));
       }
     }
 
@@ -1401,18 +1520,32 @@ export class CombatSystem {
     const prevBubbleY = monster.y - monster.config.size - 12;
     const mods = this.upgradeSystem.getModifiers();
 
-    const { dealt, wasStubborn, hitShield, shieldJustBroke } =
-      monster.takeDamage(
-        damage,
-        dirX,
-        dirY,
-        knockForce,
-        isCrit,
-        mods.breakVulnMult
-      );
+    const {
+      dealt,
+      wasStubborn,
+      hitShield,
+      shieldJustBroke,
+      armorJustShattered,
+    } = monster.takeDamage(
+      damage,
+      dirX,
+      dirY,
+      knockForce,
+      isCrit,
+      mods.breakVulnMult
+    );
 
     if (shieldJustBroke) {
       this.onBossShieldShatteredFx(monster, prevBubbleY, prevBubbleText, 'keyword');
+    } else if (armorJustShattered) {
+      this.audio.playShieldBreak();
+      this.fx.spawnSparks(
+        monster.x,
+        monster.getCenterY(),
+        ['#A9D8EC', '#4F81BD', '#FFF8E7'],
+        14,
+        1.25
+      );
     } else if (hitShield) {
       this.audio.playHit(false);
     } else if (wasStubborn) {
@@ -1568,17 +1701,47 @@ export class CombatSystem {
         monsters,
         (evt) => {
           this.audio.playMonsterAttack(evt.monster.kind);
-          if (evt.monster.kind === 'parrot') {
+          if (evt.rangedProjectile) {
+            this.spawnEnemyPollenOrb(evt.rangedProjectile);
+            this.fx.spawnSparks(
+              evt.rangedProjectile.startX,
+              evt.rangedProjectile.startY,
+              ['#FFD166', '#FFF1B8'],
+              5,
+              0.7
+            );
+          } else if (evt.monster.kind === 'parrot') {
             this.fx.spawnParrotSonicRing(
               evt.impactX,
               evt.impactY - 6,
               evt.monster.facing
             );
+          } else if (evt.monster.kind === 'mushroom_goblin') {
+            this.fx.spawnSporeRing(evt.impactX, evt.impactY, 1.0);
+          } else if (evt.monster.kind === 'root_golem') {
+            this.fx.spawnShockwaveSlam(evt.impactX, evt.impactY, 1.45);
+            this.fx.spawnWoodChips(evt.impactX, evt.impactY);
           } else if (evt.monster.kind === 'squirrel') {
             this.fx.spawnShockwaveSlam(evt.impactX, evt.impactY, 0.9);
             this.fx.spawnWoodChips(evt.impactX, evt.impactY);
           } else if (evt.monster.kind === 'scarecrow') {
             this.fx.spawnStrawParticles(evt.impactX, evt.impactY - 8);
+          } else if (evt.monster.kind === 'hornet_heckler') {
+            this.fx.spawnSparks(
+              evt.impactX,
+              evt.impactY - 6,
+              ['#D9584E', '#FFD166', '#FFF8E7'],
+              10,
+              1.15
+            );
+          } else if (evt.monster.kind === 'cloud_crow') {
+            this.fx.spawnSparks(
+              evt.impactX,
+              evt.impactY - 6,
+              ['#E4F6FA', '#5F94B8'],
+              8,
+              1.0
+            );
           }
 
           this.bus.emit('combat:monster_attack', {
@@ -1589,54 +1752,18 @@ export class CombatSystem {
             targetY: this.player.y,
           });
 
+          if (evt.rangedProjectile) {
+            return;
+          }
+
           // Damage ONLY lands if hero is still within strike reach at hit-moment!
           const distToHero = Math.hypot(
             this.player.x - evt.monster.x,
             this.player.y - evt.monster.y
           );
           if (distToHero <= evt.reach) {
-            const mods = this.upgradeSystem.getModifiers();
-            let incomingDamage = evt.monster.config.contactDamage;
-            if (this.player.isSpeechShieldActive()) {
-              const baseMult = 1 - ENGINE_CONSTANTS.SPEECH_SHIELD_REDUCTION;
-              const upgradedMult = 1 - mods.speechShieldReduction;
-              incomingDamage = incomingDamage * (upgradedMult / Math.max(0.1, baseMult));
-            }
-            const res = this.player.takeDamage(
-              incomingDamage,
-              evt.monster.x,
-              evt.monster.y
-            );
-            if (res) {
-              this.audio.playHeroHurt(res.shielded);
-              this.lighting.triggerRedVignette(res.shielded ? 0.35 : 0.72);
-              this.callbacks.onRequestShake(res.shielded ? 2 : 3.2, 0.16);
-              this.fx.spawnSparks(
-                this.player.x,
-                this.player.y - 14,
-                res.shielded
-                  ? ['#9BE0D8', '#FFD166', '#FFF8E7']
-                  : ['#D9584E', '#FFF8E7'],
-                res.shielded ? 8 : 6
-              );
-
-              this.bus.emit('combat:hero_hurt', {
-                x: this.player.x,
-                y: this.player.y,
-                damage: res.dealt,
-                shielded: res.shielded,
-                hp: this.player.hp,
-                maxHp: this.player.maxHp,
-              });
-
-              if (res.died) {
-                this.bus.emit('combat:hero_dead', {
-                  x: this.player.x,
-                  y: this.player.y,
-                });
-                this.callbacks.onHeroDied();
-              }
-            }
+            const rawDmg = evt.monster.config.contactDamage * evt.monster.dmgMult;
+            this.applyHeroDamage(rawDmg, evt.monster.x, evt.monster.y);
           }
         }
       );
@@ -1690,7 +1817,11 @@ export class CombatSystem {
         const coinMult = m.brokenVulnerable
           ? ENGINE_CONSTANTS.DEFENSE_BREAK_COIN_MULT
           : 1;
-        const totalCoins = m.config.coins * coinMult;
+        const dropMult = this.upgradeSystem.getModifiers().coinDropMult;
+        const totalCoins = Math.max(
+          1,
+          Math.round(m.config.coins * coinMult * dropMult)
+        );
         const coinSprites = Math.min(12, Math.max(1, totalCoins));
         const baseCoinVal = Math.floor(totalCoins / coinSprites);
         let remainder = totalCoins - baseCoinVal * coinSprites;
@@ -1723,7 +1854,7 @@ export class CombatSystem {
       this.stormDamageTimer += dt;
       if (this.stormDamageTimer >= 0.25) {
         this.stormDamageTimer -= 0.25;
-        const atkMult = this.getWeaponAtkMultiplier();
+        const heroStats = this.getEffectiveHeroStats();
         const passiveMult = this.wowSystem.getPassiveMultiplier(
           this.player.heroId
         );
@@ -1731,8 +1862,7 @@ export class CombatSystem {
         const stormDmg = Math.max(
           2,
           Math.round(
-            this.player.config.baseAtk *
-              atkMult *
+            heroStats.effectiveAtk *
               0.9 *
               passiveMult *
               legendaryMult *
@@ -1891,6 +2021,37 @@ export class CombatSystem {
       if (wb.dead) {
         wb.destroy();
         this.wordBullets.splice(i, 1);
+      }
+    }
+
+    // 4b. Update Enemy Pollen Projectiles (Pollen Wisp ranged attack)
+    for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+      const p = this.enemyProjectiles[i];
+      p.age += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.sprite.position.set(Math.round(p.x), Math.round(p.y));
+      p.sprite.rotation += dt * 4.5;
+
+      const outOfBounds =
+        p.age >= p.maxAge ||
+        p.x < -20 ||
+        p.x > ENGINE_CONSTANTS.LOGICAL_WIDTH + 20 ||
+        p.y < -20 ||
+        p.y > ENGINE_CONSTANTS.LOGICAL_HEIGHT + 20;
+
+      const hitHero =
+        !this.player.dead &&
+        Math.hypot(p.x - this.player.x, p.y - (this.player.y - 12)) <= 13;
+
+      if (hitHero) {
+        this.applyHeroDamage(p.damage, p.x, p.y);
+        this.fx.spawnSparks(p.x, p.y, ['#FFD166', '#FFF1B8'], 6, 0.8);
+      }
+
+      if (hitHero || outOfBounds) {
+        p.sprite.destroy();
+        this.enemyProjectiles.splice(i, 1);
       }
     }
 

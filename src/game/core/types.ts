@@ -7,7 +7,40 @@ import type {
 
 export type HeroId = 'acorn_knight' | 'firefly_weaver' | 'feather_ranger';
 export type WeaponTier = 1 | 3 | 5;
-export type MonsterId = 'parrot' | 'squirrel' | 'scarecrow' | 'owl_king';
+export type WeaponRarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type WeaponId =
+  | 'knight_acorn_blade'
+  | 'knight_amber_greatsword'
+  | 'knight_thorn_chainsaw'
+  | 'knight_thunder_claymore'
+  | 'knight_dawn_prismblade'
+  | 'knight_crimson_dragonblade'
+  | 'mage_firefly_lantern'
+  | 'mage_frost_grimoire'
+  | 'mage_storm_scepter'
+  | 'mage_void_astrolabe'
+  | 'mage_aurora_prismstaff'
+  | 'mage_genesis_codex'
+  | 'ranger_leaf_bow'
+  | 'ranger_gale_crossbow'
+  | 'ranger_pinecone_cannon'
+  | 'ranger_rail_goldbow'
+  | 'ranger_moon_boomerang'
+  | 'ranger_skyfall_divinebow';
+export type MonsterId =
+  | 'parrot'
+  | 'mushroom_goblin'
+  | 'mole_nitpicker'
+  | 'root_golem'
+  | 'squirrel'
+  | 'thorn_beetle'
+  | 'vine_bat'
+  | 'scarecrow'
+  | 'pollen_wisp'
+  | 'chameleon_sophist'
+  | 'hornet_heckler'
+  | 'cloud_crow'
+  | 'owl_king';
 export type FocusState =
   | 'NORMAL'
   | 'FOCUS_PAUSED'
@@ -40,7 +73,57 @@ export type UpgradeId =
   | 'pearls_of_wisdom'
   | 'speech_shield_plus'
   | 'inspiration_spring'
-  | 'break_master';
+  | 'break_master'
+  | 'coin_magnet'
+  | 'crit_master';
+
+export type ShopItemKind =
+  | 'weapon'
+  | 'weapon_refine'
+  | 'upgrade'
+  | 'card'
+  | 'heal';
+
+export interface ShopSlotSnapshot {
+  slotIndex: number;
+  id: string;
+  kind: ShopItemKind;
+  rarity: WeaponRarity;
+  nameZh: string;
+  nameEn: string;
+  descZh: string;
+  descEn: string;
+  tagZh: string;
+  tagEn: string;
+  iconPath: string;
+  accentHex: string;
+  price: number;
+  originalPrice: number;
+  sold: boolean;
+  weaponId?: WeaponId;
+  upgradeId?: UpgradeId;
+  cardKind?: UltimateCardKind;
+  healRatio?: number;
+  currentStacks?: number;
+  maxStacks?: number;
+}
+
+export interface ShopLevelUpBanner {
+  fromLevel: number;
+  toLevel: number;
+  atkPctGain: number;
+  maxHpGain: number;
+  healedHp: number;
+}
+
+export interface ShopStateSnapshot {
+  open: boolean;
+  visitNumber: number;
+  rerollCost: number;
+  honeLevelCost: number;
+  levelUpBanner: ShopLevelUpBanner | null;
+  slots: ShopSlotSnapshot[];
+}
 
 export interface ScoreBonusPopupSnapshot {
   id: number;
@@ -152,6 +235,8 @@ export interface RunResultPayload {
   validUtteranceCount?: number;
   waveReached?: number;
   heroLevel?: number;
+  finalWeaponId?: WeaponId;
+  weaponRefine?: number;
   maxSingleUtteranceBullets: number;
   avgNoveltyRatio: number;
   ownedUpgrades: Partial<Record<UpgradeId, number>>;
@@ -297,6 +382,8 @@ export interface LayerConfig {
     | 'wind_clouds'
     | 'stars';
   readonly monsterWeights: Readonly<Partial<Record<MonsterId, number>>>;
+  /** V1.1 Topic mode floor-specific elite species */
+  readonly topicEliteKind?: MonsterId;
   /** Optional cloud-mist mode (L4+): speaking disperses mist */
   readonly isCloudMist?: boolean;
 }
@@ -376,6 +463,8 @@ export interface TelemetrySnapshot {
 export interface EngineSnapshot {
   ready: boolean;
   heroId: HeroId;
+  weaponId: WeaponId;
+  weaponRefine: number;
   weaponTier: WeaponTier;
   weaponLevel: number;
   locale: LocaleCode;
@@ -438,6 +527,7 @@ export interface EngineSnapshot {
   remainingTimeSec: number | null; // null = unlimited
   isFinalCountdown: boolean;
   upgradeChoices: UpgradeChoiceSnapshot[];
+  shop: ShopStateSnapshot | null;
   ownedUpgrades: Partial<Record<UpgradeId, number>>;
   boss: BossSnapshot | null;
   tutorial: TutorialStepSnapshot | null;
@@ -454,6 +544,7 @@ export interface EngineSnapshot {
 /** Public control handle exposed by GameEngine to React UI components */
 export interface GameEngineHandle {
   setHero(heroId: HeroId): void;
+  setWeaponId(weaponId: WeaponId): void;
   setWeaponTier(tier: WeaponTier): void;
   setLocale(locale: LocaleCode): void;
   setMockLatency(ms: number): void;
@@ -474,12 +565,18 @@ export interface GameEngineHandle {
   startTutorial(opts?: { heroId?: HeroId; weaponLevel?: number; locale?: LocaleCode }): void;
   skipTutorial(): void;
   pickUpgrade(index: number): void;
+  buyShopSlot(index: number): void;
+  rerollShop(): void;
+  buyShopLevelUp(): void;
+  closeShop(): void;
   chooseTimeUpAction(action: 'settle' | 'extend_2m' | 'unlimited'): void;
   togglePause(): void;
   settleRunNow(): void;
   skipPortraitTransition(): void;
   debugJumpFloor(floor: number): void;
   debugAddScore(points?: number): void;
+  debugGrantCoins(amount?: number): void;
+  debugOpenShop(): void;
   submitMockText(
     text: string,
     opts?: {

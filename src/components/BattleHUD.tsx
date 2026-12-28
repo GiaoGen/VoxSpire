@@ -3,6 +3,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { getWeaponDef } from '@/config/weapons';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
 import type { GameEngineHandle } from '@/game/core/types';
 import type { ViewportMetrics } from '@/game/core/Viewport';
@@ -442,8 +443,34 @@ export default function BattleHUD({
               </span>
             </div>
 
-            {/* Secondary Status Row: Ranger Combo + Speech Shield */}
+            {/* Secondary Status Row: Equipped Weapon + Ranger Combo + Speech Shield */}
             <div className="flex flex-wrap items-center gap-1.5">
+              {(() => {
+                const wDef = getWeaponDef(snapshot.weaponId);
+                return (
+                  <div
+                    className="flex items-center gap-1 border border-[#5A3D30] bg-[#141A16]/90 px-1.5 py-0.5"
+                    title={wDef.descriptionZh}
+                  >
+                    <img
+                      src={wDef.iconPath}
+                      alt={wDef.nameZh}
+                      width={16}
+                      height={14}
+                      className="pixel-art h-3.5 w-4 object-contain"
+                    />
+                    <span className="text-[10px] leading-none text-[#FFF1B8]">
+                      {snapshot.locale === 'en-US' ? wDef.nameEn : wDef.nameZh}
+                      {snapshot.weaponRefine > 0 && (
+                        <strong className="ml-1 text-[#FFD166]">
+                          +{snapshot.weaponRefine}
+                        </strong>
+                      )}
+                    </span>
+                  </div>
+                );
+              })()}
+
               {snapshot.heroId === 'feather_ranger' && (
                 <div className="flex items-center gap-1 border border-[#6B3320] bg-[#141A16]/90 px-2 py-0.5">
                   <span className="font-pixel-8 text-[10px] text-[#E39256]">

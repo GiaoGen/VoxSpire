@@ -202,9 +202,11 @@ describe('V1.1 RunDirector state machine (vine-free Endless + strict Topic 4-flo
 });
 
 describe('V1.1 UpgradeSystem (vine_affinity removed, charge unlocked by default)', () => {
-  it('removes vine_affinity (9 upgrades total) and unlocks Space charge from Lv.1', () => {
-    expect(UPGRADE_DEFS.length).toBe(9);
+  it('removes vine_affinity, includes coin_magnet & crit_master (11 upgrades total), and unlocks Space charge from Lv.1', () => {
+    expect(UPGRADE_DEFS.length).toBe(11);
     expect(UPGRADE_DEFS.some((u) => (u.id as string) === 'vine_affinity')).toBe(false);
+    expect(UPGRADE_DEFS.some((u) => u.id === 'coin_magnet')).toBe(true);
+    expect(UPGRADE_DEFS.some((u) => u.id === 'crit_master')).toBe(true);
 
     const upgrades = new UpgradeSystem(() => 0.42);
     expect(upgrades.getModifiers().chargeUnlocked).toBe(true);

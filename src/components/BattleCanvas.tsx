@@ -27,7 +27,7 @@ import TelemetryOverlay from '@/components/TelemetryOverlay';
 import DebugVoiceBar from '@/components/DebugVoiceBar';
 import MicPermissionGuide from '@/components/MicPermissionGuide';
 import PortraitTransitionOverlay from '@/components/PortraitTransitionOverlay';
-import UpgradePicker from '@/components/UpgradePicker';
+import ShopModal from '@/components/ShopModal';
 import TimeUpPanel from '@/components/TimeUpPanel';
 import RunSetupModal from '@/components/RunSetupModal';
 
@@ -299,13 +299,13 @@ export default function BattleCanvas({
       engineRef.current?.setSpaceFocusHold(false);
     };
 
-    const routeDigitSlot = (slotIdx: 0 | 1 | 2) => {
+    const routeDigitSlot = (slotIdx: 0 | 1 | 2 | 3) => {
       const phase = useGameStore.getState().snapshot.runPhase;
       if (phase === 'SHOP_OPEN') {
-        engineRef.current?.pickUpgrade(slotIdx);
-      } else if (phase === 'TIME_UP') {
+        engineRef.current?.buyShopSlot(slotIdx);
+      } else if (phase === 'TIME_UP' && slotIdx !== 3) {
         engineRef.current?.chooseTimeUpAction(TIME_UP_SLOT_ACTIONS[slotIdx]);
-      } else {
+      } else if (slotIdx !== 3) {
         engineRef.current?.castCardSlot(slotIdx);
       }
     };
@@ -361,22 +361,31 @@ export default function BattleCanvas({
             document.activeElement.blur();
           }
           if (!e.repeat) {
-            if (
-              useGameStore.getState().snapshot.runPhase ===
-              'PORTRAIT_TRANSITION'
-            ) {
+            const phase = useGameStore.getState().snapshot.runPhase;
+            if (phase === 'PORTRAIT_TRANSITION') {
               engineRef.current?.skipPortraitTransition();
+            } else if (phase === 'SHOP_OPEN') {
+              engineRef.current?.closeShop();
             } else {
               engineRef.current?.setSpaceFocusHold(true);
             }
           }
           break;
-        case 'Enter':
-          if (
-            useGameStore.getState().snapshot.runPhase === 'PORTRAIT_TRANSITION'
-          ) {
+        case 'Enter': {
+          const phase = useGameStore.getState().snapshot.runPhase;
+          if (phase === 'PORTRAIT_TRANSITION') {
             e.preventDefault();
             engineRef.current?.skipPortraitTransition();
+          } else if (phase === 'SHOP_OPEN') {
+            e.preventDefault();
+            engineRef.current?.closeShop();
+          }
+          break;
+        }
+        case 'KeyU':
+          if (useGameStore.getState().snapshot.runPhase === 'SHOP_OPEN') {
+            e.preventDefault();
+            engineRef.current?.buyShopLevelUp();
           }
           break;
         case 'KeyV':
@@ -395,7 +404,11 @@ export default function BattleCanvas({
           break;
         case 'KeyR':
           e.preventDefault();
-          engineRef.current?.resetSession();
+          if (useGameStore.getState().snapshot.runPhase === 'SHOP_OPEN') {
+            engineRef.current?.rerollShop();
+          } else {
+            engineRef.current?.resetSession();
+          }
           break;
         case 'Digit1':
           e.preventDefault();
@@ -408,6 +421,10 @@ export default function BattleCanvas({
         case 'Digit3':
           e.preventDefault();
           routeDigitSlot(2);
+          break;
+        case 'Digit4':
+          e.preventDefault();
+          routeDigitSlot(3);
           break;
         default:
           break;
@@ -511,8 +528,8 @@ export default function BattleCanvas({
         {/* V1.1 Hero Portrait Cut-in Stage Transition Overlay */}
         <PortraitTransitionOverlay engineRef={engineRef} />
 
-        {/* Modals: Shop/Upgrade Picker, Time-Up Panel, Run Setup / Pause / Fallback Summary */}
-        <UpgradePicker engineRef={engineRef} />
+        {/* Modals: Gold Exchange Shop, Time-Up Panel, Run Setup / Pause / Fallback Summary */}
+        <ShopModal engineRef={engineRef} />
         <TimeUpPanel engineRef={engineRef} />
         {!suppressRunSetupFallbackSummary && (
           <RunSetupModal engineRef={engineRef} />

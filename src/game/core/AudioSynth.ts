@@ -324,35 +324,82 @@ export class AudioSynth {
     try {
       this.notifyLoudSound();
       const now = ctx.currentTime;
-      if (kind === 'parrot') {
-        // Sharp twin chirp
+      if (kind === 'parrot' || kind === 'cloud_crow') {
+        // Sharp twin chirp / wind shriek
         this.playTone(ctx, {
           type: 'square',
-          startFreq: 980,
-          endFreq: 1420,
+          startFreq: kind === 'cloud_crow' ? 760 : 980,
+          endFreq: kind === 'cloud_crow' ? 1240 : 1420,
           startTime: now,
           duration: 0.045,
           peakGain: 0.1,
         });
         this.playTone(ctx, {
           type: 'square',
-          startFreq: 1260,
-          endFreq: 860,
+          startFreq: kind === 'cloud_crow' ? 1120 : 1260,
+          endFreq: kind === 'cloud_crow' ? 680 : 860,
           startTime: now + 0.045,
-          duration: 0.05,
+          duration: 0.055,
           peakGain: 0.09,
         });
-      } else if (kind === 'squirrel') {
+      } else if (kind === 'squirrel' || kind === 'root_golem') {
         // Heavy slam thud + ground rumble
+        const isGolem = kind === 'root_golem';
         this.playTone(ctx, {
           type: 'triangle',
-          startFreq: 160,
-          endFreq: 42,
+          startFreq: isGolem ? 130 : 160,
+          endFreq: isGolem ? 34 : 42,
           startTime: now,
-          duration: 0.16,
-          peakGain: 0.24,
+          duration: isGolem ? 0.22 : 0.16,
+          peakGain: isGolem ? 0.28 : 0.24,
         });
-        this.playFilteredNoise(ctx, now, 0.12, 420, 120, 0.18, 'lowpass', 1.0);
+        this.playFilteredNoise(
+          ctx,
+          now,
+          isGolem ? 0.18 : 0.12,
+          420,
+          100,
+          isGolem ? 0.22 : 0.18,
+          'lowpass',
+          1.0
+        );
+      } else if (kind === 'mushroom_goblin' || kind === 'pollen_wisp') {
+        // Soft bubbly spore pop / glowing pollen launch
+        this.playTone(ctx, {
+          type: 'sine',
+          startFreq: kind === 'pollen_wisp' ? 620 : 340,
+          endFreq: kind === 'pollen_wisp' ? 980 : 190,
+          startTime: now,
+          duration: 0.11,
+          peakGain: 0.14,
+        });
+        this.playFilteredNoise(ctx, now, 0.08, 1200, 480, 0.1, 'bandpass', 2.4);
+      } else if (
+        kind === 'mole_nitpicker' ||
+        kind === 'thorn_beetle' ||
+        kind === 'chameleon_sophist'
+      ) {
+        // Snappy lunge / snap clack
+        this.playTone(ctx, {
+          type: 'triangle',
+          startFreq: kind === 'chameleon_sophist' ? 520 : 280,
+          endFreq: 120,
+          startTime: now,
+          duration: 0.085,
+          peakGain: 0.16,
+        });
+        this.playFilteredNoise(ctx, now, 0.07, 1600, 500, 0.12, 'bandpass', 2.0);
+      } else if (kind === 'vine_bat' || kind === 'hornet_heckler') {
+        // Buzzing dash sting
+        const isHornet = kind === 'hornet_heckler';
+        this.playTone(ctx, {
+          type: 'sawtooth',
+          startFreq: isHornet ? 440 : 660,
+          endFreq: isHornet ? 240 : 360,
+          startTime: now,
+          duration: isHornet ? 0.13 : 0.08,
+          peakGain: isHornet ? 0.14 : 0.09,
+        });
       } else if (kind === 'scarecrow') {
         // Low ominous scythe whoosh
         this.playFilteredNoise(ctx, now, 0.15, 780, 220, 0.17, 'bandpass', 2.0);
@@ -1353,6 +1400,87 @@ export class AudioSynth {
         });
       }
       this.playFilteredNoise(ctx, now, 0.22, 1800, 3400, 0.07, 'bandpass', 1.8);
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** V1.1: Cozy woody bell chime when Gold Exchange Shop opens */
+  playShopOpen(): void {
+    if (!this.canTrigger('shop_open', 200)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      for (let i = 0; i < notes.length; i++) {
+        this.playTone(ctx, {
+          type: i === notes.length - 1 ? 'sine' : 'triangle',
+          startFreq: notes[i],
+          endFreq: notes[i] * 1.008,
+          startTime: now + i * 0.05,
+          duration: i === notes.length - 1 ? 0.26 : 0.12,
+          peakGain: 0.13,
+          attack: 0.006,
+        });
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** V1.1: Crisp coin clink + magic sparkle when buying a shop item */
+  playShopBuy(): void {
+    if (!this.canTrigger('shop_buy', 90)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      const now = ctx.currentTime;
+      this.playTone(ctx, {
+        type: 'square',
+        startFreq: 987.77,
+        endFreq: 1318.51,
+        startTime: now,
+        duration: 0.07,
+        peakGain: 0.12,
+      });
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: 1318.51,
+        endFreq: 1760.0,
+        startTime: now + 0.055,
+        duration: 0.15,
+        peakGain: 0.14,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** V1.1: Bright ascending arpeggio for unbounded Hero Level Up */
+  playLevelUp(): void {
+    if (!this.canTrigger('level_up', 160)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      this.notifyLoudSound();
+      const now = ctx.currentTime;
+      const arp = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+      for (let i = 0; i < arp.length; i++) {
+        const isLast = i === arp.length - 1;
+        this.playTone(ctx, {
+          type: isLast ? 'sine' : 'square',
+          startFreq: arp[i],
+          endFreq: arp[i] * 1.015,
+          startTime: now + i * 0.04,
+          duration: isLast ? 0.34 : 0.11,
+          peakGain: isLast ? 0.15 : 0.1,
+          attack: 0.006,
+        });
+      }
     } catch {
       // Ignore
     }

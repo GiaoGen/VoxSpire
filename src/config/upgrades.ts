@@ -114,6 +114,30 @@ export const UPGRADE_DEFS: readonly UpgradeDef[] = [
     voiceAliasesZh: ['破防专家', '破防', '专家', '反驳'],
     voiceAliasesEn: ['break master', 'break', 'master', 'counter'],
   },
+  {
+    id: 'coin_magnet',
+    nameZh: '吸金狂潮',
+    nameEn: 'Gold Rush',
+    descZh: '击杀金币掉落提升 +30% / +60% / +90%，商店采购更爽快',
+    descEn: 'Increases coin drops by +30% / +60% / +90% for faster shopping',
+    maxStacks: 3,
+    accentHex: '#FFD166',
+    iconPath: '/assets/ui/icon_coin.png',
+    voiceAliasesZh: ['吸金狂潮', '吸金', '狂潮', '金币', '发财'],
+    voiceAliasesEn: ['gold rush', 'coin magnet', 'gold', 'coins', 'magnet'],
+  },
+  {
+    id: 'crit_master',
+    nameZh: '暴击大师',
+    nameEn: 'Crit Master',
+    descZh: '额外暴击率 +8% / +16% / +24%，暴击伤害额外 +15% / +30% / +45%',
+    descEn: '+8% / +16% / +24% crit chance and +15% / +30% / +45% crit damage',
+    maxStacks: 3,
+    accentHex: '#E07A8E',
+    iconPath: '/assets/ui/card_meteor.png',
+    voiceAliasesZh: ['暴击大师', '暴击', '会心', '大师'],
+    voiceAliasesEn: ['crit master', 'critical', 'crit'],
+  },
 ] as const;
 
 export const UPGRADE_MAP: Record<UpgradeId, UpgradeDef> = UPGRADE_DEFS.reduce(

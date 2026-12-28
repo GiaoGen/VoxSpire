@@ -1,8 +1,19 @@
 import { Container, Sprite } from 'pixi.js';
 import { HERO_CONFIGS } from '@/config/characters';
+import {
+  computeHeroLevelStats,
+  type HeroLevelStats,
+} from '@/config/progression';
+import { getStarterWeaponId, getWeaponDef } from '@/config/weapons';
 import type { AssetLoader } from '@/game/core/AssetLoader';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
-import type { HeroConfig, HeroId, Vec2, WeaponTier } from '@/game/core/types';
+import type {
+  HeroConfig,
+  HeroId,
+  Vec2,
+  WeaponId,
+  WeaponTier,
+} from '@/game/core/types';
 
 function normalizeAngle(rad: number): number {
   let a = rad;
@@ -28,6 +39,9 @@ export class Player {
   private readonly shieldSprite: Sprite;
 
   heroId: HeroId;
+  heroLevel = 1;
+  weaponId: WeaponId;
+  weaponRefine = 0;
   weaponTier: WeaponTier;
   config: HeroConfig;
 
@@ -77,6 +91,9 @@ export class Player {
   ) {
     this.assets = assets;
     this.heroId = heroId;
+    this.heroLevel = 1;
+    this.weaponId = getStarterWeaponId(heroId);
+    this.weaponRefine = 0;
     this.weaponTier = weaponTier;
     this.config = HERO_CONFIGS[heroId];
 
@@ -108,11 +125,13 @@ export class Player {
     this.bodySprite.anchor.set(0.5, 0.95);
     this.container.addChild(this.bodySprite);
 
-    // 4. Independent 360-degree rotating weapon sprite
-    this.weaponSprite = new Sprite(
-      assets.get(this.config.weaponTextures[weaponTier])
+    // 4. Independent 360-degree rotating weapon sprite (V1.1 18 bespoke weapons)
+    const starterWeapon = getWeaponDef(this.weaponId);
+    this.weaponSprite = new Sprite(assets.get(starterWeapon.textureKey));
+    this.weaponSprite.anchor.set(
+      starterWeapon.anchor[0],
+      starterWeapon.anchor[1]
     );
-    this.weaponSprite.anchor.set(0.25, 0.5);
     this.container.addChild(this.weaponSprite);
 
     // 5. Speech shield ripple overlay
@@ -142,22 +161,52 @@ export class Player {
     const hpRatio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
     this.heroId = heroId;
     this.config = HERO_CONFIGS[heroId];
-    this.maxHp = this.config.maxHp;
+    const stats = computeHeroLevelStats(
+      this.heroLevel,
+      this.config.baseAtk,
+      this.config.maxHp
+    );
+    this.maxHp = stats.maxHp;
     this.hp = this.dead
       ? 0
       : Math.max(1, Math.min(this.maxHp, Math.round(hpRatio * this.maxHp)));
     this.bodySprite.texture = this.assets.get(`heroes/${heroId}_idle0`);
-    this.weaponSprite.texture = this.assets.get(
-      this.config.weaponTextures[this.weaponTier]
+    this.setWeaponId(getStarterWeaponId(heroId), 0);
+  }
+
+  setWeaponId(weaponId: WeaponId, refine = 0): void {
+    const def = getWeaponDef(weaponId);
+    if (!def) return;
+    this.weaponId = weaponId;
+    this.weaponRefine = Math.max(0, Math.floor(refine));
+    this.weaponSprite.texture = this.assets.get(def.textureKey);
+    this.weaponSprite.anchor.set(def.anchor[0], def.anchor[1]);
+  }
+
+  applyHeroLevel(
+    nextLevel: number,
+    opts?: { grantHpGain?: boolean }
+  ): { maxHpGain: number; stats: HeroLevelStats } {
+    const stats = computeHeroLevelStats(
+      nextLevel,
+      this.config.baseAtk,
+      this.config.maxHp
     );
+    const prevMaxHp = this.maxHp;
+    this.heroLevel = stats.heroLevel;
+    this.maxHp = stats.maxHp;
+    const maxHpGain = Math.max(0, this.maxHp - prevMaxHp);
+    if (opts?.grantHpGain !== false && maxHpGain > 0 && !this.dead) {
+      this.hp = Math.min(this.maxHp, this.hp + maxHpGain);
+    } else if (this.hp > this.maxHp) {
+      this.hp = this.maxHp;
+    }
+    return { maxHpGain, stats };
   }
 
   setWeaponTier(tier: WeaponTier): void {
     if (this.weaponTier === tier) return;
     this.weaponTier = tier;
-    this.weaponSprite.texture = this.assets.get(
-      this.config.weaponTextures[tier]
-    );
   }
 
   reset(x: number, y: number): void {
@@ -165,9 +214,11 @@ export class Player {
     this.y = y;
     this.vx = 0;
     this.vy = 0;
+    this.heroLevel = 1;
     this.config = HERO_CONFIGS[this.heroId];
     this.maxHp = this.config.maxHp;
     this.hp = this.maxHp;
+    this.setWeaponId(getStarterWeaponId(this.heroId), 0);
     this.dead = false;
     this.facing = 1;
     this.aimAngle = 0;

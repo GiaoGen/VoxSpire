@@ -70,9 +70,11 @@ export const L1_ROOTS_LAYER: LayerConfig = {
   ],
   ambientParticles: 'spores',
   monsterWeights: {
-    parrot: 0.78,
-    squirrel: 0.22,
+    parrot: 0.4,
+    mushroom_goblin: 0.35,
+    mole_nitpicker: 0.25,
   },
+  topicEliteKind: 'root_golem',
 };
 
 /**
@@ -108,9 +110,11 @@ export const L2_TRUNK_LAYER: LayerConfig = {
   ],
   ambientParticles: 'bark_fireflies',
   monsterWeights: {
-    parrot: 0.55,
-    squirrel: 0.45,
+    squirrel: 0.4,
+    thorn_beetle: 0.32,
+    vine_bat: 0.28,
   },
+  topicEliteKind: 'scarecrow',
 };
 
 /**
@@ -146,9 +150,10 @@ export const L3_CANOPY_LAYER: LayerConfig = {
   ],
   ambientParticles: 'leaves_fireflies',
   monsterWeights: {
-    parrot: 0.42,
-    squirrel: 0.58,
+    pollen_wisp: 0.48,
+    chameleon_sophist: 0.52,
   },
+  topicEliteKind: 'hornet_heckler',
 };
 
 /**
@@ -184,9 +189,9 @@ export const L4_CLOUD_LAYER: LayerConfig = {
   ],
   ambientParticles: 'wind_clouds',
   monsterWeights: {
-    parrot: 0.4,
-    squirrel: 0.6,
+    cloud_crow: 1.0,
   },
+  topicEliteKind: 'hornet_heckler',
 };
 
 const L5_SKY_VARIANTS = [

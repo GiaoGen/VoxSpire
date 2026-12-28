@@ -586,6 +586,13 @@ export class RunDirector {
     this._phase = 'DEATH';
   }
 
+  openDebugShop(): boolean {
+    if (this._phase !== 'COMBAT' && this._phase !== 'BOSS') return false;
+    this.pendingFloorAdvance = false;
+    this._phase = 'SHOP_OPEN';
+    return true;
+  }
+
   completeShopClose(): void {
     if (this._phase !== 'SHOP_OPEN') return;
     if (this.pendingFloorAdvance) {

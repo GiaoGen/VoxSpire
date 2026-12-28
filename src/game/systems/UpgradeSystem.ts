@@ -21,6 +21,9 @@ export interface UpgradeModifiers {
   inspirationRechargeMult: number;
   breakVulnMult: number;
   breakHealHp: number;
+  coinDropMult: number;
+  critChanceBonus: number;
+  critDamageBonus: number;
 }
 
 const RICOCHET_CHANCE_BY_STACK = [0, 0.3, 0.55, 0.8] as const;
@@ -132,6 +135,8 @@ export class UpgradeSystem {
     const shield = Math.min(3, this.getStacks('speech_shield_plus'));
     const inspiration = Math.min(3, this.getStacks('inspiration_spring'));
     const breakMaster = Math.min(3, this.getStacks('break_master'));
+    const coinMagnet = Math.min(3, this.getStacks('coin_magnet'));
+    const critMaster = Math.min(3, this.getStacks('crit_master'));
 
     return {
       // V1.1 §4.2: Breathless Chant (Space charge) is unlocked by default from second 0!
@@ -148,6 +153,9 @@ export class UpgradeSystem {
       inspirationRechargeMult: 1 + 0.4 * inspiration,
       breakVulnMult: BREAK_VULN_BY_STACK[breakMaster],
       breakHealHp: breakMaster > 0 ? 5 * breakMaster : 0,
+      coinDropMult: 1 + 0.3 * coinMagnet,
+      critChanceBonus: 0.08 * critMaster,
+      critDamageBonus: 0.15 * critMaster,
     };
   }
 
@@ -190,6 +198,24 @@ export class UpgradeSystem {
 
   getCurrentChoices(): UpgradeChoiceSnapshot[] {
     return [...this.currentChoices];
+  }
+
+  grantUpgrade(id: UpgradeId): UpgradeDef | null {
+    const def = UPGRADE_MAP[id];
+    if (!def) return null;
+    const curr = this.getStacks(id);
+    if (curr >= def.maxStacks) return null;
+    this.stacks[id] = curr + 1;
+    this.hasPickedOnce = true;
+    return def;
+  }
+
+  getEligibleUpgrades(): UpgradeDef[] {
+    return UPGRADE_DEFS.filter(
+      (def) =>
+        def.id !== 'breathless_chant' &&
+        this.getStacks(def.id) < def.maxStacks
+    );
   }
 
   pickByIndex(index: number): UpgradeDef | null {

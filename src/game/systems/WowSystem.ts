@@ -169,6 +169,34 @@ export class WowSystem {
     return removed ?? null;
   }
 
+  /** V1.1 Shop: adds a purchased Ultimate Card directly into the 3-slot hand. */
+  addPurchasedCard(
+    kind: UltimateCard['kind'],
+    locale: LocaleCode,
+    elapsedSec: number
+  ): UltimateCard {
+    const wowType: WowType =
+      kind === 'meteor' ? 'ANALOGY' : kind === 'storm' ? 'HUMOR' : 'STORY';
+    const spec = WOW_REWARD_MAP[wowType];
+    const isEn = locale === 'en-US';
+    const card: UltimateCard = {
+      id: `shop_card_${++this.nextCardUid}`,
+      kind,
+      wowType,
+      name: isEn ? spec.nameEn : spec.name,
+      badge: isEn ? '★ SHOP' : '★ 商店秘技',
+      quoteSnippet: isEn ? spec.nameEn : spec.name,
+      iconPath: spec.iconPath,
+      legendary: false,
+      createdAtSec: elapsedSec,
+    };
+    this.cards.push(card);
+    if (this.cards.length > ENGINE_CONSTANTS.WOW_MAX_CARDS) {
+      this.cards.shift();
+    }
+    return card;
+  }
+
   startStorm(heroId: HeroId, legendary: boolean): number {
     const passiveMult = this.getPassiveMultiplier(heroId);
     const duration =
