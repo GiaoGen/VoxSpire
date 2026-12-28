@@ -169,20 +169,21 @@ export default function BattleHUD({
 
   const cardIconSizePx = hudScaleCompact ? 16 : 24;
 
-  const vineClamped = Math.max(0, Math.min(1, snapshot.vineProgress));
-  const vineBloomed =
-    vineClamped >= 1 ||
-    snapshot.runPhase === 'VINE_READY' ||
-    snapshot.runPhase === 'CLIMB';
-
-  // Vertical climb progress tree nodes (top -> bottom)
-  const treeFloors: readonly number[] =
-    snapshot.floor >= 5 ? [snapshot.floor, 4, 3, 2, 1] : [4, 3, 2, 1];
-
   const elitesCleared = Math.max(
     0,
     snapshot.elitesTotal - snapshot.elitesRemaining
   );
+  const supplyPct = Math.round(
+    Math.max(0, Math.min(1, snapshot.supplyProgress)) * 100
+  );
+  const topicScoreMet = snapshot.score >= snapshot.targetFloorScore;
+  const topicElitesMet = snapshot.elitesRemaining <= 0;
+  const needMoreTopicScore =
+    snapshot.mode === 'topic' &&
+    snapshot.floor < 4 &&
+    topicElitesMet &&
+    !topicScoreMet &&
+    snapshot.runPhase === 'COMBAT';
 
   const boss = snapshot.boss;
   const bossHpRatio = boss
@@ -194,70 +195,160 @@ export default function BattleHUD({
       : 0;
 
   const subtitlePlaceholder = isMicMode
-    ? '真实麦克风已就绪 · 开口即开火 · 按住 Space 时缓'
-    : '按住 V 实时发声 · 按住 Space 时缓 · 或在下方输入模拟语句';
+    ? '真实麦克风已就绪 · 开口即开火 · 按住 Space 蓄力时缓'
+    : '按住 V 实时发声 · 按住 Space 蓄力时缓 · 或在下方输入模拟语句';
 
-  const modeCenterPill =
-    snapshot.mode === 'free' ? (
+  const formattedScore = String(Math.max(0, Math.floor(snapshot.score))).padStart(
+    6,
+    '0'
+  );
+
+  const modeCenterPill = (
+    <div className="flex flex-col items-center gap-1">
+      {/* Main Real-time Score Readout */}
       <div
-        className={`flex items-center gap-1.5 border-2 px-2.5 py-0.5 leading-none ${
-          snapshot.isFinalCountdown
-            ? 'animate-pulse border-[#D9584E] bg-[#6A2430]/95 text-[#FFF1B8]'
-            : 'border-[#5A3D30] bg-[#141A16]/92 text-[#FFD166]'
-        }`}
+        className="flex items-center gap-2 border-2 border-[#FFD166] bg-[#141A16]/94 px-3 py-0.5 leading-none"
         style={{ boxShadow: '2px 2px 0 #2A1A14' }}
-        aria-label="自由攀登剩余时间"
+        aria-label="实时总分"
       >
-        <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
-          L{snapshot.floor}
+        <span className="font-pixel-8 text-[9px] tracking-widest text-[#DFC9A4]">
+          SCORE
         </span>
-        <span className="text-[#5A3D30]">|</span>
         <span
-          className={`font-pixel-12 tracking-wider ${
-            hudScaleCompact ? 'text-xs' : 'text-sm'
+          className={`font-pixel-12 tracking-wider text-[#FFD166] ${
+            hudScaleCompact ? 'text-sm' : 'text-base'
           }`}
         >
-          {snapshot.remainingTimeSec === null
-            ? '⏱ ∞'
-            : `⏱ ${formatCountdown(snapshot.remainingTimeSec)}`}
+          {formattedScore}
         </span>
+        {snapshot.speechCombo >= 2 && (
+          <span className="border border-[#E07A3A] bg-[#3E2A20] px-1 py-0.5 font-pixel-8 text-[9px] text-[#FFF1B8]">
+            ×{snapshot.comboMult.toFixed(1)}
+          </span>
+        )}
       </div>
-    ) : (
-      <div className="flex flex-wrap items-center justify-center gap-1.5">
+
+      {/* Mode Sub-bar */}
+      {snapshot.mode === 'free' ? (
         <div
-          className="flex items-center gap-1.5 border-2 border-[#C2973F] bg-[#141A16]/92 px-2 py-0.5 leading-none text-[#FFF1B8]"
+          className={`flex items-center gap-1.5 border px-2 py-0.5 leading-none ${
+            snapshot.isFinalCountdown
+              ? 'animate-pulse border-[#D9584E] bg-[#6A2430]/95 text-[#FFF1B8]'
+              : 'border-[#5A3D30] bg-[#141A16]/90 text-[#DFC9A4]'
+          }`}
           style={{ boxShadow: '2px 2px 0 #2A1A14' }}
         >
-          <span className="font-pixel-8 text-[10px] text-[#FFD166]">
-            ⚔ L{snapshot.floor}
+          <span className="text-[10px] text-[#B5CF6A]">
+            无尽 · Wave {snapshot.wave}
           </span>
-          <span className="max-w-[160px] truncate text-[11px] sm:max-w-[220px]">
-            {snapshot.topicTitle || '论战攀登'}
+          <span className="text-[#5A3D30]">|</span>
+          <span className="font-pixel-8 text-[9px] text-[#F5A84A]">
+            威胁 Lv.{snapshot.threatLevel}
           </span>
-          {snapshot.elitesTotal > 0 && (
+          <span className="text-[#5A3D30]">|</span>
+          <div className="flex items-center gap-1" title="下次金币补给进度">
+            <span className="font-pixel-8 text-[9px] text-[#9BE0D8]">补给</span>
+            <div className="h-1.5 w-10 border border-[#3B2621] bg-[#1F2A22]">
+              <div
+                className="h-full bg-[#FFD166]"
+                style={{ width: `${supplyPct}%` }}
+              />
+            </div>
+          </div>
+          {snapshot.remainingTimeSec !== null && (
             <>
               <span className="text-[#5A3D30]">|</span>
-              <span className="whitespace-nowrap text-[11px] text-[#DFC9A4]">
-                论点精英{' '}
-                <strong className="text-[#B5CF6A]">
-                  {elitesCleared}/{snapshot.elitesTotal}
-                </strong>
+              <span className="font-pixel-8 text-[10px] text-[#FFD166]">
+                ⏱ {formatCountdown(snapshot.remainingTimeSec)}
               </span>
             </>
           )}
         </div>
-
-        {snapshot.elitesShaken && (
+      ) : (
+        <div className="flex flex-wrap items-center justify-center gap-1">
           <div
-            role="status"
-            className="animate-pulse border-2 border-[#FFD166] bg-[#3E2A20]/95 px-2 py-0.5 text-[11px] leading-none text-[#FFD166]"
-            style={{ boxShadow: '2px 2px 0 #141A16' }}
+            className={`flex items-center gap-1.5 border px-2 py-0.5 leading-none ${
+              topicScoreMet && topicElitesMet && snapshot.floor < 4
+                ? 'animate-pulse border-[#FFD166] bg-[#3E2A20]/95 text-[#FFF8E7]'
+                : 'border-[#C2973F] bg-[#141A16]/92 text-[#FFF1B8]'
+            }`}
+            style={{ boxShadow: '2px 2px 0 #2A1A14' }}
           >
-            ⚡ 它们开始动摇了！
+            <span className="font-pixel-8 text-[10px] text-[#FFD166]">
+              ⚔ L{snapshot.floor}
+            </span>
+            <span className="max-w-[110px] truncate text-[10px] text-[#DFC9A4]">
+              {snapshot.topicTitle || '议题闯关'}
+            </span>
+            {snapshot.floor < 4 && (
+              <>
+                <span className="text-[#5A3D30]">|</span>
+                <span className="whitespace-nowrap text-[10px]">
+                  晋级{' '}
+                  <strong
+                    className={
+                      topicScoreMet ? 'text-[#B5CF6A]' : 'text-[#FFD166]'
+                    }
+                  >
+                    {snapshot.score.toLocaleString()}/
+                    {snapshot.targetFloorScore.toLocaleString()}
+                  </strong>
+                </span>
+              </>
+            )}
+            {snapshot.elitesTotal > 0 && (
+              <>
+                <span className="text-[#5A3D30]">|</span>
+                <span className="whitespace-nowrap text-[10px] text-[#DFC9A4]">
+                  精英{' '}
+                  <strong
+                    className={
+                      topicElitesMet ? 'text-[#B5CF6A]' : 'text-[#F5A84A]'
+                    }
+                  >
+                    {elitesCleared}/{snapshot.elitesTotal}
+                  </strong>
+                </span>
+              </>
+            )}
           </div>
-        )}
-      </div>
-    );
+
+          {needMoreTopicScore && (
+            <div
+              role="status"
+              className="border border-[#FFD166] bg-[#3E2A20]/95 px-2 py-0.5 text-[10px] leading-none text-[#FFF1B8]"
+            >
+              ✦ 继续深度阐述，凑足晋级分！
+            </div>
+          )}
+
+          {snapshot.elitesShaken && (
+            <div
+              role="status"
+              className="animate-pulse border border-[#FFD166] bg-[#3E2A20]/95 px-2 py-0.5 text-[10px] leading-none text-[#FFD166]"
+            >
+              ⚡ 它们开始动摇了！
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Delayed AI Content Value Bonus Flyout */}
+      {snapshot.recentBonusPopup && (
+        <div
+          key={snapshot.recentBonusPopup.id}
+          role="status"
+          className="border-2 border-[#FFD166] bg-[#3E2A20]/95 px-2.5 py-0.5 text-[11px] leading-none text-[#FFF1B8]"
+          style={{ boxShadow: '2px 2px 0 #141A16' }}
+        >
+          ✦ AI内容评价「{snapshot.recentBonusPopup.tag}」{' '}
+          <strong className="text-[#FFD166]">
+            +{snapshot.recentBonusPopup.points}
+          </strong>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2">
@@ -297,6 +388,11 @@ export default function BattleHUD({
                 } ${hudScaleCompact ? 'text-xs' : 'text-sm'}`}
               >
                 {Math.max(0, Math.ceil(snapshot.hp))}/{snapshot.maxHp}
+              </span>
+
+              {/* Hero Infinite Level Gold Badge */}
+              <span className="border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-8 text-[9px] leading-none text-[#FFD166]">
+                Lv.{snapshot.heroLevel}
               </span>
 
               <span className="text-[#5A3D30]">|</span>
@@ -796,108 +892,10 @@ export default function BattleHUD({
         )}
       </div>
 
-      {/* Right-Side Vertical Climb Progress Tree (v3 §5.9) */}
-      <div
-        className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 flex flex-col items-center gap-1 border-2 border-[#3B2621] bg-[#141A16]/88 px-1.5 py-2"
-        style={{ boxShadow: '2px 2px 0 #2A1A14' }}
-        aria-label="言灵之树攀登进度"
-      >
-        {/* Pixel Tree Crown Accent */}
-        <div className="flex flex-col items-center gap-[1px]" aria-hidden="true">
-          <span className="block h-1 w-2 bg-[#86AE4C]" />
-          <span className="block h-1 w-4 bg-[#5C8C3E]" />
-          <span className="block h-1 w-5 bg-[#3F6E3A]" />
-        </div>
-
-        {/* Vertical Stem + Floor Dots + Vine Energy Bar */}
-        <div className="flex items-stretch gap-1.5 py-0.5">
-          {/* Floor Nodes (top -> bottom) */}
-          <div
-            className={`relative flex flex-col justify-between ${
-              hudScaleCompact ? 'h-[82px]' : 'h-[116px]'
-            }`}
-          >
-            {/* Central Bark Stem */}
-            <span
-              className="absolute bottom-1 left-[5px] top-1 w-[2px] bg-[#563A2B]"
-              aria-hidden="true"
-            />
-            {treeFloors.map((fl) => {
-              const isCurrent = snapshot.floor === fl;
-              const isCleared = snapshot.floor > fl;
-              const label = fl >= 5 ? `L${fl}` : `L${fl}`;
-              return (
-                <div
-                  key={fl}
-                  className="relative z-10 flex items-center gap-1 leading-none"
-                >
-                  <span
-                    className="inline-block h-2.5 w-2.5 shrink-0 border"
-                    style={{
-                      borderColor: isCurrent
-                        ? '#FFF1B8'
-                        : isCleared
-                          ? '#B5CF6A'
-                          : '#5A3D30',
-                      backgroundColor: isCurrent
-                        ? '#FFD166'
-                        : isCleared
-                          ? '#5C8C3E'
-                          : '#2A1A14',
-                    }}
-                  />
-                  <span
-                    className={`font-pixel-8 text-[9px] ${
-                      isCurrent
-                        ? 'text-[#FFD166]'
-                        : isCleared
-                          ? 'text-[#B5CF6A]'
-                          : 'text-[#8A6244]'
-                    }`}
-                  >
-                    {label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Vertical Vine Energy Fill Bar */}
-          <div
-            className={`relative w-2 overflow-hidden border bg-[#1F2A22] ${
-              hudScaleCompact ? 'h-[82px]' : 'h-[116px]'
-            }`}
-            style={{
-              borderColor: vineBloomed ? '#F7B3BE' : '#5C8C3E',
-            }}
-            aria-label="本层藤蔓能量"
-          >
-            <div
-              className="absolute inset-x-0 bottom-0"
-              style={{
-                height: `${Math.round(vineClamped * 100)}%`,
-                backgroundColor: vineBloomed ? '#E07A8E' : '#86AE4C',
-              }}
-            >
-              <div
-                className="h-1 w-full"
-                style={{
-                  backgroundColor: vineBloomed ? '#F7B3BE' : '#B5CF6A',
-                }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Altitude Readout */}
-        <div className="border-t border-[#3B2621] pt-1 text-center font-pixel-8 text-[10px] leading-none text-[#FFD166]">
-          {snapshot.altitudeMeters}m
-        </div>
-      </div>
-
-      {/* Center Layer Title Card (2s LAYER_INTRO banner) */}
+      {/* Center Layer / Run Intro Title Card */}
       {!runSetupOpen &&
-        snapshot.runPhase === 'LAYER_INTRO' &&
+        (snapshot.runPhase === 'LAYER_INTRO' ||
+          snapshot.runPhase === 'RUN_INTRO') &&
         snapshot.layerIntroTitle && (
           <div
             role="status"
@@ -911,8 +909,9 @@ export default function BattleHUD({
                 <div className="flex items-center justify-center gap-2 font-pixel-8 text-[10px] tracking-widest text-[#B5CF6A]">
                   <span className="inline-block h-1.5 w-1.5 bg-[#86AE4C]" />
                   <span>
-                    FLOOR {snapshot.floor} ·{' '}
-                    {snapshot.mode === 'topic' ? '论战攀登' : '自由攀登'}
+                    {snapshot.mode === 'topic'
+                      ? `FLOOR ${snapshot.floor} · 议题闯关`
+                      : `WAVE ${snapshot.wave} · 无尽生存`}
                   </span>
                   <span className="inline-block h-1.5 w-1.5 bg-[#86AE4C]" />
                 </div>
@@ -924,7 +923,7 @@ export default function BattleHUD({
                   {snapshot.layerIntroTitle}
                 </div>
                 <div className="mt-1 font-pixel-8 text-[10px] text-[#DFC9A4]">
-                  海拔 {snapshot.altitudeMeters}m
+                  总分 {snapshot.score.toLocaleString()}
                   {snapshot.mode === 'topic' && snapshot.topicTitle
                     ? ` · ${snapshot.topicTitle}`
                     : ''}

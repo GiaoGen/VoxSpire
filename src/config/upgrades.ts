@@ -114,18 +114,6 @@ export const UPGRADE_DEFS: readonly UpgradeDef[] = [
     voiceAliasesZh: ['破防专家', '破防', '专家', '反驳'],
     voiceAliasesEn: ['break master', 'break', 'master', 'counter'],
   },
-  {
-    id: 'vine_affinity',
-    nameZh: '藤蔓亲和',
-    nameEn: 'Vine Affinity',
-    descZh: '藤蔓能量获取 +20% / +40% / +60%',
-    descEn: '+20% vine energy gained from all sources per stack',
-    maxStacks: 3,
-    accentHex: '#B5CF6A',
-    iconPath: '/assets/ui/card_storm.png',
-    voiceAliasesZh: ['藤蔓亲和', '藤蔓', '亲和', '爬藤'],
-    voiceAliasesEn: ['vine affinity', 'vine', 'affinity', 'climb'],
-  },
 ] as const;
 
 export const UPGRADE_MAP: Record<UpgradeId, UpgradeDef> = UPGRADE_DEFS.reduce(

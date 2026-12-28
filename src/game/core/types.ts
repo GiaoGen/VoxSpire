@@ -19,12 +19,13 @@ export type GameMode = 'topic' | 'free';
 export type AppViewStage = 'lobby' | 'tutorial' | 'run' | 'summary';
 export type FreeDurationOption = 180 | 300 | 480 | 0; // 3m, 5m, 8m, 0=unlimited
 export type RunPhase =
+  | 'RUN_INTRO'
   | 'LAYER_INTRO'
   | 'COMBAT'
   | 'BOSS'
-  | 'VINE_READY'
-  | 'CLIMB'
-  | 'UPGRADE_PICK'
+  | 'STAGE_CLEAR'
+  | 'PORTRAIT_TRANSITION'
+  | 'SHOP_OPEN'
   | 'TIME_UP'
   | 'PAUSED'
   | 'VICTORY'
@@ -39,8 +40,29 @@ export type UpgradeId =
   | 'pearls_of_wisdom'
   | 'speech_shield_plus'
   | 'inspiration_spring'
-  | 'break_master'
-  | 'vine_affinity';
+  | 'break_master';
+
+export interface ScoreBonusPopupSnapshot {
+  id: number;
+  points: number;
+  tag: string;
+  quality: number;
+}
+
+export interface PortraitTransitionSnapshot {
+  heroId: HeroId;
+  fromFloor: number;
+  toFloor: number;
+  nextLayerId: string;
+  nextLayerName: string;
+  themeHex: string;
+  quoteIndex: number;
+  elapsedSec: number;
+  durationSec: number;
+  canSkip: boolean;
+  score: number;
+  heroLevel: number;
+}
 
 export interface UpgradeDef {
   readonly id: UpgradeId;
@@ -121,6 +143,15 @@ export interface RunResultPayload {
   defenseBreaks: number;
   wowCount: number;
   coinsEarned: number;
+  /** V1.1 real-time weighted score breakdown */
+  realtimeScore?: number;
+  combatScore?: number;
+  fluencyScore?: number;
+  aiContentScore?: number;
+  avgContentQuality?: number;
+  validUtteranceCount?: number;
+  waveReached?: number;
+  heroLevel?: number;
   maxSingleUtteranceBullets: number;
   avgNoveltyRatio: number;
   ownedUpgrades: Partial<Record<UpgradeId, number>>;
@@ -132,6 +163,15 @@ export interface SummaryApiResponse {
   grade: 'S' | 'A' | 'B' | 'C';
   comment: string;
   highlightIds: string[];
+  contentValuationScore: number;
+  dimensions?: {
+    density: number;
+    depth: number;
+    coherence: number;
+    wit: number;
+  };
+  bonusReason: string;
+  settlementBonusPoints: number;
 }
 
 export interface RunStartOptions {
@@ -249,11 +289,6 @@ export interface LayerConfig {
   readonly overlayAlpha: number;
   readonly walkPolygon: readonly Vec2[];
   readonly spawnPoints: readonly Vec2[];
-  readonly vineAnchor: {
-    readonly baseX: number;
-    readonly baseY: number;
-    readonly segments: number;
-  };
   readonly lightPoints: readonly LightPointConfig[];
   readonly ambientParticles:
     | 'leaves_fireflies'
@@ -371,7 +406,7 @@ export interface EngineSnapshot {
   activeBuffs: ActiveBuffsSnapshot;
   activeBubbleHintKeyword: string | null;
   activeBubbleHintText: string | null;
-  /** Stage 4: Multi-layer climbing, RunDirector & Dual Modes */
+  /** V1.1: Dual-mode progression, real-time scoring & portrait transition */
   mode: GameMode;
   topicId: string;
   topicTitle: string;
@@ -380,13 +415,25 @@ export interface EngineSnapshot {
   layerId: string;
   layerName: string;
   layerIntroTitle: string | null;
-  altitudeMeters: number;
-  vineProgress: number; // 0..1
-  vineEnergy: number;
-  vineEnergyRequired: number;
+  heroLevel: number;
+  score: number;
+  combatScore: number;
+  fluencyScore: number;
+  aiContentScore: number;
+  speechCombo: number;
+  comboMult: number;
+  avgContentQuality: number;
+  recentBonusPopup: ScoreBonusPopupSnapshot | null;
+  wave: number;
+  threatLevel: number;
+  nextSupplyScore: number;
+  supplyProgress: number; // 0..1 progress to next endless supply shop
+  targetFloorScore: number;
+  floorStartScore: number;
   elitesRemaining: number;
   elitesTotal: number;
   elitesShaken: boolean;
+  portraitTransition: PortraitTransitionSnapshot | null;
   freeDurationSec: FreeDurationOption;
   remainingTimeSec: number | null; // null = unlimited
   isFinalCountdown: boolean;
@@ -430,8 +477,9 @@ export interface GameEngineHandle {
   chooseTimeUpAction(action: 'settle' | 'extend_2m' | 'unlimited'): void;
   togglePause(): void;
   settleRunNow(): void;
+  skipPortraitTransition(): void;
   debugJumpFloor(floor: number): void;
-  debugFillVine(): void;
+  debugAddScore(points?: number): void;
   submitMockText(
     text: string,
     opts?: {

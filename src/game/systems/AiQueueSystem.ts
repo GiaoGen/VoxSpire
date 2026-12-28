@@ -3,6 +3,7 @@ import {
   pickFallbackRebuttal,
 } from '@/ai/fallbacks';
 import type { AnalyzeResponse } from '@/ai/schemas';
+import { evaluateLocalContentValue } from '@/combat-math/contentValue';
 import { matchesCounterKeywords } from '@/combat-math/keywordMatch';
 import { evaluateLocalWow } from '@/combat-math/localWow';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
@@ -199,14 +200,30 @@ export class AiQueueSystem {
       this.inFlight = false;
 
       if (!result) {
+        // V1.1 §3.1: simulate gentle 800ms async delay on offline fallback so delayed bonus popup feels identical to LLM
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        if (this.destroyed || gen !== this.sessionGen) {
+          return;
+        }
         result = this.buildLocalFallback(
           utterancesSnapshot,
           bubblesSnapshot,
           ctx.locale,
+          ctx.mode ?? 'free',
+          ctx.topic,
           ctx.wowOnCooldown,
           ctx.needStrawman
         );
         source = 'fallback';
+      } else if (!result.contentEval) {
+        result = {
+          ...result,
+          contentEval: evaluateLocalContentValue(utterancesSnapshot, {
+            locale: ctx.locale,
+            mode: ctx.mode ?? 'free',
+            topic: ctx.topic,
+          }),
+        };
       }
 
       // Filter stale countersTargets whose bubbles already died/broke while in-flight
@@ -250,6 +267,8 @@ export class AiQueueSystem {
       counterKeywords: string[];
     }>,
     locale: LocaleCode,
+    mode: 'free' | 'topic',
+    topic: string | undefined,
     wowOnCooldown: boolean,
     needStrawman: boolean
   ): AnalyzeResponse {
@@ -294,6 +313,12 @@ export class AiQueueSystem {
         ? buildFallbackStrawman(locale, latestText)
         : null;
 
+    const contentEval = evaluateLocalContentValue(utterances, {
+      locale,
+      mode,
+      topic,
+    });
+
     return {
       wow: {
         triggered: wowEval.triggered && wowEval.score >= 3,
@@ -310,6 +335,7 @@ export class AiQueueSystem {
       },
       strawman,
       countersTargets,
+      contentEval,
     };
   }
 }

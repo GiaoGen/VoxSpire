@@ -11,6 +11,9 @@ import {
 export interface SpawnUpdateOptions {
   isBossFight?: boolean;
   allowElites?: boolean;
+  mode?: 'free' | 'topic';
+  score?: number;
+  wave?: number;
 }
 
 export interface SpawnBossOptions extends Omit<ConfigureBossOptions, 'hpMult'> {
@@ -299,7 +302,11 @@ export class SpawnSystem {
   ): void {
     if (monsters.length >= ENGINE_CONSTANTS.MAX_MONSTERS) return;
 
-    const diff = computeDifficultyMultipliers(this.floor, elapsedSec);
+    const diff = computeDifficultyMultipliers(this.floor, elapsedSec, {
+      mode: opts?.mode,
+      score: opts?.score,
+      wave: opts?.wave,
+    });
     const isBossFight = Boolean(opts?.isBossFight);
 
     if (isBossFight) {

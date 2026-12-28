@@ -26,6 +26,7 @@ import BattleHUD from '@/components/BattleHUD';
 import TelemetryOverlay from '@/components/TelemetryOverlay';
 import DebugVoiceBar from '@/components/DebugVoiceBar';
 import MicPermissionGuide from '@/components/MicPermissionGuide';
+import PortraitTransitionOverlay from '@/components/PortraitTransitionOverlay';
 import UpgradePicker from '@/components/UpgradePicker';
 import TimeUpPanel from '@/components/TimeUpPanel';
 import RunSetupModal from '@/components/RunSetupModal';
@@ -300,7 +301,7 @@ export default function BattleCanvas({
 
     const routeDigitSlot = (slotIdx: 0 | 1 | 2) => {
       const phase = useGameStore.getState().snapshot.runPhase;
-      if (phase === 'UPGRADE_PICK') {
+      if (phase === 'SHOP_OPEN') {
         engineRef.current?.pickUpgrade(slotIdx);
       } else if (phase === 'TIME_UP') {
         engineRef.current?.chooseTimeUpAction(TIME_UP_SLOT_ACTIONS[slotIdx]);
@@ -360,7 +361,22 @@ export default function BattleCanvas({
             document.activeElement.blur();
           }
           if (!e.repeat) {
-            engineRef.current?.setSpaceFocusHold(true);
+            if (
+              useGameStore.getState().snapshot.runPhase ===
+              'PORTRAIT_TRANSITION'
+            ) {
+              engineRef.current?.skipPortraitTransition();
+            } else {
+              engineRef.current?.setSpaceFocusHold(true);
+            }
+          }
+          break;
+        case 'Enter':
+          if (
+            useGameStore.getState().snapshot.runPhase === 'PORTRAIT_TRANSITION'
+          ) {
+            e.preventDefault();
+            engineRef.current?.skipPortraitTransition();
           }
           break;
         case 'KeyV':
@@ -492,7 +508,10 @@ export default function BattleCanvas({
           onOpenSettings={onOpenSettings}
         />
 
-        {/* Stage 4 Modals: Upgrade 3-Pick, Time-Up Panel, Run Setup / Pause / Fallback Summary */}
+        {/* V1.1 Hero Portrait Cut-in Stage Transition Overlay */}
+        <PortraitTransitionOverlay engineRef={engineRef} />
+
+        {/* Modals: Shop/Upgrade Picker, Time-Up Panel, Run Setup / Pause / Fallback Summary */}
         <UpgradePicker engineRef={engineRef} />
         <TimeUpPanel engineRef={engineRef} />
         {!suppressRunSetupFallbackSummary && (

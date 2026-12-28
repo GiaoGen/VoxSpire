@@ -81,10 +81,10 @@ export default function TimeUpPanel({ engineRef }: TimeUpPanelProps) {
         {/* Header */}
         <div className="border-b-2 border-[#3B2621] pb-2.5 text-center">
           <div className="font-pixel-8 text-[10px] tracking-widest text-[#F5A84A]">
-            TIME UP · FREE CLIMB
+            TIME UP · ENDLESS RUN
           </div>
           <h2 className="mt-1 text-base text-[#FFD166] sm:text-lg">
-            ⏱ 时间到！已攀登至 {snapshot.altitudeMeters}m
+            ⏱ 时间到！当前总分 {snapshot.score.toLocaleString()}
           </h2>
           <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-[#DFC9A4]">
             <span className="border border-[#3B2621] bg-[#141A16] px-2 py-0.5">

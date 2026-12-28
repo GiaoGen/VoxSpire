@@ -1,8 +1,21 @@
+import { getLayerConfigForFloor } from '@/config/layers';
+import {
+  computeEndlessScaling,
+  ENDLESS_BOSS_SCORE_INTERVAL,
+  ENDLESS_SHOP_MIN_COOLDOWN_SEC,
+  ENDLESS_WAVE_DURATION_SEC,
+  ENDLESS_WAVE_MIN_KILLS,
+  getNextEndlessSupplyScore,
+  getPreviousTopicTargetScore,
+  getTopicFloorRule,
+} from '@/config/progression';
 import { isBossFloor } from '@/config/run';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
 import type {
   FreeDurationOption,
   GameMode,
+  HeroId,
+  PortraitTransitionSnapshot,
   RunPhase,
 } from '@/game/core/types';
 import type { LocaleCode } from '@/locales/types';
@@ -13,6 +26,7 @@ export interface RunDirectorStartOpts {
   topicTitle: string;
   freeDurationSec: FreeDurationOption;
   startFloor?: number;
+  heroId?: HeroId;
 }
 
 export interface RunDirectorTickResult {
@@ -21,7 +35,13 @@ export interface RunDirectorTickResult {
   phase: RunPhase;
   enteredLayer?: number;
   startBoss?: boolean;
+  spawnEndlessBoss?: boolean;
+  openShop?: boolean;
+  shopReason?: 'wave_supply' | 'mid_floor' | 'next_floor';
+  triggerStageClear?: boolean;
+  startPortraitTransition?: boolean;
   triggerTimeUp?: boolean;
+  justBecameShaken?: boolean;
 }
 
 export type TimeUpAction = 'settle' | 'extend_2m' | 'unlimited';
@@ -40,18 +60,56 @@ const ZH_ORDINALS = [
   '十',
 ] as const;
 
+const FLOOR_THEME_COLORS: Readonly<Record<number, string>> = {
+  1: '#1E3A2A',
+  2: '#2C5234',
+  3: '#C2973F',
+  4: '#34506A',
+};
+
+/**
+ * V1.1 Dual-Mode RunDirector state machine (no vines, no climbing):
+ * - Endless ('free'): single fixed arena (default L3 Canopy), score-driven waves,
+ *   threat level, supply shop popups, and 2500-pt Boss Phantom events.
+ * - Topic ('topic'): 4 strict floors (L1-L4) requiring BOTH target score AND
+ *   all topic elites defeated -> STAGE_CLEAR (0.7s) -> PORTRAIT_TRANSITION (2.0s,
+ *   skippable after 0.6s) -> SHOP_OPEN -> LAYER_INTRO (1.2s) -> COMBAT/BOSS.
+ */
 export class RunDirector {
   private _mode: GameMode = 'free';
   private _topicId = '';
   private _topicTitle = '';
-  private _phase: RunPhase = 'LAYER_INTRO';
-  private _floor = 1;
-  private _freeDurationSec: FreeDurationOption = 300;
-  private _remainingTimeSec: number | null = 300;
+  private _heroId: HeroId = 'acorn_knight';
+  private _phase: RunPhase = 'RUN_INTRO';
+  private _floor = 3;
+  private _freeDurationSec: FreeDurationOption = 0;
+  private _remainingTimeSec: number | null = null;
   private _pendingTimeUpAfterBoss = false;
-  private phaseTimerSec: number = ENGINE_CONSTANTS.LAYER_INTRO_SEC;
+
+  private phaseTimerSec: number = ENGINE_CONSTANTS.RUN_INTRO_SEC;
+  private phaseElapsedSec = 0;
   private pausedFromPhase: RunPhase | null = null;
-  private timeUpAfterBossDefeat = false;
+
+  // Endless wave & supply pacing
+  private _wave = 1;
+  private _threatLevel = 1;
+  private waveElapsedSec = 0;
+  private waveKills = 0;
+  private shopCooldownSec = 0;
+  private nextSupplyScore = getNextEndlessSupplyScore(0);
+  private prevSupplyScore = 0;
+  private nextBossScore = ENDLESS_BOSS_SCORE_INTERVAL;
+  private endlessBossActive = false;
+
+  // Topic floor strict progression & mid-floor shop
+  private _elitesTotal = 0;
+  private _elitesDefeated = 0;
+  private _elitesShaken = false;
+  private floorStallSec = 0;
+  private midFloorShopDone = false;
+  private pendingFloorAdvance = false;
+  private portraitQuoteIndex = 0;
+  private lastKnownScore = 0;
 
   get mode(): GameMode {
     return this._mode;
@@ -71,6 +129,14 @@ export class RunDirector {
 
   get floor(): number {
     return this._floor;
+  }
+
+  get wave(): number {
+    return this._wave;
+  }
+
+  get threatLevel(): number {
+    return this._threatLevel;
   }
 
   get freeDurationSec(): FreeDurationOption {
@@ -94,34 +160,135 @@ export class RunDirector {
     return this._pendingTimeUpAfterBoss;
   }
 
+  get elitesTotal(): number {
+    return this._elitesTotal;
+  }
+
+  get elitesDefeated(): number {
+    return this._elitesDefeated;
+  }
+
+  get elitesRemaining(): number {
+    return Math.max(0, this._elitesTotal - this._elitesDefeated);
+  }
+
+  get isElitesShaken(): boolean {
+    return this._elitesShaken;
+  }
+
+  getTargetFloorScore(): number {
+    if (this._mode === 'free') {
+      return this.nextSupplyScore;
+    }
+    return getTopicFloorRule(this._floor).targetScore;
+  }
+
+  getFloorStartScore(): number {
+    if (this._mode === 'free') {
+      return this.prevSupplyScore;
+    }
+    return getPreviousTopicTargetScore(this._floor);
+  }
+
+  getNextSupplyScore(): number {
+    return this.nextSupplyScore;
+  }
+
+  getSupplyProgress(currentScore: number): number {
+    if (this._mode === 'free') {
+      const span = Math.max(1, this.nextSupplyScore - this.prevSupplyScore);
+      const scoreProg = Math.max(0, Math.min(1, (currentScore - this.prevSupplyScore) / span));
+      const timeProg = Math.max(0, Math.min(1, this.waveElapsedSec / ENDLESS_WAVE_DURATION_SEC));
+      return Math.max(scoreProg, timeProg);
+    }
+    const start = this.getFloorStartScore();
+    const target = this.getTargetFloorScore();
+    const span = Math.max(1, target - start);
+    return Math.max(0, Math.min(1, (currentScore - start) / span));
+  }
+
+  setHeroId(heroId: HeroId): void {
+    this._heroId = heroId;
+  }
+
   startRun(opts: RunDirectorStartOpts): void {
     this._mode = opts.mode;
     this._topicId = opts.topicId;
     this._topicTitle = opts.topicTitle;
-    this._freeDurationSec = opts.freeDurationSec;
-    this._floor = Math.max(1, Math.floor(opts.startFloor ?? 1));
-    this._phase = 'LAYER_INTRO';
-    this.phaseTimerSec = ENGINE_CONSTANTS.LAYER_INTRO_SEC;
+    if (opts.heroId) {
+      this._heroId = opts.heroId;
+    }
+    this._freeDurationSec = opts.mode === 'free' ? opts.freeDurationSec : 0;
+    // Endless defaults to L3 Canopy (fixed single arena); Topic starts at L1 (or requested startFloor)
+    this._floor =
+      opts.startFloor !== undefined
+        ? Math.max(1, Math.min(4, Math.floor(opts.startFloor)))
+        : opts.mode === 'free'
+          ? 3
+          : 1;
+
+    this._phase = 'RUN_INTRO';
+    this.phaseTimerSec = ENGINE_CONSTANTS.RUN_INTRO_SEC;
+    this.phaseElapsedSec = 0;
     this._remainingTimeSec =
       opts.mode === 'free' && opts.freeDurationSec > 0
         ? opts.freeDurationSec
         : null;
     this._pendingTimeUpAfterBoss = false;
     this.pausedFromPhase = null;
-    this.timeUpAfterBossDefeat = false;
+
+    // Reset endless trackers
+    this._wave = 1;
+    this._threatLevel = 1;
+    this.waveElapsedSec = 0;
+    this.waveKills = 0;
+    this.shopCooldownSec = 0;
+    this.prevSupplyScore = 0;
+    this.nextSupplyScore = getNextEndlessSupplyScore(0);
+    this.nextBossScore = ENDLESS_BOSS_SCORE_INTERVAL;
+    this.endlessBossActive = false;
+
+    // Reset topic floor trackers
+    this.configureTopicFloorState(this._floor);
+    this.pendingFloorAdvance = false;
+    this.lastKnownScore = 0;
+  }
+
+  private configureTopicFloorState(floor: number): void {
+    const rule = getTopicFloorRule(floor);
+    this._elitesTotal = this._mode === 'topic' ? rule.elitesRequired : 0;
+    this._elitesDefeated = 0;
+    this._elitesShaken = false;
+    this.floorStallSec = 0;
+    this.midFloorShopDone = false;
+  }
+
+  recordMonsterKill(isTopicElite: boolean): void {
+    if (this._phase !== 'COMBAT' && this._phase !== 'BOSS') return;
+    if (this._mode === 'free') {
+      this.waveKills += 1;
+    } else if (isTopicElite && this._elitesDefeated < this._elitesTotal) {
+      this._elitesDefeated += 1;
+    }
   }
 
   update(
     rawDt: number,
     effectiveDt: number,
-    _vineProgress: number
+    currentScore = 0
   ): RunDirectorTickResult {
     const prevPhase = this._phase;
     const safeRawDt = Math.max(0, rawDt);
     const safeEffectiveDt = Math.max(0, effectiveDt);
-    void _vineProgress;
+    const safeScore = Math.max(0, Math.floor(currentScore));
+    this.lastKnownScore = safeScore;
 
-    if (this._phase === 'LAYER_INTRO') {
+    if (this._mode === 'free') {
+      this._threatLevel = computeEndlessScaling(safeScore, this._wave).threat;
+    }
+
+    if (this._phase === 'RUN_INTRO') {
+      this.phaseElapsedSec += safeRawDt;
       this.phaseTimerSec -= safeRawDt;
       if (this.phaseTimerSec <= 0) {
         this.phaseTimerSec = 0;
@@ -144,8 +311,59 @@ export class RunDirector {
       return { phaseChanged: false, prevPhase, phase: this._phase };
     }
 
+    if (this._phase === 'LAYER_INTRO') {
+      this.phaseElapsedSec += safeRawDt;
+      this.phaseTimerSec -= safeRawDt;
+      if (this.phaseTimerSec <= 0) {
+        this.phaseTimerSec = 0;
+        if (isBossFloor(this._mode, this._floor)) {
+          this._phase = 'BOSS';
+          return {
+            phaseChanged: true,
+            prevPhase,
+            phase: 'BOSS',
+            startBoss: true,
+          };
+        }
+        this._phase = 'COMBAT';
+        return {
+          phaseChanged: true,
+          prevPhase,
+          phase: 'COMBAT',
+        };
+      }
+      return { phaseChanged: false, prevPhase, phase: this._phase };
+    }
+
+    if (this._phase === 'STAGE_CLEAR') {
+      this.phaseElapsedSec += safeRawDt;
+      this.phaseTimerSec -= safeRawDt;
+      if (this.phaseTimerSec <= 0) {
+        this._phase = 'PORTRAIT_TRANSITION';
+        this.phaseTimerSec = ENGINE_CONSTANTS.PORTRAIT_TRANSITION_SEC;
+        this.phaseElapsedSec = 0;
+        this.portraitQuoteIndex = (this.portraitQuoteIndex + 1) % 4;
+        return {
+          phaseChanged: true,
+          prevPhase,
+          phase: 'PORTRAIT_TRANSITION',
+          startPortraitTransition: true,
+        };
+      }
+      return { phaseChanged: false, prevPhase, phase: this._phase };
+    }
+
+    if (this._phase === 'PORTRAIT_TRANSITION') {
+      this.phaseElapsedSec += safeRawDt;
+      this.phaseTimerSec -= safeRawDt;
+      if (this.phaseTimerSec <= 0) {
+        return this.finishPortraitTransition(prevPhase);
+      }
+      return { phaseChanged: false, prevPhase, phase: this._phase };
+    }
+
     if (this._phase === 'COMBAT') {
-      // Free mode countdown ONLY decrements during COMBAT (v3 §3.4)
+      // Optional timed countdown for Endless mode
       if (this._mode === 'free' && this._remainingTimeSec !== null) {
         this._remainingTimeSec = Math.max(
           0,
@@ -153,7 +371,6 @@ export class RunDirector {
         );
         if (this._remainingTimeSec <= 0) {
           this._phase = 'TIME_UP';
-          this.timeUpAfterBossDefeat = false;
           return {
             phaseChanged: true,
             prevPhase,
@@ -162,11 +379,111 @@ export class RunDirector {
           };
         }
       }
-      return { phaseChanged: false, prevPhase, phase: this._phase };
+
+      if (this._mode === 'free') {
+        this.waveElapsedSec += safeEffectiveDt;
+        if (this.shopCooldownSec > 0) {
+          this.shopCooldownSec = Math.max(0, this.shopCooldownSec - safeEffectiveDt);
+        }
+
+        // Endless Boss Phantom event every 2,500 score!
+        if (!this.endlessBossActive && safeScore >= this.nextBossScore) {
+          this.endlessBossActive = true;
+          this.nextBossScore += ENDLESS_BOSS_SCORE_INTERVAL;
+          this._phase = 'BOSS';
+          return {
+            phaseChanged: true,
+            prevPhase,
+            phase: 'BOSS',
+            startBoss: true,
+            spawnEndlessBoss: true,
+          };
+        }
+
+        // Endless supply shop trigger: (45s & >=8 kills) OR crossed supply score milestone, with 20s cooldown
+        const reachedByTime =
+          this.waveElapsedSec >= ENDLESS_WAVE_DURATION_SEC &&
+          this.waveKills >= ENDLESS_WAVE_MIN_KILLS;
+        const reachedByScore = safeScore >= this.nextSupplyScore;
+
+        if (this.shopCooldownSec <= 0 && (reachedByTime || reachedByScore)) {
+          this._wave += 1;
+          this.waveElapsedSec = 0;
+          this.waveKills = 0;
+          this.shopCooldownSec = ENDLESS_SHOP_MIN_COOLDOWN_SEC;
+          this.prevSupplyScore = safeScore;
+          this.nextSupplyScore = getNextEndlessSupplyScore(safeScore);
+          this.pendingFloorAdvance = false;
+          this._phase = 'SHOP_OPEN';
+          return {
+            phaseChanged: true,
+            prevPhase,
+            phase: 'SHOP_OPEN',
+            openShop: true,
+            shopReason: 'wave_supply',
+          };
+        }
+
+        return { phaseChanged: false, prevPhase, phase: this._phase };
+      }
+
+      // Topic mode: strict floor score + all elites cleared
+      const rule = getTopicFloorRule(this._floor);
+      let justBecameShaken = false;
+      if (this._elitesDefeated < this._elitesTotal && !this._elitesShaken) {
+        this.floorStallSec += safeEffectiveDt;
+        if (this.floorStallSec >= ENGINE_CONSTANTS.TOPIC_ELITE_STALL_SEC) {
+          this._elitesShaken = true;
+          justBecameShaken = true;
+        }
+      }
+
+      // Check strict floor clear FIRST (floors 1..3)
+      if (
+        this._floor < 4 &&
+        safeScore >= rule.targetScore &&
+        this._elitesDefeated >= this._elitesTotal
+      ) {
+        this._phase = 'STAGE_CLEAR';
+        this.phaseTimerSec = ENGINE_CONSTANTS.STAGE_CLEAR_SEC;
+        this.phaseElapsedSec = 0;
+        return {
+          phaseChanged: true,
+          prevPhase,
+          phase: 'STAGE_CLEAR',
+          triggerStageClear: true,
+          justBecameShaken,
+        };
+      }
+
+      // Mid-floor supply shop at 50% of this floor's score delta (floors 1..3)
+      if (!this.midFloorShopDone && this._floor < 4) {
+        const floorStart = getPreviousTopicTargetScore(this._floor);
+        const midTarget = floorStart + (rule.targetScore - floorStart) * 0.5;
+        if (safeScore >= midTarget) {
+          this.midFloorShopDone = true;
+          this.pendingFloorAdvance = false;
+          this._phase = 'SHOP_OPEN';
+          return {
+            phaseChanged: true,
+            prevPhase,
+            phase: 'SHOP_OPEN',
+            openShop: true,
+            shopReason: 'mid_floor',
+            justBecameShaken,
+          };
+        }
+      }
+
+      return {
+        phaseChanged: false,
+        prevPhase,
+        phase: this._phase,
+        justBecameShaken,
+      };
     }
 
     if (this._phase === 'BOSS') {
-      // Timer is paused during Guardian / Boss battles; if already at 0, defer TIME_UP until Guardian is defeated
       if (
         this._mode === 'free' &&
         this._remainingTimeSec !== null &&
@@ -177,43 +494,57 @@ export class RunDirector {
       return { phaseChanged: false, prevPhase, phase: this._phase };
     }
 
-    if (this._phase === 'VINE_READY') {
-      this.phaseTimerSec -= safeRawDt;
-      if (this.phaseTimerSec <= 0) {
-        this._phase = 'CLIMB';
-        this.phaseTimerSec = ENGINE_CONSTANTS.CLIMB_CUTSCENE_SEC;
-        return {
-          phaseChanged: true,
-          prevPhase,
-          phase: 'CLIMB',
-        };
-      }
-      return { phaseChanged: false, prevPhase, phase: this._phase };
-    }
-
-    if (this._phase === 'CLIMB') {
-      this.phaseTimerSec -= safeRawDt;
-      if (this.phaseTimerSec <= 0) {
-        this._floor += 1;
-        this._phase = 'UPGRADE_PICK';
-        this.phaseTimerSec = 0;
-        return {
-          phaseChanged: true,
-          prevPhase,
-          phase: 'UPGRADE_PICK',
-          enteredLayer: this._floor,
-        };
-      }
-      return { phaseChanged: false, prevPhase, phase: this._phase };
-    }
-
     return { phaseChanged: false, prevPhase, phase: this._phase };
   }
 
+  private finishPortraitTransition(prevPhase: RunPhase): RunDirectorTickResult {
+    this._floor = Math.min(4, this._floor + 1);
+    this.configureTopicFloorState(this._floor);
+    this.pendingFloorAdvance = true;
+    this._phase = 'SHOP_OPEN';
+    this.phaseTimerSec = 0;
+    this.phaseElapsedSec = 0;
+    return {
+      phaseChanged: true,
+      prevPhase,
+      phase: 'SHOP_OPEN',
+      enteredLayer: this._floor,
+      openShop: true,
+      shopReason: 'next_floor',
+    };
+  }
+
   /**
-   * Marks the Free-mode timer as expired (e.g., if time reaches 0 during BOSS,
-   * defers TIME_UP until the Guardian is defeated).
+   * Skips the remaining portrait cut-in animation once 0.6s has elapsed.
    */
+  skipPortraitTransition(): RunDirectorTickResult | null {
+    if (this._phase !== 'PORTRAIT_TRANSITION') return null;
+    if (this.phaseElapsedSec < ENGINE_CONSTANTS.PORTRAIT_SKIP_UNLOCK_SEC) {
+      return null;
+    }
+    return this.finishPortraitTransition('PORTRAIT_TRANSITION');
+  }
+
+  getPortraitTransitionSnapshot(heroLevel = 1): PortraitTransitionSnapshot | null {
+    if (this._phase !== 'PORTRAIT_TRANSITION') return null;
+    const toFloor = Math.min(4, this._floor + 1);
+    const nextLayer = getLayerConfigForFloor(toFloor);
+    return {
+      heroId: this._heroId,
+      fromFloor: this._floor,
+      toFloor,
+      nextLayerId: nextLayer.id,
+      nextLayerName: nextLayer.name,
+      themeHex: FLOOR_THEME_COLORS[toFloor] ?? '#2C5234',
+      quoteIndex: this.portraitQuoteIndex,
+      elapsedSec: this.phaseElapsedSec,
+      durationSec: ENGINE_CONSTANTS.PORTRAIT_TRANSITION_SEC,
+      canSkip: this.phaseElapsedSec >= ENGINE_CONSTANTS.PORTRAIT_SKIP_UNLOCK_SEC,
+      score: this.lastKnownScore,
+      heroLevel,
+    };
+  }
+
   expireTimer(): void {
     if (this._mode !== 'free' || this._remainingTimeSec === null) return;
     this._remainingTimeSec = 0;
@@ -221,14 +552,7 @@ export class RunDirector {
       this._pendingTimeUpAfterBoss = true;
     } else if (this._phase === 'COMBAT') {
       this._phase = 'TIME_UP';
-      this.timeUpAfterBossDefeat = false;
     }
-  }
-
-  notifyVineFilled(): void {
-    if (this._phase !== 'COMBAT') return;
-    this._phase = 'VINE_READY';
-    this.phaseTimerSec = ENGINE_CONSTANTS.VINE_READY_BLOOM_SEC;
   }
 
   notifyBossDefeated(): void {
@@ -238,16 +562,21 @@ export class RunDirector {
       return;
     }
 
+    // Endless mode Boss Phantom defeated -> either TIME_UP (if deferred) or reward SHOP_OPEN!
+    this.endlessBossActive = false;
     if (
       this._pendingTimeUpAfterBoss ||
       (this._remainingTimeSec !== null && this._remainingTimeSec <= 0)
     ) {
       this._pendingTimeUpAfterBoss = false;
-      this.timeUpAfterBossDefeat = true;
       this._phase = 'TIME_UP';
     } else {
-      this._phase = 'VINE_READY';
-      this.phaseTimerSec = ENGINE_CONSTANTS.VINE_READY_BLOOM_SEC;
+      this._wave += 1;
+      this.waveElapsedSec = 0;
+      this.waveKills = 0;
+      this.shopCooldownSec = ENDLESS_SHOP_MIN_COOLDOWN_SEC;
+      this.pendingFloorAdvance = false;
+      this._phase = 'SHOP_OPEN';
     }
   }
 
@@ -257,17 +586,22 @@ export class RunDirector {
     this._phase = 'DEATH';
   }
 
-  completeUpgradePick(): void {
-    if (this._phase !== 'UPGRADE_PICK') return;
-    this._phase = 'LAYER_INTRO';
-    this.phaseTimerSec = ENGINE_CONSTANTS.LAYER_INTRO_SEC;
+  completeShopClose(): void {
+    if (this._phase !== 'SHOP_OPEN') return;
+    if (this.pendingFloorAdvance) {
+      this.pendingFloorAdvance = false;
+      this._phase = 'LAYER_INTRO';
+      this.phaseTimerSec = ENGINE_CONSTANTS.LAYER_INTRO_SEC;
+      this.phaseElapsedSec = 0;
+    } else {
+      this._phase = 'COMBAT';
+    }
   }
 
   chooseTimeUpAction(action: TimeUpAction): void {
     if (this._phase !== 'TIME_UP') return;
 
     if (action === 'settle') {
-      this.timeUpAfterBossDefeat = false;
       this._phase = 'VICTORY';
       return;
     }
@@ -281,14 +615,7 @@ export class RunDirector {
       this._freeDurationSec = 0;
       this._pendingTimeUpAfterBoss = false;
     }
-
-    if (this.timeUpAfterBossDefeat) {
-      this.timeUpAfterBossDefeat = false;
-      this._phase = 'VINE_READY';
-      this.phaseTimerSec = ENGINE_CONSTANTS.VINE_READY_BLOOM_SEC;
-    } else {
-      this._phase = 'COMBAT';
-    }
+    this._phase = 'COMBAT';
   }
 
   matchTimeUpVoice(text: string, locale: LocaleCode): TimeUpAction | null {
@@ -344,7 +671,8 @@ export class RunDirector {
     if (
       this._phase === 'COMBAT' ||
       this._phase === 'BOSS' ||
-      this._phase === 'LAYER_INTRO'
+      this._phase === 'LAYER_INTRO' ||
+      this._phase === 'RUN_INTRO'
     ) {
       this.pausedFromPhase = this._phase;
       this._phase = 'PAUSED';
@@ -354,24 +682,47 @@ export class RunDirector {
   settleNow(): void {
     if (this._phase === 'VICTORY' || this._phase === 'DEATH') return;
     this.pausedFromPhase = null;
-    this.timeUpAfterBossDefeat = false;
     this._phase = 'VICTORY';
   }
 
   jumpToFloor(floor: number): void {
-    this._floor = Math.max(1, Math.floor(floor));
+    this._floor = Math.max(1, Math.min(4, Math.floor(floor)));
+    this.configureTopicFloorState(this._floor);
     this._phase = 'LAYER_INTRO';
     this.phaseTimerSec = ENGINE_CONSTANTS.LAYER_INTRO_SEC;
+    this.phaseElapsedSec = 0;
     this.pausedFromPhase = null;
-    this.timeUpAfterBossDefeat = false;
+    this.pendingFloorAdvance = false;
   }
 
-  getAltitudeMeters(vineProgress: number): number {
-    const clamped = Math.max(0, Math.min(1, vineProgress));
-    return (
-      (this._floor - 1) * ENGINE_CONSTANTS.ALTITUDE_PER_LAYER_M +
-      Math.round(clamped * ENGINE_CONSTANTS.ALTITUDE_PER_LAYER_M)
-    );
+  /**
+   * Debug helper: immediately trigger STAGE_CLEAR -> PORTRAIT_TRANSITION in Topic mode
+   * (or open supply SHOP_OPEN in Endless mode).
+   */
+  debugForceStageAdvance(): RunDirectorTickResult {
+    const prevPhase = this._phase;
+    if (this._mode === 'topic' && this._floor < 4) {
+      this._elitesDefeated = this._elitesTotal;
+      this._phase = 'STAGE_CLEAR';
+      this.phaseTimerSec = ENGINE_CONSTANTS.STAGE_CLEAR_SEC;
+      this.phaseElapsedSec = 0;
+      return {
+        phaseChanged: true,
+        prevPhase,
+        phase: 'STAGE_CLEAR',
+        triggerStageClear: true,
+      };
+    }
+    this._wave += 1;
+    this.pendingFloorAdvance = false;
+    this._phase = 'SHOP_OPEN';
+    return {
+      phaseChanged: true,
+      prevPhase,
+      phase: 'SHOP_OPEN',
+      openShop: true,
+      shopReason: 'wave_supply',
+    };
   }
 
   getLayerTitle(floor: number, layerName: string): string {

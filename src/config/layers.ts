@@ -26,11 +26,6 @@ export const L0_CAMP_LAYER: LayerConfig = {
     { x: 546, y: 252 },
     { x: 320, y: 326 },
   ],
-  vineAnchor: {
-    baseX: 520,
-    baseY: 258,
-    segments: 5,
-  },
   lightPoints: [
     { x: 312, y: 128, radius: 84, colorHex: '#F5A84A', alpha: 0.44 },
   ],
@@ -67,11 +62,6 @@ export const L1_ROOTS_LAYER: LayerConfig = {
     { x: 572, y: 248 },
     { x: 320, y: 318 },
   ],
-  vineAnchor: {
-    baseX: 548,
-    baseY: 252,
-    segments: 8,
-  },
   lightPoints: [
     { x: 142, y: 118, radius: 44, colorHex: '#9BE0D8', alpha: 0.34 },
     { x: 498, y: 118, radius: 44, colorHex: '#9BE0D8', alpha: 0.34 },
@@ -111,11 +101,6 @@ export const L2_TRUNK_LAYER: LayerConfig = {
     { x: 104, y: 254 },
     { x: 536, y: 254 },
   ],
-  vineAnchor: {
-    baseX: 526,
-    baseY: 256,
-    segments: 8,
-  },
   lightPoints: [
     { x: 164, y: 116, radius: 48, colorHex: '#FFD166', alpha: 0.34 },
     { x: 476, y: 116, radius: 48, colorHex: '#FFD166', alpha: 0.34 },
@@ -155,11 +140,6 @@ export const L3_CANOPY_LAYER: LayerConfig = {
     { x: 524, y: 246 },
     { x: 320, y: 318 },
   ],
-  vineAnchor: {
-    baseX: 526,
-    baseY: 256,
-    segments: 7,
-  },
   lightPoints: [
     { x: 193, y: 93, radius: 52, colorHex: '#FFD166', alpha: 0.32 },
     { x: 448, y: 93, radius: 52, colorHex: '#FFD166', alpha: 0.32 },
@@ -198,11 +178,6 @@ export const L4_CLOUD_LAYER: LayerConfig = {
     { x: 126, y: 238 },
     { x: 514, y: 238 },
   ],
-  vineAnchor: {
-    baseX: 504,
-    baseY: 244,
-    segments: 8,
-  },
   lightPoints: [
     { x: 212, y: 110, radius: 52, colorHex: '#FFF1B8', alpha: 0.3 },
     { x: 428, y: 110, radius: 52, colorHex: '#FFF1B8', alpha: 0.3 },

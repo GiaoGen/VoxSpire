@@ -1305,6 +1305,59 @@ export class AudioSynth {
     osc.stop(opts.startTime + opts.duration + 0.01);
   }
 
+  /** V1.1: Sparkling golden chime when async AI content bonus lands */
+  playScoreBonusChime(): void {
+    if (!this.canTrigger('score_bonus', 140)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      const now = ctx.currentTime;
+      const notes = [880.0, 1108.73, 1318.51, 1760.0]; // A5 -> C#6 -> E6 -> A6
+      for (let i = 0; i < notes.length; i++) {
+        this.playTone(ctx, {
+          type: i === notes.length - 1 ? 'sine' : 'triangle',
+          startFreq: notes[i],
+          endFreq: notes[i] * 1.01,
+          startTime: now + i * 0.045,
+          duration: i === notes.length - 1 ? 0.28 : 0.12,
+          peakGain: 0.13,
+          attack: 0.005,
+        });
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** V1.1: Heroic pixel fanfare on Topic stage clear & portrait cut-in */
+  playStageClearFanfare(): void {
+    if (!this.canTrigger('stage_clear', 300)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      this.notifyLoudSound();
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51]; // C5 E5 G5 C6 E6
+      for (let i = 0; i < notes.length; i++) {
+        const last = i === notes.length - 1;
+        this.playTone(ctx, {
+          type: i % 2 === 0 ? 'square' : 'triangle',
+          startFreq: notes[i],
+          endFreq: notes[i] * 1.008,
+          startTime: now + i * 0.075,
+          duration: last ? 0.48 : 0.16,
+          peakGain: last ? 0.15 : 0.11,
+          attack: 0.008,
+        });
+      }
+      this.playFilteredNoise(ctx, now, 0.22, 1800, 3400, 0.07, 'bandpass', 1.8);
+    } catch {
+      // Ignore
+    }
+  }
+
   private playFilteredNoise(
     ctx: AudioContext,
     startTime: number,

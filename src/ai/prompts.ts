@@ -21,7 +21,8 @@ export function buildAnalyzePrompts(req: AnalyzeRequest): ChatMessage[] {
         '  "wow": { "triggered": boolean, "utteranceId": string, "wowType": "ANALOGY"|"REBUTTAL"|"HUMOR"|"INSIGHT"|"STORY"|"NONE", "score": 0..5, "quoteSnippet": string(<=20字), "comment": string(<=36字) },',
         '  "rebuttal": { "text": string(<=20字), "tone": "sassy"|"curious"|"logic", "counterKeywords": [3到5个自然口语词, 每个<=6字] } | null,',
         '  "strawman": { "text": string(<=22字), "counterKeywords": [3到5个自然口语词, 每个<=6字] } | null,',
-        '  "countersTargets": string[]',
+        '  "countersTargets": string[],',
+        '  "contentEval": { "densityScore": 0..25, "depthScore": 0..35, "originalityScore": 0..20, "relevanceScore": 0..20, "totalQuality": 0..100, "highlightTag": string(<=8字) }',
         '}',
         '',
         '【Wow Point 严格标准】',
@@ -50,6 +51,11 @@ export function buildAnalyzePrompts(req: AnalyzeRequest): ChatMessage[] {
         '',
         '【反驳判定 countersTargets】',
         '- 检查玩家最新发言是否有效反驳了 activeBubbles 中的气泡（返回对应气泡 id）或 bossQuestion（返回 "boss"）。没有则返回 []。',
+        '',
+        '【内容价值打分 contentEval（用于实时加权加分）】',
+        '- 严格评估玩家本轮 recentUtterances 的内容质量（流水账/水话总分必须 <35；有事实、因果、洞察、类比才给 55-95）：',
+        '  densityScore(0..25 信息密度) + depthScore(0..35 思维深度) + originalityScore(0..20 表达亮点) + relevanceScore(0..20 切题/连贯) = totalQuality(0..100)。',
+        '  highlightTag 给 2-6 字短标签（如 "深度洞察" / "犀利论证" / "妙语类比" / "干货满满"），若 <35 填 ""。',
       ].join('\n')
     : [
         'You are the async referee and forest-critter heckler director for "VoxDungeon: Tree of Words". Output ONLY valid raw JSON with NO prose and NO markdown fences.',
@@ -61,7 +67,8 @@ export function buildAnalyzePrompts(req: AnalyzeRequest): ChatMessage[] {
         '  "wow": { "triggered": boolean, "utteranceId": string, "wowType": "ANALOGY"|"REBUTTAL"|"HUMOR"|"INSIGHT"|"STORY"|"NONE", "score": 0..5, "quoteSnippet": string(<=20 chars), "comment": string(<=48 chars) },',
         '  "rebuttal": { "text": string(<=45 chars), "tone": "sassy"|"curious"|"logic", "counterKeywords": [3-5 natural single words, <=10 chars each] } | null,',
         '  "strawman": { "text": string(<=50 chars), "counterKeywords": [3-5 natural single words, <=10 chars each] } | null,',
-        '  "countersTargets": string[]',
+        '  "countersTargets": string[],',
+        '  "contentEval": { "densityScore": 0..25, "depthScore": 0..35, "originalityScore": 0..20, "relevanceScore": 0..20, "totalQuality": 0..100, "highlightTag": string(<=16 chars) }',
         '}',
         '',
         '[Strict Wow Point Rules]',
@@ -85,6 +92,7 @@ export function buildAnalyzePrompts(req: AnalyzeRequest): ChatMessage[] {
         '- rebuttal: short playful heckle tied to what the player just said, with 3-5 natural counterKeywords.',
         '- strawman: ONLY when needStrawman is true, playfully twist/exaggerate what the player said, with 3-5 counterKeywords; else null.',
         '- countersTargets: list IDs of activeBubbles effectively countered by the player utterances (or "boss" if bossQuestion was countered).',
+        '- contentEval: rate recentUtterances strictly (filler/bland <35; solid logic/insight/analogy 55-95): densityScore(0..25)+depthScore(0..35)+originalityScore(0..20)+relevanceScore(0..20)=totalQuality(0..100), highlightTag (e.g. "Deep Insight" / "Sharp Point" / "Vivid Wit", or "" if <35).',
       ].join('\n');
 
   const user = JSON.stringify({

@@ -3,7 +3,6 @@ import type { AssetLoader } from '../core/AssetLoader';
 import { ENGINE_CONSTANTS } from '../core/constants';
 import { hexToNumber } from '../core/palette';
 import type { LayerConfig } from '../core/types';
-import { Vine } from '../entities/Vine';
 
 interface AmbientLeaf {
   sprite: Sprite;
@@ -89,7 +88,6 @@ export class LayerStage {
   readonly fxLayer: Container;
   readonly overlayLayer: Container;
   readonly debugLayer: Container;
-  readonly vine: Vine;
 
   private _config: LayerConfig;
   private readonly assets: AssetLoader;
@@ -135,16 +133,7 @@ export class LayerStage {
     this.bgSprite.height = ENGINE_CONSTANTS.LOGICAL_HEIGHT;
     this.groundLayer.addChild(this.bgSprite);
 
-    // 2. Dynamic right-side vine on groundLayer
-    this.vine = new Vine(
-      assets,
-      config.vineAnchor.baseX,
-      config.vineAnchor.baseY,
-      config.vineAnchor.segments
-    );
-    this.groundLayer.addChild(this.vine.container);
-
-    // 3. Ambient particles container + pixel graphics layer on fxLayer
+    // 2. Ambient particles container + pixel graphics layer on fxLayer
     this.ambientContainer = new Container();
     this.ambientGraphics = new Graphics();
     this.fxLayer.addChild(this.ambientContainer, this.ambientGraphics);
@@ -160,10 +149,6 @@ export class LayerStage {
     return this._config;
   }
 
-  getVine(): Vine {
-    return this.vine;
-  }
-
   switchLayer(config: LayerConfig): void {
     this._config = config;
 
@@ -172,14 +157,7 @@ export class LayerStage {
     this.bgSprite.width = ENGINE_CONSTANTS.LOGICAL_WIDTH;
     this.bgSprite.height = ENGINE_CONSTANTS.LOGICAL_HEIGHT;
 
-    // 2. Reposition & reset dynamic vine
-    this.vine.setAnchor(
-      config.vineAnchor.baseX,
-      config.vineAnchor.baseY,
-      config.vineAnchor.segments
-    );
-
-    // 3. Rebuild ambient particles for the new layer type
+    // 2. Rebuild ambient particles for the new layer type
     this.clearAmbientParticles();
     this.initAmbientParticles();
 
@@ -198,7 +176,6 @@ export class LayerStage {
 
   update(dt: number, elapsedSec: number): void {
     const safeDt = Math.max(0, dt);
-    this.vine.update(safeDt, elapsedSec);
 
     const w = ENGINE_CONSTANTS.LOGICAL_WIDTH;
     const h = ENGINE_CONSTANTS.LOGICAL_HEIGHT;
@@ -335,7 +312,6 @@ export class LayerStage {
 
   destroy(): void {
     this.clearAmbientParticles();
-    this.vine.destroy();
     this.root.destroy({ children: true });
   }
 

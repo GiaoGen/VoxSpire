@@ -4,7 +4,7 @@ import type { LocaleCode } from '@/locales/types';
 export const TUTORIAL_TOTAL_STEPS = 6;
 export const TUTORIAL_STEP1_PARROT_TARGET = 3;
 export const TUTORIAL_STEP2_BULLET_TARGET = 5;
-export const TUTORIAL_SHORT_VINE_TARGET = 24;
+export const TUTORIAL_STEP3_SCORE_TARGET = 150;
 export const TUTORIAL_FOCUS_HOLD_TARGET_SEC = 1.0;
 
 export const TUTORIAL_REBUTTAL_COUNTER_KEYWORDS: readonly string[] = [
@@ -41,7 +41,7 @@ export interface TutorialAdvanceResult {
 
 export interface TutorialCardCastResult {
   stepAdvanced: boolean;
-  shouldStartClimb: boolean;
+  shouldFinishTutorial: boolean;
   completed: boolean;
 }
 
@@ -66,16 +66,16 @@ const STEP_COPY: Readonly<Record<number, StepCopy>> = {
     promptEn: 'Say a longer sentence about what you did today',
   },
   3: {
-    titleZh: '藤蔓能量充能',
-    titleEn: 'Grow the Vine',
-    promptZh: '看，藤蔓在长！你说的内容会变成往上爬的力量',
-    promptEn: 'Watch the vine grow! Your words power the climb',
+    titleZh: '语言价值得分',
+    titleEn: 'Score With Content',
+    promptZh: '你的话越有内容，实时分数飙升越快！累计达到 150 分',
+    promptEn: 'Richer words boost your score faster! Reach 150 points',
   },
   4: {
-    titleZh: '按住空格时缓思考',
-    titleEn: 'Space Focus Slow-Mo',
-    promptZh: '按住 Space，时间会变慢——这是你的思考时间',
-    promptEn: 'Hold Space to slow time — your thinking window',
+    titleZh: '按住空格蓄力思考',
+    titleEn: 'Space Focus Charge',
+    promptZh: '按住 Space 蓄力时缓满 1 秒，松开倾泻金色字弹爆发！',
+    promptEn: 'Hold Space for 1s to charge slow-mo, then release to burst!',
   },
   5: {
     titleZh: '关键词破防反驳',
@@ -84,15 +84,15 @@ const STEP_COPY: Readonly<Record<number, StepCopy>> = {
     promptEn: 'This squirrel is arguing! Rebut it by mentioning "evidence"',
   },
   6: {
-    titleZh: '妙语大招与出发',
-    titleEn: 'Ultimate Card & Climb',
-    promptZh: '妙语获得大招卡！按 1 释放，然后爬上藤蔓出发吧',
-    promptEn: 'Ultimate card earned! Press 1 to cast and climb the vine',
+    titleZh: '妙语大招与启程',
+    titleEn: 'Ultimate Card & Launch',
+    promptZh: '妙语获得大招卡！按 1 释放陨石大招，完成试炼进入营地',
+    promptEn: 'Ultimate card earned! Press 1 to unleash Meteor and begin!',
   },
 };
 
 /**
- * Pure TypeScript 6-step L0 Campfire tutorial state machine (v3 §4.10).
+ * Pure TypeScript 6-step L0 Campfire tutorial state machine (V1.1 §8.1, vine-free).
  * Deterministic and AI-free; works seamlessly with both real microphone and text simulation.
  */
 export class TutorialDirector {
@@ -102,7 +102,7 @@ export class TutorialDirector {
 
   private parrotKills = 0;
   private bestStep2Bullets = 0;
-  private shortVineEnergy = 0;
+  private step3Score = 0;
   private focusHoldSec = 0;
   private defenseBroken = false;
   private cardCast = false;
@@ -115,7 +115,7 @@ export class TutorialDirector {
     this.completed = false;
     this.parrotKills = 0;
     this.bestStep2Bullets = 0;
-    this.shortVineEnergy = 0;
+    this.step3Score = 0;
     this.focusHoldSec = 0;
     this.defenseBroken = false;
     this.cardCast = false;
@@ -148,30 +148,16 @@ export class TutorialDirector {
     return this.active ? this.step : 0;
   }
 
-  getShortVineProgress(): number {
-    if (!this.active) return 0;
-    if (this.step < 3) return 0;
-    if (this.step > 3) return 1;
-    return Math.max(
-      0,
-      Math.min(1, this.shortVineEnergy / TUTORIAL_SHORT_VINE_TARGET)
-    );
-  }
-
-  getShortVineEnergy(): number {
+  getStep3Score(): number {
     if (!this.active || this.step < 3) return 0;
-    if (this.step > 3) return TUTORIAL_SHORT_VINE_TARGET;
-    return Math.min(TUTORIAL_SHORT_VINE_TARGET, Math.round(this.shortVineEnergy));
+    if (this.step > 3) return TUTORIAL_STEP3_SCORE_TARGET;
+    return Math.min(TUTORIAL_STEP3_SCORE_TARGET, Math.round(this.step3Score));
   }
 
   getPendingSpawnRequest(): TutorialSpawnRequest | null {
     return this.pendingSpawnQueue.shift() ?? null;
   }
 
-  /**
-   * Ensures training targets remain available on screen if all parrots or the
-   * Step 5 rebuttal squirrel were cleared before completing the active step.
-   */
   replenishTargetsIfNeeded(
     aliveParrots: number,
     aliveRebuttalSquirrels: number
@@ -223,26 +209,26 @@ export class TutorialDirector {
     }
 
     if (this.step === 3) {
-      return this.addShortVineEnergy(4);
+      return this.addStep3Score(30);
     }
 
     return { stepAdvanced: false, newStep: this.step };
   }
 
-  addShortVineEnergy(amount: number): TutorialAdvanceResult {
+  addStep3Score(points: number): TutorialAdvanceResult {
     if (!this.active || this.completed || this.step !== 3) {
       return { stepAdvanced: false, newStep: this.getStep() };
     }
-    const safeAmount = Math.max(0, amount);
-    if (safeAmount <= 0) {
+    const safePoints = Math.max(0, points);
+    if (safePoints <= 0) {
       return { stepAdvanced: false, newStep: 3 };
     }
 
-    this.shortVineEnergy = Math.min(
-      TUTORIAL_SHORT_VINE_TARGET,
-      this.shortVineEnergy + safeAmount
+    this.step3Score = Math.min(
+      TUTORIAL_STEP3_SCORE_TARGET,
+      this.step3Score + safePoints
     );
-    if (this.shortVineEnergy >= TUTORIAL_SHORT_VINE_TARGET) {
+    if (this.step3Score >= TUTORIAL_STEP3_SCORE_TARGET) {
       this.advanceToStep(4);
       return { stepAdvanced: true, newStep: 4 };
     }
@@ -251,7 +237,7 @@ export class TutorialDirector {
 
   onUtteranceBullets(
     count: number,
-    energyGained = 0
+    scoreGained = 0
   ): TutorialAdvanceResult {
     if (!this.active || this.completed) {
       return { stepAdvanced: false, newStep: this.getStep() };
@@ -270,8 +256,8 @@ export class TutorialDirector {
 
     if (this.step === 3) {
       const gained =
-        energyGained > 0 ? energyGained : Math.max(0, safeCount * 2);
-      return this.addShortVineEnergy(gained);
+        scoreGained > 0 ? scoreGained : Math.max(0, safeCount * 15);
+      return this.addStep3Score(gained);
     }
 
     return { stepAdvanced: false, newStep: this.step };
@@ -304,7 +290,7 @@ export class TutorialDirector {
     if (!this.active || this.completed || this.step !== 6) {
       return {
         stepAdvanced: false,
-        shouldStartClimb: false,
+        shouldFinishTutorial: false,
         completed: this.completed,
       };
     }
@@ -312,7 +298,7 @@ export class TutorialDirector {
     this.completed = true;
     return {
       stepAdvanced: true,
-      shouldStartClimb: true,
+      shouldFinishTutorial: true,
       completed: true,
     };
   }
@@ -331,7 +317,7 @@ export class TutorialDirector {
     } else if (this.step === 2) {
       progressText = `${Math.min(TUTORIAL_STEP2_BULLET_TARGET, this.bestStep2Bullets)}/${TUTORIAL_STEP2_BULLET_TARGET}`;
     } else if (this.step === 3) {
-      progressText = `${this.getShortVineEnergy()}/${TUTORIAL_SHORT_VINE_TARGET}`;
+      progressText = `${this.getStep3Score()}/${TUTORIAL_STEP3_SCORE_TARGET}`;
     } else if (this.step === 4) {
       progressText = `${Math.min(TUTORIAL_FOCUS_HOLD_TARGET_SEC, this.focusHoldSec).toFixed(1)}s/${TUTORIAL_FOCUS_HOLD_TARGET_SEC.toFixed(1)}s`;
     } else if (this.step === 5) {
@@ -339,12 +325,11 @@ export class TutorialDirector {
     } else {
       progressText = this.cardCast
         ? isEn
-          ? 'Climbing!'
-          : '爬藤出发！'
+          ? 'Ready!'
+          : '启程出发！'
         : '0/1';
     }
 
-    // Highlight counter keyword ONLY on Step 5 per v3 §4.10
     const highlightKeyword =
       this.step === 5 ? (isEn ? 'evidence' : '证据') : null;
 
@@ -371,7 +356,7 @@ export class TutorialDirector {
         hpMult: 0.65,
       });
     } else if (nextStep === 3) {
-      this.shortVineEnergy = 0;
+      this.step3Score = 0;
       this.pendingSpawnQueue.push({
         kind: 'parrots',
         count: 2,

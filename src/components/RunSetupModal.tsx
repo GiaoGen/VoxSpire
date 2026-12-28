@@ -90,9 +90,9 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
 
           <h2 className="mt-1 text-lg text-[#FFF1B8]">{snapshot.layerName}</h2>
           <p className="mt-1 text-xs text-[#DFC9A4]">
-            {snapshot.mode === 'topic' ? '论战攀登' : '自由攀登'} · 已攀登{' '}
+            {snapshot.mode === 'topic' ? '议题闯关' : '无尽生存'} · 当前总分{' '}
             <strong className="text-[#FFD166]">
-              {snapshot.altitudeMeters}m
+              {snapshot.score.toLocaleString()}
             </strong>
           </p>
 
@@ -205,10 +205,13 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
           <div className="mt-3 grid grid-cols-3 gap-2 border-y-2 border-[#3B2621] py-3 text-xs">
             <div className="border border-[#3B2621] bg-[#141A16]/90 px-2 py-1.5">
               <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                最高层 / 高度
+                当前总分 / 进度
               </div>
               <div className="mt-1 text-sm text-[#FFD166]">
-                L{snapshot.floor} · {snapshot.altitudeMeters}m
+                {snapshot.score.toLocaleString()} ·{' '}
+                {snapshot.mode === 'topic'
+                  ? `L${snapshot.floor}`
+                  : `W${snapshot.wave}`}
               </div>
             </div>
 

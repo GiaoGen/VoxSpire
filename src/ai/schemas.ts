@@ -36,6 +36,17 @@ export const WowTypeOrNoneSchema = z.enum([
   'NONE',
 ]);
 
+export const ContentEvalSchema = z.object({
+  densityScore: z.number().int().min(0).max(25).default(0),
+  depthScore: z.number().int().min(0).max(35).default(0),
+  originalityScore: z.number().int().min(0).max(20).default(0),
+  relevanceScore: z.number().int().min(0).max(20).default(0),
+  totalQuality: z.number().int().min(0).max(100).default(0),
+  highlightTag: z.string().max(16).default(''),
+});
+
+export type ContentEval = z.infer<typeof ContentEvalSchema>;
+
 export const AnalyzeResponseSchema = z.object({
   wow: z.object({
     triggered: z.boolean(),
@@ -61,6 +72,7 @@ export const AnalyzeResponseSchema = z.object({
     .nullable()
     .default(null),
   countersTargets: z.array(z.string()).default([]),
+  contentEval: ContentEvalSchema.optional(),
 });
 
 export type AnalyzeResponse = z.infer<typeof AnalyzeResponseSchema>;
@@ -131,7 +143,7 @@ function capUtterancesToBudget(
 }
 
 export const SummaryRequestSchema = z.object({
-  mode: z.enum(['topic', 'free']).default('free'),
+  mode: z.enum(['topic', 'free', 'endless']).default('free'),
   locale: z.enum(['zh-CN', 'en-US']).default('zh-CN'),
   heroId: z
     .enum(['acorn_knight', 'firefly_weaver', 'feather_ranger'])
@@ -139,6 +151,10 @@ export const SummaryRequestSchema = z.object({
   victory: z.boolean().default(false),
   maxFloor: z.number().int().min(1).max(99).default(1),
   altitudeMeters: z.number().min(0).max(999999).default(0),
+  realtimeScore: z.number().int().min(0).max(99999999).optional().default(0),
+  validUtteranceCount: z.number().int().min(0).max(9999).optional().default(0),
+  avgContentQuality: z.number().min(0).max(100).optional().default(0),
+  topicTitle: z.string().max(120).optional().default(''),
   kills: z.number().int().min(0).default(0),
   defenseBreaks: z.number().int().min(0).default(0),
   wowCount: z.number().int().min(0).default(0),
@@ -153,10 +169,20 @@ export const SummaryRequestSchema = z.object({
 
 export type SummaryRequest = z.infer<typeof SummaryRequestSchema>;
 
+export const SummaryDimensionsSchema = z.object({
+  density: z.number().int().min(0).max(100).default(50),
+  depth: z.number().int().min(0).max(100).default(50),
+  coherence: z.number().int().min(0).max(100).default(50),
+  wit: z.number().int().min(0).max(100).default(50),
+});
+
 export const SummaryResponseSchema = z.object({
   grade: z.enum(['S', 'A', 'B', 'C']),
-  comment: z.string().min(1).max(60),
+  comment: z.string().min(1).max(80),
   highlightIds: z.array(z.string()).max(3),
+  contentValuationScore: z.number().int().min(0).max(100).default(50),
+  dimensions: SummaryDimensionsSchema.optional(),
+  bonusReason: z.string().max(48).default(''),
 });
 
 export type SummaryResponse = z.infer<typeof SummaryResponseSchema>;

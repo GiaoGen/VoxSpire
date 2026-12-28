@@ -2,8 +2,10 @@
 /* eslint-disable @next/next/no-img-element */
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { evaluateRunContentSummary } from '@/combat-math/contentValue';
 import { WOW_REWARD_MAP } from '@/config/cards';
 import { HERO_CONFIGS } from '@/config/characters';
+import { computeSettlementBonus } from '@/config/progression';
 import type {
   RunResultPayload,
   SummaryApiResponse,
@@ -95,47 +97,82 @@ function trimUtterancesForApi(
 function computeLocalFallbackSummary(
   result: RunResultPayload
 ): SummaryApiResponse {
-  const score =
-    result.kills * 0.5 +
-    result.avgNoveltyRatio * 40 +
+  const localContent = evaluateRunContentSummary(result.utterances, {
+    locale: result.locale,
+    mode: result.mode,
+    topic: result.topicTitle,
+    wowCount: result.wowCount,
+    defenseBreaks: result.defenseBreaks,
+    avgNoveltyRatio: result.avgNoveltyRatio,
+  });
+  const combinedValuation =
+    (result.avgContentQuality ?? 0) > 0
+      ? Math.round(
+          localContent.contentValuationScore * 0.65 +
+            (result.avgContentQuality ?? 0) * 0.35
+        )
+      : localContent.contentValuationScore;
+
+  const gradeMetric =
+    result.kills * 0.45 +
+    result.avgNoveltyRatio * 30 +
+    combinedValuation * 0.45 +
     result.wowCount * 12 +
     result.defenseBreaks * 6 +
-    result.maxFloor * 8 +
-    (result.mode === 'topic' && result.victory ? 20 : 0);
+    result.maxFloor * 6 +
+    (result.mode === 'topic' && result.victory ? 18 : 0);
 
   const grade: SummaryApiResponse['grade'] =
-    score >= 95 ? 'S' : score >= 65 ? 'A' : score >= 38 ? 'B' : 'C';
+    gradeMetric >= 98
+      ? 'S'
+      : gradeMetric >= 68
+        ? 'A'
+        : gradeMetric >= 40
+          ? 'B'
+          : 'C';
 
+  const validUtteranceCount =
+    (result.validUtteranceCount ?? 0) > 0
+      ? (result.validUtteranceCount ?? 0)
+      : result.utterances.length;
+
+  const settlementBonusPoints = computeSettlementBonus({
+    grade,
+    contentValuationScore: combinedValuation,
+    validUtteranceCount,
+  });
+
+  const finalScore = (result.realtimeScore ?? 0) + settlementBonusPoints;
   const isEn = result.locale === 'en-US';
   let comment: string;
   if (isEn) {
     switch (grade) {
       case 'S':
-        comment = `Reached ${result.altitudeMeters}m with razor-sharp rhetoric and unforgettable lines!`;
+        comment = `S-rank with ${finalScore.toLocaleString()} pts! Razor-sharp rhetoric and unforgettable lines!`;
         break;
       case 'A':
-        comment = `Climbed to ${result.altitudeMeters}m with strong momentum and crisp counter-arguments.`;
+        comment = `A-rank with ${finalScore.toLocaleString()} pts! Strong momentum and crisp counter-arguments.`;
         break;
       case 'B':
-        comment = `Steady climb to ${result.altitudeMeters}m! Add vivid analogies to spark more Wow cards.`;
+        comment = `B-rank with ${finalScore.toLocaleString()} pts! Add vivid analogies to spark even bigger bonuses.`;
         break;
       default:
-        comment = `Warm-up ascent to ${result.altitudeMeters}m. Speak longer sentences to unleash dense volleys!`;
+        comment = `C-rank with ${finalScore.toLocaleString()} pts! Speak fuller ideas to boost your content score!`;
         break;
     }
   } else {
     switch (grade) {
       case 'S':
-        comment = `直冲 ${result.altitudeMeters}m 云端，金句频出、逻辑锋利，整座言灵之树为你回响！`;
+        comment = `S 级斩获 ${finalScore.toLocaleString()} 分！金句频出、逻辑锋利，整座密林为你回响！`;
         break;
       case 'A':
-        comment = `攀至 ${result.altitudeMeters}m 高空，观点鲜明且破防果断，距离传世评阶一步之遥！`;
+        comment = `A 级拿下 ${finalScore.toLocaleString()} 分！观点鲜明且破防果断，距离传世评阶一步之遥！`;
         break;
       case 'B':
-        comment = `稳健攀登至 ${result.altitudeMeters}m，多用类比与具体细节就能引爆更多 Wow 绝招！`;
+        comment = `B 级获得 ${finalScore.toLocaleString()} 分！多用类比与具体细节就能引爆更高内容加分！`;
         break;
       default:
-        comment = `本次抵达 ${result.altitudeMeters}m，试着把句子说得更完整丰富，字弹火力会立刻翻倍！`;
+        comment = `C 级收获 ${finalScore.toLocaleString()} 分！试着把句子说得更完整丰富，总分会立刻翻倍！`;
         break;
     }
   }
@@ -157,8 +194,12 @@ function computeLocalFallbackSummary(
 
   return {
     grade,
-    comment: comment.slice(0, 60),
+    comment: comment.slice(0, 80),
     highlightIds,
+    contentValuationScore: combinedValuation,
+    dimensions: localContent.dimensions,
+    bonusReason: localContent.bonusReason,
+    settlementBonusPoints,
   };
 }
 
@@ -304,6 +345,16 @@ export default function SummaryView({
           victory: result.victory,
           maxFloor: Math.max(1, Math.min(99, Math.floor(result.maxFloor || 1))),
           altitudeMeters: Math.max(0, result.altitudeMeters || 0),
+          realtimeScore: Math.max(0, Math.floor(result.realtimeScore || 0)),
+          validUtteranceCount: Math.max(
+            0,
+            Math.floor(result.validUtteranceCount || result.utterances.length)
+          ),
+          avgContentQuality: Math.max(
+            0,
+            Math.min(100, Math.round(result.avgContentQuality || 0))
+          ),
+          topicTitle: (result.topicTitle || '').slice(0, 120),
           kills: Math.max(0, Math.floor(result.kills || 0)),
           defenseBreaks: Math.max(0, Math.floor(result.defenseBreaks || 0)),
           wowCount: Math.max(0, Math.floor(result.wowCount || 0)),
@@ -523,11 +574,11 @@ export default function SummaryView({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="font-pixel-8 text-[10px] text-[#FFD166]">
-                ✦ 树灵点评
+                ✦ 树灵点评 · 内容价值结算
               </span>
               <span className="border border-[#3B2621] bg-[#1F2A22] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#B5CF6A]">
                 {summarySource === 'loading'
-                  ? '评议中...'
+                  ? 'AI 正在深度品评本局发言...'
                   : summarySource === 'llm'
                     ? 'AI 精评'
                     : '林间评议'}
@@ -535,19 +586,99 @@ export default function SummaryView({
             </div>
             <p className="mt-1.5 text-sm leading-relaxed text-[#FFF1B8]">
               {summarySource === 'loading'
-                ? '正在聆听本局言灵回响，为你凝练专属评语...'
+                ? '正在聆听本局言灵回响，计算内容价值额外加分...'
                 : effectiveSummary.comment}
             </p>
+
+            {/* V1.1 Final Score Breakdown + 4-Dimension Pixel Bars */}
+            {(() => {
+              const rtScore = Math.max(0, Math.floor(result.realtimeScore ?? 0));
+              const bonusPts = Math.max(
+                0,
+                Math.floor(effectiveSummary.settlementBonusPoints ?? 0)
+              );
+              const finalScore = rtScore + bonusPts;
+              const dims = effectiveSummary.dimensions;
+              return (
+                <div className="mt-3 border-t border-[#3B2621] pt-2.5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#DFC9A4]">
+                      <span>
+                        实时战功分{' '}
+                        <strong className="text-[#FFF8E7]">
+                          {rtScore.toLocaleString()}
+                        </strong>
+                      </span>
+                      <span className="text-[#86AE4C]">+</span>
+                      <span>
+                        内容加分（{effectiveSummary.grade} 级 ·{' '}
+                        {effectiveSummary.contentValuationScore}/100）{' '}
+                        <strong className="text-[#B5CF6A]">
+                          +{bonusPts.toLocaleString()}
+                        </strong>
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="mr-1.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
+                        FINAL SCORE
+                      </span>
+                      <strong className="font-pixel-12 text-lg text-[#FFD166] sm:text-xl">
+                        {finalScore.toLocaleString()}
+                      </strong>
+                    </div>
+                  </div>
+                  {effectiveSummary.bonusReason && (
+                    <div className="mt-1 text-[11px] text-[#9BE0D8]">
+                      ✦ {effectiveSummary.bonusReason}
+                    </div>
+                  )}
+                  {dims && (
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {(
+                        [
+                          ['信息密度', dims.density, '#9BE0D8'],
+                          ['思维深度', dims.depth, '#FFD166'],
+                          ['连贯论证', dims.coherence, '#B5CF6A'],
+                          ['机智亮点', dims.wit, '#F08A6E'],
+                        ] as const
+                      ).map(([label, val, color]) => (
+                        <div
+                          key={label}
+                          className="border border-[#3B2621] bg-[#1F2A22]/80 px-2 py-1"
+                        >
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="text-[#DFC9A4]">{label}</span>
+                            <span style={{ color }}>{val}</span>
+                          </div>
+                          <div className="mt-1 h-1.5 w-full bg-[#141A16]">
+                            <div
+                              className="h-full"
+                              style={{
+                                width: `${Math.max(0, Math.min(100, val))}%`,
+                                backgroundColor: color,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* 2. Key Metrics Grid */}
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
             <div className="border-2 border-[#5A3D30] bg-[#141A16] px-3 py-2">
               <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                最高层 · 攀登海拔
+                {result.mode === 'topic' ? '抵达层级 · 等级' : '最高波次 · 等级'}
               </div>
               <div className="mt-1 text-base text-[#FFD166]">
-                L{result.maxFloor} · {result.altitudeMeters}m
+                {result.mode === 'topic'
+                  ? `L${result.maxFloor}`
+                  : `Wave ${result.waveReached ?? result.maxFloor}`}{' '}
+                · Lv.{result.heroLevel ?? 1}
               </div>
               <div className="mt-0.5 truncate text-[10px] text-[#DFC9A4]">
                 {result.maxLayerName}

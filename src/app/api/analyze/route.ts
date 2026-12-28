@@ -11,6 +11,7 @@ import {
   type AnalyzeRequest,
   type AnalyzeResponse,
 } from '@/ai/schemas';
+import { evaluateLocalContentValue } from '@/combat-math/contentValue';
 import { matchesCounterKeywords } from '@/combat-math/keywordMatch';
 import { evaluateLocalWow } from '@/combat-math/localWow';
 
@@ -62,11 +63,45 @@ function postProcessAnalyzeResponse(
     new Set(raw.countersTargets.filter((id) => validTargetIds.has(id)))
   );
 
+  // Sanitize contentEval (or compute local fallback if LLM omitted it)
+  const mode = req.mode === 'topic' ? 'topic' : 'free';
+  const localContentEval = evaluateLocalContentValue(req.recentUtterances, {
+    locale: req.language,
+    mode,
+    topic: req.topic,
+  });
+
+  const rawEval = raw.contentEval;
+  let contentEval = localContentEval;
+  if (rawEval) {
+    const densityScore = Math.max(0, Math.min(25, Math.round(rawEval.densityScore)));
+    const depthScore = Math.max(0, Math.min(35, Math.round(rawEval.depthScore)));
+    const originalityScore = Math.max(0, Math.min(20, Math.round(rawEval.originalityScore)));
+    const relevanceScore = Math.max(0, Math.min(20, Math.round(rawEval.relevanceScore)));
+    const sum = densityScore + depthScore + originalityScore + relevanceScore;
+    const totalQuality =
+      sum > 0
+        ? Math.max(0, Math.min(100, sum))
+        : Math.max(0, Math.min(100, Math.round(rawEval.totalQuality)));
+    contentEval = {
+      densityScore,
+      depthScore,
+      originalityScore,
+      relevanceScore,
+      totalQuality,
+      highlightTag:
+        totalQuality >= 35
+          ? (rawEval.highlightTag.trim().slice(0, 16) || localContentEval.highlightTag)
+          : '',
+    };
+  }
+
   return {
     wow,
     rebuttal: raw.rebuttal,
     strawman: req.needStrawman ? raw.strawman : null,
     countersTargets,
+    contentEval,
   };
 }
 
@@ -128,11 +163,19 @@ function buildLocalFallbackAnalyze(req: AnalyzeRequest): AnalyzeResponse {
     ? buildFallbackStrawman(req.language, latest.text)
     : null;
 
+  // 5. Offline deterministic content valuation (0..100)
+  const contentEval = evaluateLocalContentValue(req.recentUtterances, {
+    locale: req.language,
+    mode: req.mode === 'topic' ? 'topic' : 'free',
+    topic: req.topic,
+  });
+
   return {
     wow: bestWow,
     rebuttal,
     strawman,
     countersTargets,
+    contentEval,
   };
 }
 

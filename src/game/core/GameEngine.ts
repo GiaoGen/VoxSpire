@@ -17,6 +17,7 @@ import {
   L1_ROOTS_LAYER,
   polygonCenter,
 } from '@/config/layers';
+import { computeEndlessScaling } from '@/config/progression';
 import { isBossFloor, TOPIC_ELITES_BY_FLOOR } from '@/config/run';
 import { pickRandomSpark } from '@/config/sparks';
 import { getTopicById } from '@/config/topics';
@@ -43,7 +44,6 @@ import type {
 } from '@/game/core/types';
 import type { Monster } from '@/game/entities/Monster';
 import { Player } from '@/game/entities/Player';
-import { ClimbCutscene } from '@/game/map/ClimbCutscene';
 import { LayerStage } from '@/game/map/LayerStage';
 import { AiQueueSystem } from '@/game/systems/AiQueueSystem';
 import { AutoMoveSystem } from '@/game/systems/AutoMoveSystem';
@@ -56,15 +56,12 @@ import {
 import { FxSystem } from '@/game/systems/FxSystem';
 import { LightingSystem } from '@/game/systems/LightingSystem';
 import { RunDirector } from '@/game/systems/RunDirector';
+import { ScoreSystem } from '@/game/systems/ScoreSystem';
 import { SpawnSystem } from '@/game/systems/SpawnSystem';
 import { TargetingSystem } from '@/game/systems/TargetingSystem';
 import { Telemetry } from '@/game/systems/Telemetry';
-import {
-  TUTORIAL_SHORT_VINE_TARGET,
-  TutorialDirector,
-} from '@/game/systems/TutorialDirector';
+import { TutorialDirector } from '@/game/systems/TutorialDirector';
 import { UpgradeSystem } from '@/game/systems/UpgradeSystem';
-import { VineSystem } from '@/game/systems/VineSystem';
 import { WowSystem } from '@/game/systems/WowSystem';
 import type { LocaleCode } from '@/locales/types';
 import { MockTextVoiceProvider } from '@/voice/MockTextVoiceProvider';
@@ -164,7 +161,6 @@ export class GameEngine implements GameEngineHandle {
   private telemetry: Telemetry | null = null;
   private stage: LayerStage | null = null;
   private lighting: LightingSystem | null = null;
-  private climbCutscene: ClimbCutscene | null = null;
   private player: Player | null = null;
   private autoMove: AutoMoveSystem | null = null;
   private targeting: TargetingSystem | null = null;
@@ -175,11 +171,12 @@ export class GameEngine implements GameEngineHandle {
   private fx: FxSystem | null = null;
   private combat: CombatSystem | null = null;
 
-  // Stage 4/5 core systems
+  // V1.1 core systems
   private readonly runDirector = new RunDirector();
-  private readonly vineSystem = new VineSystem();
+  private readonly scoreSystem = new ScoreSystem();
   private readonly upgradeSystem = new UpgradeSystem();
   private readonly tutorial = new TutorialDirector();
+  private heroLevel = 1;
   private currentLayerConfig: LayerConfig = L1_ROOTS_LAYER;
   private topicPrep: TopicPrepResponse | null = null;
   private guardianQuestion: GuardianPrepResponse | null = null;
@@ -195,8 +192,8 @@ export class GameEngine implements GameEngineHandle {
   private readonly onTutorialFinished?: () => void;
   private runFinishedNotified = false;
   private tutorialFinishedNotified = false;
-  private tutorialClimbing = false;
-  private tutorialClimbTimer = 0;
+  private tutorialFinishing = false;
+  private tutorialFinishTimer = 0;
   private tutorialMeteorDelayTimer = 0;
   private settledEarly = false;
 
@@ -429,14 +426,6 @@ export class GameEngine implements GameEngineHandle {
       stage.overlayLayer
     );
 
-    // Mount ClimbCutscene LAST on overlayLayer so it covers lighting/bubbles/fx during 3s climb
-    const climbCutscene = new ClimbCutscene(assets);
-    climbCutscene.setOnStep(() => {
-      this.audio?.playClimbStep();
-    });
-    stage.overlayLayer.addChild(climbCutscene.container);
-    this.climbCutscene = climbCutscene;
-
     const combat = new CombatSystem({
       assets,
       entityLayer: stage.entityLayer,
@@ -447,7 +436,7 @@ export class GameEngine implements GameEngineHandle {
       bubbleLayer,
       wowSystem,
       upgradeSystem: this.upgradeSystem,
-      vineSystem: this.vineSystem,
+      scoreSystem: this.scoreSystem,
       lighting,
       audio: this.audio,
       telemetry: this.telemetry,
@@ -499,24 +488,36 @@ export class GameEngine implements GameEngineHandle {
           }
           this.pushSnapshotNow();
         },
-        onMonsterKilled: (monster) => {
-          if (this.tutorial.isActive() && monster.kind === 'parrot') {
-            const adv = this.tutorial.onParrotKilled();
-            this.syncVineVisual(this.tutorial.getShortVineProgress());
-            if (adv.stepAdvanced) {
-              this.audio?.playBuffChime();
-              this.lighting?.triggerGoldFlash(0.35);
-              this.drainTutorialSpawnRequests();
-            }
-            this.pushSnapshotNow();
+        getStageScoreMult: () => {
+          if (this.runDirector.mode === 'free') {
+            return computeEndlessScaling(
+              this.scoreSystem.getTotalScore(),
+              this.runDirector.wave
+            ).scoreMult;
           }
+          return 1 + 0.15 * Math.max(0, this.runDirector.floor - 1);
+        },
+        onMonsterKilled: (monster, scoreGained) => {
+          if (this.tutorial.isActive()) {
+            if (monster.kind === 'parrot') {
+              const adv = this.tutorial.onParrotKilled();
+              if (adv.stepAdvanced) {
+                this.audio?.playBuffChime();
+                this.lighting?.triggerGoldFlash(0.35);
+                this.drainTutorialSpawnRequests();
+              }
+              this.pushSnapshotNow();
+            }
+            return;
+          }
+          void scoreGained;
+          this.runDirector.recordMonsterKill(Boolean(monster.isTopicElite));
         },
         onWordBulletHit: () => {
           if (this.tutorial.isActive() && this.tutorial.getStep() === 3) {
-            const adv = this.tutorial.addShortVineEnergy(1);
-            this.syncVineVisual(this.tutorial.getShortVineProgress());
+            const adv = this.tutorial.addStep3Score(6);
             if (adv.stepAdvanced) {
-              this.audio?.playVineBloom();
+              this.audio?.playScoreBonusChime();
               this.lighting?.triggerGoldFlash(0.4);
               this.drainTutorialSpawnRequests();
               this.pushSnapshotNow();
@@ -536,9 +537,6 @@ export class GameEngine implements GameEngineHandle {
         },
         onTopicEliteDefeated: () => {
           this.pushSnapshotNow();
-        },
-        onVineProgressChanged: (info) => {
-          this.handleVineProgressChanged(info);
         },
         onUtteranceProcessed: ({ density, utterance }) => {
           // Recharge Inspiration Gauge on valid utterances (scaled by Inspiration Spring!)
@@ -621,8 +619,8 @@ export class GameEngine implements GameEngineHandle {
     } else {
       this.startNewRun({
         mode: 'free',
-        freeDurationSec: 300,
-        startFloor: 1,
+        freeDurationSec: 0,
+        startFloor: 3,
       });
     }
 
@@ -648,85 +646,9 @@ export class GameEngine implements GameEngineHandle {
     return null;
   }
 
-  private syncVineVisual(progress: number): void {
-    if (!this.stage) return;
-    const res = this.stage.vine.setProgress(progress);
-    if (res.grewSegment) {
-      this.audio?.playVineGrow();
-      const top = this.stage.vine.getTopWorldPos();
-      this.fx?.spawnSparks(top.x, top.y, ['#86AE4C', '#B5CF6A', '#FFD166'], 6, 0.75);
-    }
-    if (res.justBloomed) {
-      this.audio?.playVineBloom();
-      const top = this.stage.vine.getTopWorldPos();
-      this.fx?.spawnSparks(
-        top.x,
-        top.y,
-        ['#E07A8E', '#F7B3BE', '#FFD166', '#FFF8E7'],
-        20,
-        1.25
-      );
-    }
-  }
-
-  private handleVineProgressChanged(info: {
-    progress: number;
-    justFilled: boolean;
-    crossedHalfway: boolean;
-  }): void {
-    if (this.tutorial.isActive()) {
-      this.syncVineVisual(this.tutorial.getShortVineProgress());
-      return;
-    }
-
-    this.syncVineVisual(info.progress);
-
-    if (
-      this.runDirector.mode === 'free' &&
-      this.runDirector.phase === 'COMBAT' &&
-      info.crossedHalfway &&
-      !this.vineSystem.hasTriggeredHalfwayStrawman()
-    ) {
-      this.spawnHalfwayStrawmanElite();
-    }
-
-    if (
-      this.runDirector.phase === 'COMBAT' &&
-      (info.justFilled || this.vineSystem.isFull())
-    ) {
-      this.triggerVineReadyTransition();
-    }
-  }
-
-  private spawnHalfwayStrawmanElite(): void {
-    if (!this.spawner || !this.combat) return;
-    this.vineSystem.markHalfwayStrawmanSpawned();
-    const strawman = buildFallbackStrawman(this.locale, this.lastSubtitle);
-    const bubble = this.combat.createBubble({
-      kind: 'strawman',
-      text: strawman.text,
-      counterKeywords: strawman.counterKeywords,
-      stubborn: true,
-      tone: 'logic',
-    });
-    this.spawner.spawnHalfwayStrawman(
-      bubble,
-      this.monsters,
-      (m) => this.onMonsterSpawned(m),
-      this.elapsedSec
-    );
-  }
-
-  private triggerVineReadyTransition(): void {
-    if (this.runDirector.phase !== 'COMBAT') return;
-    this.runDirector.notifyVineFilled();
-    this.onEnterVineReadyVisuals();
-  }
-
-  private onEnterVineReadyVisuals(): void {
-    this.syncVineVisual(1);
-    this.audio?.playVineBloom();
-    this.lighting?.triggerGoldFlash(0.42);
+  private onEnterStageClearVisuals(): void {
+    this.audio?.playStageClearFanfare();
+    this.lighting?.triggerGoldFlash(0.55);
     const center = polygonCenter(this.currentLayerConfig.walkPolygon);
     for (let i = 0; i < this.monsters.length; i++) {
       const m = this.monsters[i];
@@ -734,6 +656,59 @@ export class GameEngine implements GameEngineHandle {
         m.startFlee(center.x, center.y);
       }
     }
+    this.pushSnapshotNow();
+  }
+
+  private onEnterPortraitTransitionVisuals(): void {
+    if (
+      this.focusState === 'FOCUS_PAUSED' ||
+      this.focusState === 'FOCUS_CHARGING'
+    ) {
+      this.releaseSpaceFocus();
+    }
+    this.bossReadSlowTimer = 0;
+    this.focusState = 'NORMAL';
+    this.clearArenaMonstersAndProjectiles();
+    this.activeVoice?.setMode('paused_focus');
+    this.audio?.playStageClearFanfare();
+    this.pushSnapshotNow();
+  }
+
+  private onEnterShopOpen(opts?: {
+    enteredLayer?: number;
+    healHero?: boolean;
+  }): void {
+    if (
+      this.focusState === 'FOCUS_PAUSED' ||
+      this.focusState === 'FOCUS_CHARGING'
+    ) {
+      this.releaseSpaceFocus();
+    }
+    this.bossReadSlowTimer = 0;
+    this.focusState = 'NORMAL';
+    this.heroLevel += 1;
+
+    if (opts?.healHero && this.player) {
+      const healAmt = Math.max(
+        1,
+        Math.round(this.player.maxHp * ENGINE_CONSTANTS.STAGE_CLEAR_HEAL_RATIO)
+      );
+      const healed = this.player.heal(healAmt);
+      if (healed > 0) {
+        this.audio?.playHeroHeal();
+        this.fx?.spawnHealNumber(this.player.x, this.player.y, healed);
+      }
+    }
+
+    if (opts?.enteredLayer !== undefined) {
+      this.enterFloor(opts.enteredLayer, {
+        resetPlayerHp: false,
+        keepVoiceMode: true,
+      });
+    }
+
+    this.upgradeSystem.rollChoices();
+    this.activeVoice?.setMode('picking');
     this.pushSnapshotNow();
   }
 
@@ -766,13 +741,11 @@ export class GameEngine implements GameEngineHandle {
       this.focusState = 'NORMAL';
     }
 
-    this.vineSystem.forceFill();
-    this.syncVineVisual(1);
     this.runDirector.notifyBossDefeated();
 
     const phase = this.runDirector.phase;
     if (phase === 'VICTORY') {
-      this.audio?.playVineBloom();
+      this.audio?.playStageClearFanfare();
       this.lighting?.triggerGoldFlash(0.95);
       if (this.player) {
         this.fx?.spawnSparks(
@@ -789,8 +762,11 @@ export class GameEngine implements GameEngineHandle {
       return;
     } else if (phase === 'TIME_UP') {
       this.onEnterTimeUp();
-    } else if (phase === 'VINE_READY') {
-      this.onEnterVineReadyVisuals();
+    } else if (phase === 'SHOP_OPEN') {
+      this.audio?.playStageClearFanfare();
+      this.lighting?.triggerGoldFlash(0.65);
+      this.onEnterShopOpen({ healHero: true });
+      return;
     }
 
     this.pushSnapshotNow();
@@ -844,8 +820,6 @@ export class GameEngine implements GameEngineHandle {
     this.lighting?.setBossShieldPressure(false);
     this.autoMove?.setWalkPolygon(layerCfg.walkPolygon);
     this.spawner?.setLayer(layerCfg, floor);
-    this.vineSystem.configureFloor(this.runDirector.mode, floor);
-    this.stage?.vine.resetProgress();
 
     const bossFloor = isBossFloor(this.runDirector.mode, floor);
     this.bgm?.setBossIntensity(bossFloor || floor >= 4);
@@ -1060,14 +1034,15 @@ export class GameEngine implements GameEngineHandle {
 
   private isCombatVoiceActivePhase(): boolean {
     if (this.tutorial.isActive()) {
-      return !this.tutorialClimbing;
+      return !this.tutorialFinishing;
     }
     const phase = this.runDirector.phase;
     return (
       phase === 'COMBAT' ||
       phase === 'BOSS' ||
+      phase === 'RUN_INTRO' ||
       phase === 'LAYER_INTRO' ||
-      phase === 'VINE_READY'
+      phase === 'STAGE_CLEAR'
     );
   }
 
@@ -1169,8 +1144,8 @@ export class GameEngine implements GameEngineHandle {
       score: opts.score,
     });
 
-    // Stage 4: Wow grants +15 (+25 legendary) vine energy!
-    this.combat.addWowVineEnergy(granted.legendary);
+    // V1.1: Wow grants instant bonus score!
+    this.combat.addWowScoreBonus(granted.legendary);
 
     // Stage 4 Boss Channel 3: REBUTTAL Wow instantly shatters Owl King / Guardian shield!
     if (opts.wowType === 'REBUTTAL') {
@@ -1248,7 +1223,18 @@ export class GameEngine implements GameEngineHandle {
       this.combat.applyAiStrawman(res.strawman, this.monsters);
     }
 
-    // 4. Wow reward (respecting Upgrade-reduced global cooldown)
+    // 4. V1.1 Delayed AI / offline content valuation bonus score!
+    if (res.contentEval && canSpawnAdds) {
+      const evalRes = this.scoreSystem.applyAiContentEval(
+        res.contentEval,
+        this.runDirector.mode
+      );
+      if (evalRes.bonus > 0) {
+        this.audio?.playScoreBonusChime();
+      }
+    }
+
+    // 5. Wow reward (respecting Upgrade-reduced global cooldown)
     if (
       canSpawnAdds &&
       res.wow.triggered &&
@@ -1272,7 +1258,7 @@ export class GameEngine implements GameEngineHandle {
 
     // L0 Tutorial utterance routing (100% deterministic, zero AI dependency)
     if (this.tutorial.isActive()) {
-      if (this.tutorialClimbing || this.tutorialMeteorDelayTimer > 0) {
+      if (this.tutorialFinishing || this.tutorialMeteorDelayTimer > 0) {
         this.pushSnapshotNow();
         return;
       }
@@ -1282,15 +1268,14 @@ export class GameEngine implements GameEngineHandle {
         const bulletCount = result.density.isValid
           ? result.density.bulletCount
           : 0;
-        const energyForTutorial =
+        const scoreForTutorial =
           step === 3 && result.density.isValid
-            ? Math.max(result.vineEnergyGained, bulletCount * 2)
+            ? Math.max(result.instantLangScore, bulletCount * 15)
             : 0;
         const adv = this.tutorial.onUtteranceBullets(
           bulletCount,
-          energyForTutorial
+          scoreForTutorial
         );
-        this.syncVineVisual(this.tutorial.getShortVineProgress());
         if (adv.stepAdvanced) {
           this.audio?.playBuffChime();
           this.lighting?.triggerGoldFlash(0.38);
@@ -1303,8 +1288,8 @@ export class GameEngine implements GameEngineHandle {
 
     const phase = this.runDirector.phase;
 
-    // Stage 4 Voice Picking during UPGRADE_PICK
-    if (phase === 'UPGRADE_PICK') {
+    // V1.1 Voice Picking during SHOP_OPEN
+    if (phase === 'SHOP_OPEN') {
       const idx = this.upgradeSystem.matchVoiceChoice(
         utterance.text,
         this.locale
@@ -1431,7 +1416,7 @@ export class GameEngine implements GameEngineHandle {
     }
     return {
       state:
-        phase === 'UPGRADE_PICK' || phase === 'TIME_UP'
+        phase === 'SHOP_OPEN' || phase === 'TIME_UP'
           ? 'picking'
           : this.focusState === 'FOCUS_CHARGING'
             ? 'charging'
@@ -1500,13 +1485,14 @@ export class GameEngine implements GameEngineHandle {
     // 1. Frozen modal / pause / victory phases
     if (
       phase === 'PAUSED' ||
-      phase === 'UPGRADE_PICK' ||
+      phase === 'SHOP_OPEN' ||
       phase === 'TIME_UP' ||
       phase === 'VICTORY'
     ) {
       this.timeScale = 0;
       this.stage.root.position.set(0, 0);
       this.lighting.setFinalCountdownPulse(false, 0);
+      this.scoreSystem.update(0, rawDt);
       this.telemetry.recordFrame(rawDt, 0);
       this.snapshotTimer += rawDt;
       if (this.snapshotTimer >= ENGINE_CONSTANTS.UI_SNAPSHOT_INTERVAL_SEC) {
@@ -1516,33 +1502,22 @@ export class GameEngine implements GameEngineHandle {
       return;
     }
 
-    // 2. 3.0s Vertical Parallax Climb Cutscene phase
-    if (phase === 'CLIMB') {
+    // 2. 2.0s Hero Portrait Cut-in Stage Transition phase (Topic Mode)
+    if (phase === 'PORTRAIT_TRANSITION') {
       this.timeScale = 0;
       this.stage.root.position.set(0, 0);
-      this.climbCutscene?.update(rawDt);
+      this.scoreSystem.update(0, rawDt);
 
-      const dirRes = this.runDirector.update(rawDt, 0, 1);
-      if (dirRes.phaseChanged && dirRes.phase === 'UPGRADE_PICK') {
-        this.climbCutscene?.stop();
-        // Heal hero +20% maxHp on reaching new layer!
-        const healAmt = Math.max(
-          1,
-          Math.round(this.player.maxHp * ENGINE_CONSTANTS.CLIMB_HEAL_RATIO)
-        );
-        const healed = this.player.heal(healAmt);
-        if (healed > 0) {
-          this.audio?.playHeroHeal();
-          this.fx.spawnHealNumber(this.player.x, this.player.y, healed);
-        }
-        // Switch stage visuals to the new floor behind the upgrade picker
-        this.enterFloor(this.runDirector.floor, {
-          resetPlayerHp: false,
-          keepVoiceMode: true,
+      const dirRes = this.runDirector.update(
+        rawDt,
+        0,
+        this.scoreSystem.getTotalScore()
+      );
+      if (dirRes.phaseChanged && dirRes.phase === 'SHOP_OPEN') {
+        this.onEnterShopOpen({
+          enteredLayer: dirRes.enteredLayer,
+          healHero: true,
         });
-        this.upgradeSystem.rollChoices();
-        this.activeVoice?.setMode('picking');
-        this.pushSnapshotNow();
       }
 
       this.telemetry.recordFrame(rawDt, 0);
@@ -1672,52 +1647,58 @@ export class GameEngine implements GameEngineHandle {
       }
     }
 
-    // 4. Advance RunDirector state machine
+    // 4. Update ScoreSystem timers & advance V1.1 RunDirector state machine
+    this.scoreSystem.update(effectiveDt, rawDt);
     const dirRes = this.runDirector.update(
       rawDt,
       effectiveDt,
-      this.vineSystem.getProgress()
+      this.scoreSystem.getTotalScore()
     );
+    if (dirRes.justBecameShaken) {
+      for (let i = 0; i < this.monsters.length; i++) {
+        const m = this.monsters[i];
+        if (m.isAlive() && m.isTopicElite) {
+          m.applyShaken();
+        }
+      }
+      this.audio?.playDebuffWave();
+      this.shakePower = Math.max(this.shakePower, 2.5);
+      this.shakeTimer = Math.max(this.shakeTimer, 0.22);
+      this.pushSnapshotNow();
+    }
     if (dirRes.phaseChanged) {
       if (dirRes.phase === 'COMBAT') {
         this.spawnFloorCombatContent();
-        if (this.vineSystem.isFull()) {
-          this.triggerVineReadyTransition();
-        }
         this.pushSnapshotNow();
       } else if (dirRes.phase === 'BOSS' && dirRes.startBoss) {
+        if (dirRes.spawnEndlessBoss) {
+          this.prefetchGuardianQuestion();
+        }
         this.spawnFloorBoss();
         this.pushSnapshotNow();
+      } else if (dirRes.phase === 'SHOP_OPEN' && dirRes.openShop) {
+        this.onEnterShopOpen({
+          enteredLayer: dirRes.enteredLayer,
+          healHero: dirRes.shopReason === 'next_floor',
+        });
+        return;
+      } else if (dirRes.phase === 'STAGE_CLEAR' && dirRes.triggerStageClear) {
+        this.onEnterStageClearVisuals();
+      } else if (
+        dirRes.phase === 'PORTRAIT_TRANSITION' &&
+        dirRes.startPortraitTransition
+      ) {
+        this.onEnterPortraitTransitionVisuals();
+        return;
       } else if (dirRes.phase === 'TIME_UP' && dirRes.triggerTimeUp) {
         this.onEnterTimeUp();
-        return;
-      } else if (dirRes.phase === 'CLIMB') {
-        if (
-          this.focusState === 'FOCUS_PAUSED' ||
-          this.focusState === 'FOCUS_CHARGING'
-        ) {
-          this.releaseSpaceFocus();
-        }
-        this.bossReadSlowTimer = 0;
-        this.focusState = 'NORMAL';
-        this.clearArenaMonstersAndProjectiles();
-        this.activeVoice?.setMode('paused_focus');
-        const nextFloor = this.runDirector.floor + 1;
-        const nextLayerCfg = getLayerConfigForFloor(nextFloor);
-        this.climbCutscene?.start(
-          this.heroId,
-          this.runDirector.floor,
-          nextFloor,
-          nextLayerCfg.name
-        );
-        this.pushSnapshotNow();
         return;
       }
     }
 
     const activePhase = this.runDirector.phase;
 
-    // 5. Phase-specific spawning, VineSystem stall check, and VINE_READY coin vacuum
+    // 5. Phase-specific spawning and STAGE_CLEAR rapid coin vacuum
     if (!this.player.dead) {
       if (activePhase === 'COMBAT') {
         this.spawner.update(
@@ -1728,43 +1709,26 @@ export class GameEngine implements GameEngineHandle {
           {
             isBossFight: false,
             allowElites: this.runDirector.mode === 'free',
+            mode: this.runDirector.mode,
+            score: this.scoreSystem.getTotalScore(),
+            wave: this.runDirector.wave,
           }
         );
-
-        const vineTick = this.vineSystem.update(effectiveDt);
-        if (vineTick.justBecameShaken) {
-          for (let i = 0; i < this.monsters.length; i++) {
-            const m = this.monsters[i];
-            if (m.isAlive() && m.isTopicElite) {
-              m.applyShaken();
-            }
-          }
-          this.audio?.playDebuffWave();
-          this.shakePower = Math.max(this.shakePower, 2.5);
-          this.shakeTimer = Math.max(this.shakeTimer, 0.22);
-          this.pushSnapshotNow();
-        }
-
-        if (
-          this.runDirector.mode === 'free' &&
-          this.vineSystem.getProgress() >= 0.5 &&
-          !this.vineSystem.hasTriggeredHalfwayStrawman()
-        ) {
-          this.spawnHalfwayStrawmanElite();
-        }
-
-        if (this.vineSystem.isFull()) {
-          this.triggerVineReadyTransition();
-        }
       } else if (activePhase === 'BOSS') {
         this.spawner.update(
           effectiveDt,
           this.elapsedSec,
           this.monsters,
           (m) => this.onMonsterSpawned(m),
-          { isBossFight: true, allowElites: false }
+          {
+            isBossFight: true,
+            allowElites: false,
+            mode: this.runDirector.mode,
+            score: this.scoreSystem.getTotalScore(),
+            wave: this.runDirector.wave,
+          }
         );
-      } else if (activePhase === 'VINE_READY') {
+      } else if (activePhase === 'STAGE_CLEAR') {
         this.combat.collectAllCoinsFast(effectiveDt);
       }
     }
@@ -1885,24 +1849,19 @@ export class GameEngine implements GameEngineHandle {
     this.onTutorialFinished?.();
   }
 
-  private startTutorialClimbCutscene(): void {
-    if (this.tutorialClimbing || !this.tutorial.isActive()) return;
+  private startTutorialFinishCutin(): void {
+    if (this.tutorialFinishing || !this.tutorial.isActive()) return;
     if (
       this.focusState === 'FOCUS_PAUSED' ||
       this.focusState === 'FOCUS_CHARGING'
     ) {
       this.releaseSpaceFocus();
     }
-    this.tutorialClimbing = true;
-    this.tutorialClimbTimer = ENGINE_CONSTANTS.CLIMB_CUTSCENE_SEC;
+    this.tutorialFinishing = true;
+    this.tutorialFinishTimer = ENGINE_CONSTANTS.PORTRAIT_TRANSITION_SEC;
     this.clearArenaMonstersAndProjectiles();
     this.activeVoice?.setMode('paused_focus');
-    this.climbCutscene?.start(
-      this.heroId,
-      0,
-      1,
-      L1_ROOTS_LAYER.name
-    );
+    this.audio?.playStageClearFanfare();
     this.pushSnapshotNow();
   }
 
@@ -1990,15 +1949,13 @@ export class GameEngine implements GameEngineHandle {
       return;
     }
 
-    // 1. 3s ClimbCutscene after casting Step 6 Logic Meteor
-    if (this.tutorialClimbing) {
+    // 1. 2.0s Hero Portrait cut-in completion after Step 6 Logic Meteor
+    if (this.tutorialFinishing) {
       this.timeScale = 0;
       this.stage.root.position.set(0, 0);
-      this.climbCutscene?.update(rawDt);
-      this.tutorialClimbTimer -= rawDt;
-      if (this.tutorialClimbTimer <= 0) {
-        this.climbCutscene?.stop();
-        this.tutorialClimbing = false;
+      this.tutorialFinishTimer -= rawDt;
+      if (this.tutorialFinishTimer <= 0) {
+        this.tutorialFinishing = false;
         this.tutorial.stop();
         this.notifyTutorialFinishedOnce();
         this.pushSnapshotNow();
@@ -2014,12 +1971,12 @@ export class GameEngine implements GameEngineHandle {
       return;
     }
 
-    // Brief celebration pause after Step 6 Logic Meteor strike before launching 3s ClimbCutscene
+    // Brief celebration pause after Step 6 Logic Meteor strike before portrait cut-in
     if (this.tutorialMeteorDelayTimer > 0) {
       this.tutorialMeteorDelayTimer -= rawDt;
       if (this.tutorialMeteorDelayTimer <= 0) {
         this.tutorialMeteorDelayTimer = 0;
-        this.startTutorialClimbCutscene();
+        this.startTutorialFinishCutin();
         return;
       }
     }
@@ -2101,7 +2058,6 @@ export class GameEngine implements GameEngineHandle {
       aliveRebuttalSquirrels
     );
     this.drainTutorialSpawnRequests();
-    this.syncVineVisual(this.tutorial.getShortVineProgress());
 
     // Keep hero safely alive throughout tutorial
     if (this.player.hp < 25) {
@@ -2189,14 +2145,37 @@ export class GameEngine implements GameEngineHandle {
 
     const activeBoss = this.findActiveBoss();
     const isTutorialActive = this.tutorial.isActive();
-    const vineProgress = isTutorialActive
-      ? this.tutorial.getShortVineProgress()
-      : this.vineSystem.getProgress();
+    const scoreSnap = this.scoreSystem.getSnapshot();
     const runPhase: RunPhase = isTutorialActive
-      ? this.tutorialClimbing
-        ? 'CLIMB'
+      ? this.tutorialFinishing
+        ? 'PORTRAIT_TRANSITION'
         : 'COMBAT'
       : this.runDirector.phase;
+
+    const tutorialPortrait =
+      isTutorialActive && this.tutorialFinishing
+        ? {
+            heroId: this.heroId,
+            fromFloor: 0,
+            toFloor: 1,
+            nextLayerId: L1_ROOTS_LAYER.id,
+            nextLayerName: L1_ROOTS_LAYER.name,
+            themeHex: '#2C5234',
+            quoteIndex: 0,
+            elapsedSec: Math.max(
+              0,
+              ENGINE_CONSTANTS.PORTRAIT_TRANSITION_SEC -
+                this.tutorialFinishTimer
+            ),
+            durationSec: ENGINE_CONSTANTS.PORTRAIT_TRANSITION_SEC,
+            canSkip:
+              ENGINE_CONSTANTS.PORTRAIT_TRANSITION_SEC -
+                this.tutorialFinishTimer >=
+              ENGINE_CONSTANTS.PORTRAIT_SKIP_UNLOCK_SEC,
+            score: scoreSnap.totalScore,
+            heroLevel: this.heroLevel,
+          }
+        : null;
 
     const telemetrySnap = this.telemetry.buildSnapshot({
       monsterCount: this.monsters.length,
@@ -2262,25 +2241,40 @@ export class GameEngine implements GameEngineHandle {
       layerId: this.currentLayerConfig.id,
       layerName: this.currentLayerConfig.name,
       layerIntroTitle:
-        !isTutorialActive && runPhase === 'LAYER_INTRO'
-          ? this.runDirector.getLayerTitle(
-              this.runDirector.floor,
-              this.currentLayerConfig.name
-            )
+        !isTutorialActive &&
+        (runPhase === 'LAYER_INTRO' || runPhase === 'RUN_INTRO')
+          ? this.runDirector.mode === 'free'
+            ? this.locale === 'en-US'
+              ? 'ENDLESS ARENA · SPEAK TO FIGHT!'
+              : '言灵已燃 · 无尽开战！'
+            : this.runDirector.getLayerTitle(
+                this.runDirector.floor,
+                this.currentLayerConfig.name
+              )
           : null,
-      altitudeMeters: isTutorialActive
-        ? 0
-        : this.runDirector.getAltitudeMeters(vineProgress),
-      vineProgress: Number(vineProgress.toFixed(3)),
-      vineEnergy: isTutorialActive
-        ? this.tutorial.getShortVineEnergy()
-        : this.vineSystem.getEnergy(),
-      vineEnergyRequired: isTutorialActive
-        ? TUTORIAL_SHORT_VINE_TARGET
-        : this.vineSystem.getEnergyRequired(),
-      elitesRemaining: isTutorialActive ? 0 : this.vineSystem.getElitesRemaining(),
-      elitesTotal: isTutorialActive ? 0 : this.vineSystem.getElitesTotal(),
-      elitesShaken: isTutorialActive ? false : this.vineSystem.isElitesShaken(),
+      heroLevel: this.heroLevel,
+      score: scoreSnap.totalScore,
+      combatScore: scoreSnap.combatScore,
+      fluencyScore: scoreSnap.fluencyScore,
+      aiContentScore: scoreSnap.aiContentScore,
+      speechCombo: scoreSnap.speechCombo,
+      comboMult: scoreSnap.comboMult,
+      avgContentQuality: scoreSnap.avgContentQuality,
+      recentBonusPopup: scoreSnap.recentBonusPopup,
+      wave: isTutorialActive ? 1 : this.runDirector.wave,
+      threatLevel: isTutorialActive ? 1 : this.runDirector.threatLevel,
+      nextSupplyScore: this.runDirector.getNextSupplyScore(),
+      supplyProgress: Number(
+        this.runDirector.getSupplyProgress(scoreSnap.totalScore).toFixed(3)
+      ),
+      targetFloorScore: this.runDirector.getTargetFloorScore(),
+      floorStartScore: this.runDirector.getFloorStartScore(),
+      elitesRemaining: isTutorialActive ? 0 : this.runDirector.elitesRemaining,
+      elitesTotal: isTutorialActive ? 0 : this.runDirector.elitesTotal,
+      elitesShaken: isTutorialActive ? false : this.runDirector.isElitesShaken,
+      portraitTransition: isTutorialActive
+        ? tutorialPortrait
+        : this.runDirector.getPortraitTransitionSnapshot(this.heroLevel),
       freeDurationSec: this.runDirector.freeDurationSec,
       remainingTimeSec: isTutorialActive
         ? null
@@ -2368,10 +2362,12 @@ export class GameEngine implements GameEngineHandle {
 
     this.runFinishedNotified = false;
     this.tutorialFinishedNotified = false;
-    this.tutorialClimbing = false;
-    this.tutorialClimbTimer = 0;
+    this.tutorialFinishing = false;
+    this.tutorialFinishTimer = 0;
     this.tutorialMeteorDelayTimer = 0;
     this.settledEarly = false;
+    this.heroLevel = 1;
+    this.scoreSystem.reset();
 
     this.focusState = 'NORMAL';
     this.bossReadSlowTimer = 0;
@@ -2384,7 +2380,6 @@ export class GameEngine implements GameEngineHandle {
     this.bgm?.setFocusLowpass(false);
     this.bgm?.setBossIntensity(false);
     this.audio?.setFocusLowpass(false);
-    this.climbCutscene?.stop();
 
     this.upgradeSystem.reset();
     this.inspirationSec = this.upgradeSystem.getModifiers().maxInspirationSec;
@@ -2417,7 +2412,6 @@ export class GameEngine implements GameEngineHandle {
     this.lighting?.setLayerConfig(L0_CAMP_LAYER);
     this.autoMove?.setWalkPolygon(L0_CAMP_LAYER.walkPolygon);
     this.spawner?.setLayer(L0_CAMP_LAYER, 1);
-    this.stage.vine.resetProgress();
 
     const center = polygonCenter(L0_CAMP_LAYER.walkPolygon);
     this.player.reset(center.x, center.y);
@@ -2440,10 +2434,9 @@ export class GameEngine implements GameEngineHandle {
     ) {
       this.releaseSpaceFocus();
     }
-    this.tutorialClimbing = false;
-    this.tutorialClimbTimer = 0;
+    this.tutorialFinishing = false;
+    this.tutorialFinishTimer = 0;
     this.tutorialMeteorDelayTimer = 0;
-    this.climbCutscene?.stop();
     this.tutorial.stop();
     this.notifyTutorialFinishedOnce();
     this.pushSnapshotNow();
@@ -2466,11 +2459,13 @@ export class GameEngine implements GameEngineHandle {
 
     // Exit any active tutorial state cleanly
     this.tutorial.stop();
-    this.tutorialClimbing = false;
-    this.tutorialClimbTimer = 0;
+    this.tutorialFinishing = false;
+    this.tutorialFinishTimer = 0;
     this.tutorialMeteorDelayTimer = 0;
     this.runFinishedNotified = false;
     this.settledEarly = false;
+    this.heroLevel = 1;
+    this.scoreSystem.reset();
 
     if (opts.heroId && opts.heroId !== this.heroId) {
       this.heroId = opts.heroId;
@@ -2495,8 +2490,14 @@ export class GameEngine implements GameEngineHandle {
     }
 
     const mode = opts.mode;
-    const freeDurationSec = opts.freeDurationSec ?? 300;
-    const startFloor = Math.max(1, Math.floor(opts.startFloor ?? 1));
+    const freeDurationSec = opts.freeDurationSec ?? 0;
+    // V1.1: Endless defaults to L3 Canopy single fixed arena; Topic starts at L1
+    const startFloor =
+      opts.startFloor !== undefined
+        ? Math.max(1, Math.min(4, Math.floor(opts.startFloor)))
+        : mode === 'free'
+          ? 3
+          : 1;
     const topicId = opts.topicId ?? 'sweet_vs_salty_tofu';
     const topicDef = getTopicById(topicId);
     const customTitle = opts.customTopicTitle?.trim();
@@ -2521,7 +2522,6 @@ export class GameEngine implements GameEngineHandle {
     this.lighting?.setFinalCountdownPulse(false, 0);
     this.bgm?.setFocusLowpass(false);
     this.audio?.setFocusLowpass(false);
-    this.climbCutscene?.stop();
 
     this.upgradeSystem.reset();
     this.inspirationSec = this.upgradeSystem.getModifiers().maxInspirationSec;
@@ -2555,6 +2555,7 @@ export class GameEngine implements GameEngineHandle {
       topicTitle,
       freeDurationSec,
       startFloor,
+      heroId: this.heroId,
     });
 
     if (mode === 'topic') {
@@ -2569,7 +2570,7 @@ export class GameEngine implements GameEngineHandle {
   }
 
   pickUpgrade(index: number): void {
-    if (this.destroyed || this.runDirector.phase !== 'UPGRADE_PICK') return;
+    if (this.destroyed || this.runDirector.phase !== 'SHOP_OPEN') return;
     const prevMaxInsp = this.upgradeSystem.getModifiers().maxInspirationSec;
     const picked = this.upgradeSystem.pickByIndex(index);
     if (!picked) return;
@@ -2595,20 +2596,43 @@ export class GameEngine implements GameEngineHandle {
       );
     }
 
-    this.runDirector.completeUpgradePick();
+    this.runDirector.completeShopClose();
     this.activeVoice?.setMode('active');
     this.pushSnapshotNow();
+  }
+
+  skipPortraitTransition(): void {
+    if (this.destroyed || !this.ready) return;
+    if (this.tutorial.isActive() && this.tutorialFinishing) {
+      const elapsed =
+        ENGINE_CONSTANTS.PORTRAIT_TRANSITION_SEC - this.tutorialFinishTimer;
+      if (elapsed >= ENGINE_CONSTANTS.PORTRAIT_SKIP_UNLOCK_SEC) {
+        this.tutorialFinishTimer = 0;
+        this.tutorialFinishing = false;
+        this.tutorial.stop();
+        this.notifyTutorialFinishedOnce();
+        this.pushSnapshotNow();
+      }
+      return;
+    }
+
+    const res = this.runDirector.skipPortraitTransition();
+    if (res && res.phaseChanged && res.phase === 'SHOP_OPEN') {
+      this.onEnterShopOpen({
+        enteredLayer: res.enteredLayer,
+        healHero: true,
+      });
+    }
   }
 
   chooseTimeUpAction(action: 'settle' | 'extend_2m' | 'unlimited'): void {
     if (this.destroyed || this.runDirector.phase !== 'TIME_UP') return;
     this.audio?.unlock();
     this.runDirector.chooseTimeUpAction(action);
-    const nextPhase = this.runDirector.phase as RunPhase;
 
     if (action === 'settle') {
       this.settledEarly = false;
-      this.audio?.playVineBloom();
+      this.audio?.playStageClearFanfare();
       this.activeVoice?.setMode('paused_focus');
       this.pushSnapshotNow();
       this.notifyRunFinishedOnce();
@@ -2616,9 +2640,6 @@ export class GameEngine implements GameEngineHandle {
     } else {
       this.audio?.playBuffChime();
       this.activeVoice?.setMode('active');
-      if (nextPhase === 'VINE_READY') {
-        this.onEnterVineReadyVisuals();
-      }
     }
     this.pushSnapshotNow();
   }
@@ -2657,9 +2678,8 @@ export class GameEngine implements GameEngineHandle {
       this.releaseSpaceFocus();
     }
     this.settledEarly = true;
-    this.climbCutscene?.stop();
     this.runDirector.settleNow();
-    this.audio?.playVineBloom();
+    this.audio?.playStageClearFanfare();
     this.activeVoice?.setMode('paused_focus');
     this.pushSnapshotNow();
     this.notifyRunFinishedOnce();
@@ -2677,28 +2697,15 @@ export class GameEngine implements GameEngineHandle {
     }
     this.bossReadSlowTimer = 0;
     this.focusState = 'NORMAL';
-    this.climbCutscene?.stop();
     this.runDirector.jumpToFloor(safeFloor);
     this.enterFloor(safeFloor, { resetPlayerHp: false });
     this.pushSnapshotNow();
   }
 
-  debugFillVine(): void {
+  debugAddScore(points = 600): void {
     if (this.destroyed || !this.ready) return;
     this.audio?.unlock();
     const phase = this.runDirector.phase;
-    if (phase === 'COMBAT') {
-      this.vineSystem.forceFill();
-      this.triggerVineReadyTransition();
-      this.pushSnapshotNow();
-      return;
-    }
-    if (phase === 'LAYER_INTRO') {
-      this.vineSystem.forceFill();
-      this.syncVineVisual(1);
-      this.pushSnapshotNow();
-      return;
-    }
     if (phase === 'BOSS') {
       const boss = this.findActiveBoss();
       if (boss) {
@@ -2709,11 +2716,28 @@ export class GameEngine implements GameEngineHandle {
         }
       }
       this.pushSnapshotNow();
+      return;
     }
+
+    const added = this.scoreSystem.addBonusScore(
+      Math.max(100, Math.round(points)),
+      '调试加分'
+    );
+    if (added > 0) {
+      this.audio?.playScoreBonusChime();
+    }
+    if (this.tutorial.isActive() && this.tutorial.getStep() === 3) {
+      const adv = this.tutorial.addStep3Score(added);
+      if (adv.stepAdvanced) {
+        this.drainTutorialSpawnRequests();
+      }
+    }
+    this.pushSnapshotNow();
   }
 
   setHero(heroId: HeroId): void {
     this.heroId = heroId;
+    this.runDirector.setHeroId(heroId);
     this.player?.setHero(heroId);
     if (this.combat && heroId !== 'feather_ranger') {
       this.combat.rangerCombo = 0;
@@ -2901,7 +2925,7 @@ export class GameEngine implements GameEngineHandle {
   }
 
   getRunResultPayload(): RunResultPayload {
-    const vineProgress = this.vineSystem.getProgress();
+    const scoreSnap = this.scoreSystem.getSnapshot();
     return {
       id: `run_${Date.now()}_${this.runSeq}`,
       finishedAt: new Date().toISOString(),
@@ -2913,15 +2937,26 @@ export class GameEngine implements GameEngineHandle {
       topicTitle: this.runDirector.topicTitle,
       victory: this.runDirector.phase === 'VICTORY',
       settledEarly: this.settledEarly,
-      maxFloor: this.runDirector.floor,
+      maxFloor:
+        this.runDirector.mode === 'free'
+          ? this.runDirector.wave
+          : this.runDirector.floor,
       maxLayerId: this.currentLayerConfig.id,
       maxLayerName: this.currentLayerConfig.name,
-      altitudeMeters: this.runDirector.getAltitudeMeters(vineProgress),
+      altitudeMeters: 0,
       durationSec: Math.round(this.elapsedSec),
       kills: this.combat?.kills ?? 0,
       defenseBreaks: this.combat?.defenseBreaks ?? 0,
       wowCount: this.wowSystem?.wowCount ?? 0,
       coinsEarned: this.combat?.collectedCoins ?? 0,
+      realtimeScore: scoreSnap.totalScore,
+      combatScore: scoreSnap.combatScore,
+      fluencyScore: scoreSnap.fluencyScore,
+      aiContentScore: scoreSnap.aiContentScore,
+      avgContentQuality: scoreSnap.avgContentQuality,
+      validUtteranceCount: scoreSnap.validUtteranceCount,
+      waveReached: this.runDirector.wave,
+      heroLevel: this.heroLevel,
       maxSingleUtteranceBullets:
         this.combat?.getMaxSingleUtteranceBullets() ?? 0,
       avgNoveltyRatio: this.combat?.getAvgNoveltyRatio() ?? 0,
@@ -2959,8 +2994,8 @@ export class GameEngine implements GameEngineHandle {
 
     if (this.tutorial.isActive()) {
       const castRes = this.tutorial.onCardCast();
-      if (castRes.shouldStartClimb) {
-        this.audio?.playVineBloom();
+      if (castRes.shouldFinishTutorial) {
+        this.audio?.playStageClearFanfare();
         this.fx?.spawnSparks(
           this.player.x,
           this.player.y - 18,
@@ -2968,7 +3003,6 @@ export class GameEngine implements GameEngineHandle {
           28,
           1.45
         );
-        // Brief celebration moment so player sees Logic Meteor smash before 3s ClimbCutscene
         this.tutorialMeteorDelayTimer = 0.55;
       }
     }
@@ -3197,9 +3231,6 @@ export class GameEngine implements GameEngineHandle {
 
     this.combat?.destroy();
     this.combat = null;
-
-    this.climbCutscene?.destroy();
-    this.climbCutscene = null;
 
     this.bubbleLayer?.destroy();
     this.bubbleLayer = null;

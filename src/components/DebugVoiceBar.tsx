@@ -286,11 +286,11 @@ export default function DebugVoiceBar({ engineRef }: DebugVoiceBarProps) {
           })}
           <button
             type="button"
-            onClick={() => engineRef.current?.debugFillVine()}
-            className="cursor-pointer border border-[#86AE4C] bg-[#1E3A2A] px-1.5 py-0.5 text-[11px] leading-none text-[#B5CF6A] hover:bg-[#2C5234] hover:text-[#FFF8E7]"
-            title="调试一键灌满藤蔓触发开花与爬藤过场"
+            onClick={() => engineRef.current?.debugAddScore(600)}
+            className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 text-[11px] leading-none text-[#FFF1B8] hover:bg-[#563A2B] hover:text-[#FFF8E7]"
+            title="调试一键 +600 分（Boss 战时直接破盾/击杀）"
           >
-            🌿 灌满藤蔓
+            ✦ +600分
           </button>
           <button
             type="button"

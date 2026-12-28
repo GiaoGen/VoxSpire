@@ -4,7 +4,6 @@ import {
   buildParrotStutter,
   matchesCounterKeywords,
 } from '@/combat-math/keywordMatch';
-import { VINE_ENERGY_REWARDS } from '@/config/run';
 import type { AssetLoader } from '@/game/core/AssetLoader';
 import type { AudioSynth } from '@/game/core/AudioSynth';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
@@ -26,10 +25,10 @@ import { WordBullet } from '@/game/entities/WordBullet';
 import type { BubbleLayer } from '@/game/systems/BubbleLayer';
 import type { FxSystem } from '@/game/systems/FxSystem';
 import type { LightingSystem } from '@/game/systems/LightingSystem';
+import type { ScoreSystem } from '@/game/systems/ScoreSystem';
 import type { TargetingSystem } from '@/game/systems/TargetingSystem';
 import type { Telemetry } from '@/game/systems/Telemetry';
 import type { UpgradeSystem } from '@/game/systems/UpgradeSystem';
-import type { VineSystem } from '@/game/systems/VineSystem';
 import type { WowSystem } from '@/game/systems/WowSystem';
 import { getLocaleConfig } from '@/locales';
 import type { LocaleCode } from '@/locales/types';
@@ -60,7 +59,7 @@ export interface CombatCallbacks {
   onUtteranceProcessed?: (info: {
     density: DensityResult;
     utterance: UtteranceResult;
-    vineEnergyGained: number;
+    instantLangScore: number;
   }) => void;
   onBossShieldDeployed?: (
     boss: Monster,
@@ -69,12 +68,8 @@ export interface CombatCallbacks {
   ) => void;
   onBossDefeated?: (boss: Monster) => void;
   onTopicEliteDefeated?: (monster: Monster) => void;
-  onVineProgressChanged?: (info: {
-    progress: number;
-    justFilled: boolean;
-    crossedHalfway: boolean;
-  }) => void;
-  onMonsterKilled?: (monster: Monster) => void;
+  getStageScoreMult?: () => number;
+  onMonsterKilled?: (monster: Monster, scoreGained: number) => void;
   onWordBulletHit?: () => void;
 }
 
@@ -155,7 +150,7 @@ export class CombatSystem {
   private readonly bubbleLayer: BubbleLayer;
   private readonly wowSystem: WowSystem;
   private readonly upgradeSystem: UpgradeSystem;
-  private readonly vineSystem: VineSystem;
+  private readonly scoreSystem: ScoreSystem;
   private readonly lighting: LightingSystem;
   private readonly audio: AudioSynth;
   private readonly telemetry: Telemetry;
@@ -201,7 +196,7 @@ export class CombatSystem {
     bubbleLayer: BubbleLayer;
     wowSystem: WowSystem;
     upgradeSystem: UpgradeSystem;
-    vineSystem: VineSystem;
+    scoreSystem: ScoreSystem;
     lighting: LightingSystem;
     audio: AudioSynth;
     telemetry: Telemetry;
@@ -218,7 +213,7 @@ export class CombatSystem {
     this.bubbleLayer = opts.bubbleLayer;
     this.wowSystem = opts.wowSystem;
     this.upgradeSystem = opts.upgradeSystem;
-    this.vineSystem = opts.vineSystem;
+    this.scoreSystem = opts.scoreSystem;
     this.lighting = opts.lighting;
     this.audio = opts.audio;
     this.telemetry = opts.telemetry;
@@ -277,44 +272,25 @@ export class CombatSystem {
       : ENGINE_CONSTANTS.MAX_BUBBLES_FREE;
   }
 
-  private grantVineEnergy(
-    rawAmount: number,
-    floatOpts?: { x: number; y: number; label?: string }
-  ): number {
-    if (rawAmount <= 0) return 0;
-    const mods = this.upgradeSystem.getModifiers();
-    const res = this.vineSystem.addEnergy(rawAmount, mods.vineEnergyMult);
-    this.estimatedVineEnergyTotal +=
-      res.gained > 0 ? res.gained : Math.round(rawAmount * mods.vineEnergyMult);
-
-    if (res.gained > 0 && floatOpts) {
-      this.fx.spawnEnergyFloat(
-        floatOpts.x,
-        floatOpts.y,
-        res.gained,
-        floatOpts.label
-      );
-    }
-
-    if (res.gained > 0 || res.justFilled || res.crossedHalfway) {
-      this.callbacks.onVineProgressChanged?.({
-        progress: this.vineSystem.getProgress(),
-        justFilled: res.justFilled,
-        crossedHalfway: res.crossedHalfway,
-      });
-    }
-    return res.gained;
+  private getStageScoreMult(): number {
+    return Math.max(1, this.callbacks.getStageScoreMult?.() ?? 1);
   }
 
-  addWowVineEnergy(legendary: boolean): number {
-    const raw = legendary
-      ? VINE_ENERGY_REWARDS.wowLegendary
-      : VINE_ENERGY_REWARDS.wowNormal;
-    return this.grantVineEnergy(raw, {
-      x: this.player.x,
-      y: this.player.y - 34,
-      label: legendary ? '传说妙语！' : '妙语！',
-    });
+  addWowScoreBonus(legendary: boolean): number {
+    const pts = Math.round((legendary ? 240 : 140) * this.getStageScoreMult());
+    const gained = this.scoreSystem.addBonusScore(
+      pts,
+      legendary ? '传说妙语' : '妙语爆发'
+    );
+    if (gained > 0) {
+      this.fx.spawnEnergyFloat(
+        this.player.x,
+        this.player.y - 34,
+        gained,
+        legendary ? '传说妙语！' : '妙语！'
+      );
+    }
+    return gained;
   }
 
   private applyBreakMasterHeal(): void {
@@ -392,11 +368,13 @@ export class CombatSystem {
     this.callbacks.onRequestShake(4.5, 0.24);
 
     this.defenseBreaks += 1;
-    this.grantVineEnergy(VINE_ENERGY_REWARDS.defenseBreak, {
-      x: boss.x,
-      y: boss.y - boss.config.size - 20,
-      label: '破盾！',
-    });
+    const breakPts = this.scoreSystem.recordDefenseBreak(this.getStageScoreMult());
+    this.fx.spawnEnergyFloat(
+      boss.x,
+      boss.y - boss.config.size - 20,
+      breakPts,
+      '破盾！'
+    );
     this.applyBreakMasterHeal();
 
     this.bus.emit('combat:defense_break', {
@@ -540,11 +518,13 @@ export class CombatSystem {
     this.callbacks.onRequestShake(3.2, 0.16);
 
     this.defenseBreaks += 1;
-    this.grantVineEnergy(VINE_ENERGY_REWARDS.defenseBreak, {
-      x: monster.x,
-      y: monster.y - monster.config.size - 18,
-      label: '破防！',
-    });
+    const breakPts = this.scoreSystem.recordDefenseBreak(this.getStageScoreMult());
+    this.fx.spawnEnergyFloat(
+      monster.x,
+      monster.y - monster.config.size - 18,
+      breakPts,
+      '破防！'
+    );
     this.applyBreakMasterHeal();
 
     this.bus.emit('combat:defense_break', {
@@ -1021,7 +1001,7 @@ export class CombatSystem {
   handleUtterance(
     utterance: UtteranceResult,
     monsters: readonly Monster[]
-  ): { density: DensityResult; brokenCount: number; vineEnergyGained: number } {
+  ): { density: DensityResult; brokenCount: number; instantLangScore: number } {
     const localeCfg = getLocaleConfig(this.locale);
     const mods = this.upgradeSystem.getModifiers();
     const isCharged = Boolean(utterance.isCharged);
@@ -1105,15 +1085,22 @@ export class CombatSystem {
       }
     }
 
-    let vineEnergyGained = 0;
+    let instantLangScore = 0;
 
     if (this.player.dead) {
       this.callbacks.onUtteranceProcessed?.({
         density,
         utterance,
-        vineEnergyGained,
+        instantLangScore,
       });
-      return { density, brokenCount: 0, vineEnergyGained };
+      return { density, brokenCount: 0, instantLangScore };
+    }
+
+    // V1.1 §3.1 ②: 0ms instant language density score on valid utterances
+    if (density.isValid) {
+      instantLangScore = this.scoreSystem.recordUtteranceDensity(density, {
+        isCharged,
+      });
     }
 
     // Stage 3 Channel 1 (0ms instant): scan alive monsters with counterKeywords
@@ -1130,19 +1117,17 @@ export class CombatSystem {
       );
       if (match.matched && this.triggerDefenseBreak(m, 'keyword')) {
         brokenMonsters.push(m);
-        vineEnergyGained += VINE_ENERGY_REWARDS.defenseBreak;
       }
     }
 
     // Branch A: Explicit Wow demo utterance -> handled via WowSystem in GameEngine
     if (utterance.isWow) {
-      vineEnergyGained += VINE_ENERGY_REWARDS.wowNormal;
       this.callbacks.onUtteranceProcessed?.({
         density,
         utterance,
-        vineEnergyGained,
+        instantLangScore,
       });
-      return { density, brokenCount: brokenMonsters.length, vineEnergyGained };
+      return { density, brokenCount: brokenMonsters.length, instantLangScore };
     }
 
     // Branch B: Valid converted utterance (or instant keyword defense break!) -> WordBullet volley
@@ -1153,9 +1138,9 @@ export class CombatSystem {
       this.callbacks.onUtteranceProcessed?.({
         density,
         utterance,
-        vineEnergyGained,
+        instantLangScore,
       });
-      return { density, brokenCount: 0, vineEnergyGained };
+      return { density, brokenCount: 0, instantLangScore };
     }
 
     const atkMult = this.getWeaponAtkMultiplier();
@@ -1190,14 +1175,8 @@ export class CombatSystem {
       )
     );
 
-    // Stage 2: Breathless Chant charged release burst FX & Vine Energy (+5)
+    // Stage 2: Breathless Chant charged release burst FX
     if (isCharged) {
-      const gained = this.grantVineEnergy(VINE_ENERGY_REWARDS.chargeRelease, {
-        x: this.player.x,
-        y: this.player.y - 30,
-        label: '蓄力！',
-      });
-      vineEnergyGained += gained;
       this.callbacks.onRequestHitStop(ENGINE_CONSTANTS.CHARGE_BURST_HITSTOP_SEC);
       this.callbacks.onRequestShake(ENGINE_CONSTANTS.CHARGE_BURST_SHAKE_PX, 0.34);
       this.fx.triggerChargeBurstRing(this.player.x, this.player.y, chargeSec);
@@ -1263,10 +1242,10 @@ export class CombatSystem {
     this.callbacks.onUtteranceProcessed?.({
       density,
       utterance,
-      vineEnergyGained,
+      instantLangScore,
     });
 
-    return { density, brokenCount: brokenMonsters.length, vineEnergyGained };
+    return { density, brokenCount: brokenMonsters.length, instantLangScore };
   }
 
   private fireQueuedWordShot(
@@ -1526,7 +1505,6 @@ export class CombatSystem {
 
     if (primaryHit) {
       if (isWordBullet) {
-        this.grantVineEnergy(VINE_ENERGY_REWARDS.wordBulletHit);
         this.callbacks.onWordBulletHit?.();
       }
       this.applyMonsterHit(
@@ -1671,31 +1649,33 @@ export class CombatSystem {
         continue;
       }
 
-      // Remove monsters after their 60ms squash-pop death -> burst particles & drop coins!
+      // Remove monsters after their 60ms squash-pop death -> burst particles, score & drop coins!
       if (m.dead) {
         m.clearBubble();
         this.kills += 1;
-        this.callbacks.onMonsterKilled?.(m);
+        const scoreGained = this.scoreSystem.recordKill(m.kind, {
+          isElite: Boolean(m.config.isElite || m.isTopicElite),
+          isBoss: Boolean(m.config.isBoss),
+          stageMult: this.getStageScoreMult(),
+        });
+        this.callbacks.onMonsterKilled?.(m, scoreGained);
 
         if (m.config.isBoss) {
           this.callbacks.onBossDefeated?.(m);
         } else if (m.isTopicElite) {
-          const eliteRes = this.vineSystem.recordEliteDefeated();
           this.callbacks.onTopicEliteDefeated?.(m);
-          this.callbacks.onVineProgressChanged?.({
-            progress: this.vineSystem.getProgress(),
-            justFilled: eliteRes.justFilled,
-            crossedHalfway: false,
-          });
-        } else {
-          const energyAmt = m.config.isElite
-            ? VINE_ENERGY_REWARDS.killElite
-            : VINE_ENERGY_REWARDS.killNormal;
-          this.grantVineEnergy(
-            energyAmt,
-            m.config.isElite
-              ? { x: m.x, y: m.y - m.config.size - 8, label: '精英！' }
-              : undefined
+          this.fx.spawnEnergyFloat(
+            m.x,
+            m.y - m.config.size - 8,
+            scoreGained,
+            '论点破除！'
+          );
+        } else if (m.config.isElite) {
+          this.fx.spawnEnergyFloat(
+            m.x,
+            m.y - m.config.size - 8,
+            scoreGained,
+            '精英击破！'
           );
         }
 
@@ -1888,7 +1868,6 @@ export class CombatSystem {
           const dist = Math.hypot(m.x - wb.x, m.getCenterY() - wb.y);
           if (dist <= wb.hitRadius + m.config.size * 0.42) {
             if (wb.registerHit(m.id)) {
-              this.grantVineEnergy(VINE_ENERGY_REWARDS.wordBulletHit);
               this.callbacks.onWordBulletHit?.();
               const wordForThisHit = !wb.wordPopped ? wb.impactWord : undefined;
               wb.wordPopped = true;

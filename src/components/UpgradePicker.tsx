@@ -17,7 +17,7 @@ export default function UpgradePicker({ engineRef }: UpgradePickerProps) {
 
   if (
     runSetupOpen ||
-    snapshot.runPhase !== 'UPGRADE_PICK' ||
+    snapshot.runPhase !== 'SHOP_OPEN' ||
     snapshot.upgradeChoices.length === 0
   ) {
     return null;
@@ -141,8 +141,11 @@ export default function UpgradePicker({ engineRef }: UpgradePickerProps) {
             className="pixel-art shrink-0"
           />
           <span>
-            当前为选卡暂停状态 · 语音直选已开启（到达第 {snapshot.floor} 层 ·{' '}
-            {snapshot.altitudeMeters}m）
+            ★ LEVEL UP! Lv.{snapshot.heroLevel} · 语音直选已开启（
+            {snapshot.mode === 'topic'
+              ? `第 ${snapshot.floor} 层`
+              : `Wave ${snapshot.wave}`}{' '}
+            · 总分 {snapshot.score.toLocaleString()}）
           </span>
         </div>
       </div>

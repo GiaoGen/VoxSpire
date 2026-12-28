@@ -21,7 +21,6 @@ export interface UpgradeModifiers {
   inspirationRechargeMult: number;
   breakVulnMult: number;
   breakHealHp: number;
-  vineEnergyMult: number;
 }
 
 const RICOCHET_CHANCE_BY_STACK = [0, 0.3, 0.55, 0.8] as const;
@@ -133,10 +132,10 @@ export class UpgradeSystem {
     const shield = Math.min(3, this.getStacks('speech_shield_plus'));
     const inspiration = Math.min(3, this.getStacks('inspiration_spring'));
     const breakMaster = Math.min(3, this.getStacks('break_master'));
-    const vineAffinity = Math.min(3, this.getStacks('vine_affinity'));
 
     return {
-      chargeUnlocked: this.chargeUnlockedOverride || breathless > 0,
+      // V1.1 §4.2: Breathless Chant (Space charge) is unlocked by default from second 0!
+      chargeUnlocked: true || this.chargeUnlockedOverride || breathless > 0,
       ricochetChance: RICOCHET_CHANCE_BY_STACK[echo],
       chargeMaxSec: ENGINE_CONSTANTS.CHARGE_MAX_SEC + 4 * longWinded,
       chargeBonusAdd: 0.5 * longWinded,
@@ -149,27 +148,19 @@ export class UpgradeSystem {
       inspirationRechargeMult: 1 + 0.4 * inspiration,
       breakVulnMult: BREAK_VULN_BY_STACK[breakMaster],
       breakHealHp: breakMaster > 0 ? 5 * breakMaster : 0,
-      vineEnergyMult: 1 + 0.2 * vineAffinity,
     };
   }
 
   rollChoices(): UpgradeChoiceSnapshot[] {
+    // V1.1: breathless_chant is unlocked by default, so skip it from random shop/upgrade picks
     const eligible = UPGRADE_DEFS.filter(
-      (def) => this.getStacks(def.id) < def.maxStacks
+      (def) =>
+        def.id !== 'breathless_chant' &&
+        this.getStacks(def.id) < def.maxStacks
     );
 
     const chosen: UpgradeDef[] = [];
-    const mustIncludeBreathless =
-      !this.hasPickedOnce && this.getStacks('breathless_chant') === 0;
-
-    let pool = eligible;
-    if (mustIncludeBreathless) {
-      const chant = UPGRADE_MAP.breathless_chant;
-      chosen.push(chant);
-      pool = eligible.filter((def) => def.id !== 'breathless_chant');
-    }
-
-    const shuffled = [...pool];
+    const shuffled = [...eligible];
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = Math.floor(this.rng() * (i + 1));
       const tmp = shuffled[i];
