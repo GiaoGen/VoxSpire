@@ -6,6 +6,7 @@ import type {
 } from '@/voice/types';
 
 export type HeroId = 'acorn_knight' | 'firefly_weaver' | 'feather_ranger';
+export type CameraMotionMode = 'standard' | 'gentle' | 'off';
 export type WeaponTier = 1 | 3 | 5;
 export type WeaponRarity = 'common' | 'rare' | 'epic' | 'legendary';
 export type WeaponId =
@@ -555,6 +556,7 @@ export interface GameEngineHandle {
   setChargeUnlocked(unlocked: boolean): void;
   setBgmMuted(muted: boolean): void;
   setVolumes(bgmVolume: number, sfxVolume: number): void;
+  setCameraMotion(mode: CameraMotionMode): void;
   setAutoCastCards(enabled: boolean): void;
   castCardSlot(index: number): void;
   dismissSttNotice(): void;

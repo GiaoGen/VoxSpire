@@ -9,6 +9,7 @@ import {
   type ViewportMetrics,
 } from '@/game/core/Viewport';
 import type {
+  CameraMotionMode,
   EngineSnapshot,
   GameEngineHandle,
   RunResultPayload,
@@ -37,6 +38,7 @@ export interface BattleCanvasProps {
   weaponLevel?: number;
   bgmVolume?: number;
   sfxVolume?: number;
+  cameraMotion?: CameraMotionMode;
   autoCastCards?: boolean;
   onRunComplete?: (result: RunResultPayload) => void;
   onTutorialComplete?: () => void;
@@ -63,6 +65,7 @@ export default function BattleCanvas({
   weaponLevel,
   bgmVolume,
   sfxVolume,
+  cameraMotion,
   autoCastCards,
   onRunComplete,
   onTutorialComplete,
@@ -76,6 +79,7 @@ export default function BattleCanvas({
   const runSetupOpen = useGameStore((s) => s.runSetupOpen);
   const gameStoreByok = useGameStore((s) => s.byok);
   const metaByok = useMetaStore((s) => s.settings.byok);
+  const metaCameraMotion = useMetaStore((s) => s.settings.cameraMotion);
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -89,6 +93,7 @@ export default function BattleCanvas({
     weaponLevel,
     bgmVolume,
     sfxVolume,
+    cameraMotion,
     autoCastCards,
   });
 
@@ -202,6 +207,8 @@ export default function BattleCanvas({
             rendererPreference,
             bgmVolume: resolvedBgmVolume,
             sfxVolume: resolvedSfxVolume,
+            cameraMotion:
+              bootCfg.cameraMotion ?? metaState.settings.cameraMotion,
             autoCastCards: resolvedAutoCast,
             isTutorial: bootCfg.isTutorial,
             initialRunOpts: bootCfg.initialRunOpts,
@@ -281,6 +288,11 @@ export default function BattleCanvas({
     if (autoCastCards === undefined) return;
     engineRef.current?.setAutoCastCards(autoCastCards);
   }, [autoCastCards]);
+
+  // Live-sync camera motion intensity from SettingsModal
+  useEffect(() => {
+    engineRef.current?.setCameraMotion(cameraMotion ?? metaCameraMotion);
+  }, [cameraMotion, metaCameraMotion]);
 
   // Live-sync BYOK config from SettingsModal (useMetaStore)
   useEffect(() => {

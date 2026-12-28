@@ -83,6 +83,8 @@ interface AmbientStar {
  */
 export class LayerStage {
   readonly root: Container;
+  readonly worldRoot: Container;
+  readonly screenRoot: Container;
   readonly groundLayer: Container;
   readonly entityLayer: Container;
   readonly fxLayer: Container;
@@ -110,6 +112,8 @@ export class LayerStage {
     this._config = config;
 
     this.root = new Container();
+    this.worldRoot = new Container();
+    this.screenRoot = new Container();
     this.groundLayer = new Container();
     this.entityLayer = new Container();
     this.entityLayer.sortableChildren = true;
@@ -118,13 +122,14 @@ export class LayerStage {
     this.debugLayer = new Container();
     this.debugLayer.visible = false;
 
-    this.root.addChild(
+    this.worldRoot.addChild(
       this.groundLayer,
       this.entityLayer,
       this.fxLayer,
-      this.overlayLayer,
       this.debugLayer
     );
+    this.screenRoot.addChild(this.overlayLayer);
+    this.root.addChild(this.worldRoot, this.screenRoot);
 
     // 1. Background sprite (640x360)
     this.bgSprite = new Sprite(assets.get(config.bgTextureKey));
@@ -172,6 +177,12 @@ export class LayerStage {
 
   isDebugPolygonVisible(): boolean {
     return this.debugVisible;
+  }
+
+  /** V1.1-P5: Applies CameraSystem scale + clamped integer offset strictly to worldRoot */
+  applyCameraTransform(zoom: number, offsetX: number, offsetY: number): void {
+    this.worldRoot.scale.set(zoom, zoom);
+    this.worldRoot.position.set(Math.round(offsetX), Math.round(offsetY));
   }
 
   update(dt: number, elapsedSec: number): void {

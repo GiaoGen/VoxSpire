@@ -29,6 +29,7 @@ import { ENGINE_CONSTANTS } from '@/game/core/constants';
 import { GameEventBus } from '@/game/core/events';
 import { PixelGlyphCache } from '@/game/core/PixelGlyphCache';
 import type {
+  CameraMotionMode,
   EngineSnapshot,
   FocusState,
   GameEngineHandle,
@@ -50,6 +51,7 @@ import { LayerStage } from '@/game/map/LayerStage';
 import { AiQueueSystem } from '@/game/systems/AiQueueSystem';
 import { AutoMoveSystem } from '@/game/systems/AutoMoveSystem';
 import { BubbleLayer } from '@/game/systems/BubbleLayer';
+import { CameraSystem } from '@/game/systems/CameraSystem';
 import {
   clampWeaponLevel,
   CombatSystem,
@@ -86,6 +88,7 @@ export interface GameEngineInitOptions {
   rendererPreference?: 'webgl' | 'canvas';
   bgmVolume?: number;
   sfxVolume?: number;
+  cameraMotion?: CameraMotionMode;
   autoCastCards?: boolean;
   isTutorial?: boolean;
   initialRunOpts?: RunStartOptions;
@@ -178,6 +181,7 @@ export class GameEngine implements GameEngineHandle {
   private readonly runDirector = new RunDirector();
   private readonly scoreSystem = new ScoreSystem();
   private readonly shopSystem = new ShopSystem();
+  private readonly camera = new CameraSystem();
   private readonly upgradeSystem = new UpgradeSystem();
   private readonly tutorial = new TutorialDirector();
   private heroLevel = 1;
@@ -253,10 +257,6 @@ export class GameEngine implements GameEngineHandle {
 
   private bgmMuted = false;
 
-  private shakeTimer = 0;
-  private shakePower = 0;
-  private shakeSeed = 0;
-
   private snapshotTimer = 0;
   private lastSubtitle = '';
   private wowBannerText: string | null = null;
@@ -309,6 +309,9 @@ export class GameEngine implements GameEngineHandle {
       initialOpts?.sfxVolume !== undefined
         ? Math.max(0, Math.min(1, initialOpts.sfxVolume))
         : 1.0;
+    if (initialOpts?.cameraMotion) {
+      this.camera.setMotionMode(initialOpts.cameraMotion);
+    }
     this.initialAutoCastCards = Boolean(initialOpts?.autoCastCards);
     this.initialIsTutorial = Boolean(initialOpts?.isTutorial);
     this.initialRunOpts = initialOpts?.initialRunOpts;
@@ -395,8 +398,11 @@ export class GameEngine implements GameEngineHandle {
 
     const stage = new LayerStage(assets, initialLayer);
     const lighting = new LightingSystem(initialLayer);
-    const overlayIdx = stage.root.getChildIndex(stage.overlayLayer);
-    stage.root.addChildAt(lighting.container, Math.max(0, overlayIdx));
+    // V1.1-P5: Mount world lighting inside worldRoot (scales with CameraSystem)
+    // and screen vignettes/flashes inside screenRoot (1:1 screen space, never scaled).
+    const debugIdx = stage.worldRoot.getChildIndex(stage.debugLayer);
+    stage.worldRoot.addChildAt(lighting.worldContainer, Math.max(0, debugIdx));
+    stage.screenRoot.addChildAt(lighting.screenContainer, 0);
     app.stage.addChild(stage.root);
 
     this.stage = stage;
@@ -418,8 +424,12 @@ export class GameEngine implements GameEngineHandle {
     const targeting = new TargetingSystem();
     const spawner = new SpawnSystem(assets, initialLayer, 1);
 
-    // Mount BubbleLayer onto overlayLayer BEFORE FxSystem's wowOverlayRoot
+    // Mount BubbleLayer onto screenRoot overlayLayer BEFORE FxSystem's wowOverlayRoot
     const bubbleLayer = new BubbleLayer(assets, this.glyphs);
+    bubbleLayer.setCameraProjector(
+      (wx, wy) => this.camera.worldToScreen(wx, wy),
+      () => this.camera.zoom
+    );
     stage.overlayLayer.addChild(bubbleLayer.container);
 
     const wowSystem = new WowSystem();
@@ -455,10 +465,7 @@ export class GameEngine implements GameEngineHandle {
           this.hitStopTimer = Math.max(this.hitStopTimer, sec);
         },
         onRequestShake: (power, durationSec) => {
-          if (power >= this.shakePower || this.shakeTimer <= 0) {
-            this.shakePower = power;
-            this.shakeTimer = Math.max(this.shakeTimer, durationSec);
-          }
+          this.camera.addShake(power, durationSec);
         },
         onHeroDied: () => {
           if (this.tutorial.isActive()) {
@@ -488,6 +495,15 @@ export class GameEngine implements GameEngineHandle {
           this.pushSnapshotNow();
         },
         onDefenseBreak: () => {
+          if (this.player) {
+            this.camera.triggerHighlightPulse({
+              focusX: this.player.x,
+              focusY: this.player.y - 14,
+              zoom: 1.22,
+              holdSec: 0.9,
+              priority: 'major',
+            });
+          }
           if (this.tutorial.isActive()) {
             const adv = this.tutorial.onDefenseBreak();
             if (adv.stepAdvanced) {
@@ -938,7 +954,7 @@ export class GameEngine implements GameEngineHandle {
           getFallbackTopicPrep(this.runDirector.topicId, this.locale)
         ).bossQuestions;
 
-    this.spawner.spawnBoss(
+    const spawnedBoss = this.spawner.spawnBoss(
       {
         isGuardian,
         elapsedSec: this.elapsedSec,
@@ -972,6 +988,14 @@ export class GameEngine implements GameEngineHandle {
       this.monsters,
       (m) => this.onMonsterSpawned(m)
     );
+    this.camera.triggerHighlightPulse({
+      focusX: spawnedBoss.x,
+      focusY: spawnedBoss.y - 24,
+      zoom: 1.26,
+      holdSec: 1.2,
+      priority: 'major',
+    });
+    this.audio?.playZoomWhoosh(true);
   }
 
   private buildAiHeaders(): Record<string, string> {
@@ -1217,6 +1241,13 @@ export class GameEngine implements GameEngineHandle {
       heroX: this.player.x,
       heroY: this.player.y,
     });
+    this.camera.triggerHighlightPulse({
+      focusX: this.player.x,
+      focusY: this.player.y - 14,
+      zoom: 1.28,
+      holdSec: 1.15,
+      priority: 'major',
+    });
 
     if (granted.autoCastCard) {
       this.combat.executeUltimateCard(granted.autoCastCard, this.monsters);
@@ -1456,6 +1487,10 @@ export class GameEngine implements GameEngineHandle {
     this.bgm?.setFocusLowpass(false);
     this.audio?.setFocusLowpass(false);
     this.player?.setCharging(false, 0);
+    if (this.player) {
+      this.camera.setSpaceCharge(false, 0, this.player.x, this.player.y);
+      this.audio?.playZoomWhoosh(false);
+    }
 
     if (prevState === 'FOCUS_CHARGING') {
       void this.activeVoice?.flushCharge();
@@ -1549,7 +1584,7 @@ export class GameEngine implements GameEngineHandle {
       phase === 'VICTORY'
     ) {
       this.timeScale = 0;
-      this.stage.root.position.set(0, 0);
+      this.stage.applyCameraTransform(1, 0, 0);
       this.lighting.setFinalCountdownPulse(false, 0);
       this.scoreSystem.update(0, rawDt);
       this.telemetry.recordFrame(rawDt, 0);
@@ -1564,7 +1599,7 @@ export class GameEngine implements GameEngineHandle {
     // 2. 2.0s Hero Portrait Cut-in Stage Transition phase (Topic Mode)
     if (phase === 'PORTRAIT_TRANSITION') {
       this.timeScale = 0;
-      this.stage.root.position.set(0, 0);
+      this.stage.applyCameraTransform(1, 0, 0);
       this.scoreSystem.update(0, rawDt);
 
       const dirRes = this.runDirector.update(
@@ -1607,6 +1642,7 @@ export class GameEngine implements GameEngineHandle {
           const progress =
             this.chargeElapsedSec / Math.max(1, mods.chargeMaxSec);
           this.player.setCharging(true, progress);
+          this.camera.setSpaceCharge(true, progress, this.player.x, this.player.y);
 
           this.chargeParticleTimer += rawDt;
           const moteInterval = Math.max(0.035, 0.085 - progress * 0.045);
@@ -1688,23 +1724,13 @@ export class GameEngine implements GameEngineHandle {
       this.elapsedSec += effectiveDt;
     }
 
-    // Camera shake (runs on rawDt so punch feels snappy during hit-stop)
-    if (this.shakeTimer > 0) {
-      this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
-      this.shakeSeed += rawDt * 95;
-      const decay = Math.min(1, this.shakeTimer / 0.14);
-      const sx = Math.round(
-        Math.sin(this.shakeSeed * 1.1) * this.shakePower * decay
-      );
-      const sy = Math.round(
-        Math.cos(this.shakeSeed * 1.37) * this.shakePower * 0.75 * decay
-      );
-      this.stage.root.position.set(sx, sy);
-      if (this.shakeTimer <= 0) {
-        this.shakePower = 0;
-        this.stage.root.position.set(0, 0);
-      }
-    }
+    // V1.1-P5 Cinematic Dynamic Camera System (driven by rawDt so zooms stay silky during slow-mo/hit-stop)
+    const cam = this.camera.update(
+      rawDt,
+      { x: this.player.x, y: this.player.y },
+      { allowAmbientPulse: phase === 'COMBAT' && !this.player.dead }
+    );
+    this.stage.applyCameraTransform(cam.zoom, cam.offsetX, cam.offsetY);
 
     // 4. Update ScoreSystem timers & advance V1.1 RunDirector state machine
     this.scoreSystem.update(effectiveDt, rawDt);
@@ -1721,8 +1747,7 @@ export class GameEngine implements GameEngineHandle {
         }
       }
       this.audio?.playDebuffWave();
-      this.shakePower = Math.max(this.shakePower, 2.5);
-      this.shakeTimer = Math.max(this.shakeTimer, 0.22);
+      this.camera.addShake(2.5, 0.22);
       this.pushSnapshotNow();
     }
     if (dirRes.phaseChanged) {
@@ -2011,7 +2036,7 @@ export class GameEngine implements GameEngineHandle {
     // 1. 2.0s Hero Portrait cut-in completion after Step 6 Logic Meteor
     if (this.tutorialFinishing) {
       this.timeScale = 0;
-      this.stage.root.position.set(0, 0);
+      this.stage.applyCameraTransform(1, 0, 0);
       this.tutorialFinishTimer -= rawDt;
       if (this.tutorialFinishTimer <= 0) {
         this.tutorialFinishing = false;
@@ -2084,22 +2109,11 @@ export class GameEngine implements GameEngineHandle {
     this.animTimeSec += effectiveDt;
     this.elapsedSec += effectiveDt;
 
-    if (this.shakeTimer > 0) {
-      this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
-      this.shakeSeed += rawDt * 95;
-      const decay = Math.min(1, this.shakeTimer / 0.14);
-      const sx = Math.round(
-        Math.sin(this.shakeSeed * 1.1) * this.shakePower * decay
-      );
-      const sy = Math.round(
-        Math.cos(this.shakeSeed * 1.37) * this.shakePower * 0.75 * decay
-      );
-      this.stage.root.position.set(sx, sy);
-      if (this.shakeTimer <= 0) {
-        this.shakePower = 0;
-        this.stage.root.position.set(0, 0);
-      }
-    }
+    const tutCam = this.camera.update(rawDt, {
+      x: this.player.x,
+      y: this.player.y,
+    });
+    this.stage.applyCameraTransform(tutCam.zoom, tutCam.offsetX, tutCam.offsetY);
 
     // 4. Keep tutorial training targets populated & vine synced
     let aliveParrots = 0;
@@ -2461,9 +2475,8 @@ export class GameEngine implements GameEngineHandle {
     this.hitStopTimer = 0;
     this.deathSlowMoTimer = 0;
     this.timeScale = 1.0;
-    this.shakeTimer = 0;
-    this.shakePower = 0;
-    this.stage.root.position.set(0, 0);
+    this.camera.reset();
+    this.stage.applyCameraTransform(1, 0, 0);
     this.silenceTimerSec = 0;
     this.activeSpark = null;
     this.lastSubtitle = '';
@@ -2608,9 +2621,8 @@ export class GameEngine implements GameEngineHandle {
     this.hitStopTimer = 0;
     this.deathSlowMoTimer = 0;
     this.timeScale = 1.0;
-    this.shakeTimer = 0;
-    this.shakePower = 0;
-    this.stage.root.position.set(0, 0);
+    this.camera.reset();
+    this.stage.applyCameraTransform(1, 0, 0);
     this.silenceTimerSec = 0;
     this.activeSpark = null;
     this.lastSubtitle = '';
@@ -2635,6 +2647,16 @@ export class GameEngine implements GameEngineHandle {
 
     this.bgm?.switchTrack(BGM_BATTLE_URL);
     this.enterFloor(startFloor, { resetPlayerHp: true });
+    if (this.player) {
+      this.camera.triggerRunIntro(this.player.x, this.player.y);
+      const introCam = this.camera.getTransform();
+      this.stage.applyCameraTransform(
+        introCam.zoom,
+        introCam.offsetX,
+        introCam.offsetY
+      );
+      this.audio?.playZoomWhoosh(true);
+    }
     this.pushSnapshotNow();
   }
 
@@ -2798,6 +2820,15 @@ export class GameEngine implements GameEngineHandle {
     this.audio?.unlock();
     this.shopSystem.closeShop();
     this.runDirector.completeShopClose();
+    if (this.player && this.heroLevel > 1 && this.heroLevel % 5 === 0) {
+      this.camera.triggerHighlightPulse({
+        focusX: this.player.x,
+        focusY: this.player.y - 14,
+        zoom: 1.24,
+        holdSec: 1.0,
+        priority: 'major',
+      });
+    }
     this.activeVoice?.setMode('active');
     this.pushSnapshotNow();
   }
@@ -3124,6 +3155,8 @@ export class GameEngine implements GameEngineHandle {
       this.lighting?.setFocusSlowMo(true);
       this.bgm?.setFocusLowpass(true);
       this.audio?.setFocusLowpass(true);
+      this.camera.setSpaceCharge(true, 0, this.player.x, this.player.y);
+      this.audio?.playZoomWhoosh(true);
       this.pushSnapshotNow();
     } else {
       if (
@@ -3160,6 +3193,12 @@ export class GameEngine implements GameEngineHandle {
     );
     this.bgm?.setVolume(this.bgmVolume);
     this.audio?.setVolume(this.sfxVolume);
+  }
+
+  setCameraMotion(mode: CameraMotionMode): void {
+    this.camera.setMotionMode(mode);
+    const t = this.camera.getTransform();
+    this.stage?.applyCameraTransform(t.zoom, t.offsetX, t.offsetY);
   }
 
   getRunResultPayload(): RunResultPayload {

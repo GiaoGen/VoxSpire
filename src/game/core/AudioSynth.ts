@@ -1600,6 +1600,38 @@ export class AudioSynth {
     }
   }
 
+  /** V1.1-P5: Subtle cinematic camera zoom whoosh (push-in or snap-out) */
+  playZoomWhoosh(zoomIn: boolean): void {
+    if (!this.canTrigger('zoom_whoosh', 240)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      const now = ctx.currentTime;
+      this.playFilteredNoise(
+        ctx,
+        now,
+        0.18,
+        zoomIn ? 360 : 1400,
+        zoomIn ? 1400 : 320,
+        0.09,
+        'bandpass',
+        2.2
+      );
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: zoomIn ? 220 : 420,
+        endFreq: zoomIn ? 380 : 180,
+        startTime: now,
+        duration: 0.16,
+        peakGain: 0.06,
+        attack: 0.02,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
   private playFilteredNoise(
     ctx: AudioContext,
     startTime: number,

@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import type { HeroId, RunResultPayload, WeaponTier } from '@/game/core/types';
+import type {
+  CameraMotionMode,
+  HeroId,
+  RunResultPayload,
+  WeaponTier,
+} from '@/game/core/types';
 import type { LocaleCode } from '@/locales/types';
 import type { ByokConfig } from '@/voice/types';
 
@@ -36,6 +41,7 @@ export interface MetaSettings {
   sfxVolume: number;
   autoCastCards: boolean;
   showDebugBar: boolean;
+  cameraMotion: CameraMotionMode;
   byok: ByokConfig;
 }
 
@@ -88,6 +94,7 @@ export function createDefaultMetaSettings(): MetaSettings {
     sfxVolume: 0.8,
     autoCastCards: false,
     showDebugBar: true,
+    cameraMotion: 'standard',
     byok: { ...DEFAULT_BYOK },
   };
 }
@@ -163,6 +170,11 @@ function sanitizeHeroId(value: unknown): HeroId {
 
 function sanitizeLocale(value: unknown): LocaleCode {
   return value === 'en-US' ? 'en-US' : 'zh-CN';
+}
+
+function sanitizeCameraMotion(value: unknown): CameraMotionMode {
+  if (value === 'gentle' || value === 'off') return value;
+  return 'standard';
 }
 
 function readLegacyByok(storage: Storage): ByokConfig | null {
@@ -292,6 +304,7 @@ function loadPersistedMeta(): PersistedMetaState {
           typeof rawSettings.showDebugBar === 'boolean'
             ? rawSettings.showDebugBar
             : defaults.settings.showDebugBar,
+        cameraMotion: sanitizeCameraMotion(rawSettings.cameraMotion),
         byok: sanitizedByok,
       },
     };
@@ -427,6 +440,10 @@ export const useMetaStore = create<MetaStoreState>((set, get) => ({
           typeof partial.showDebugBar === 'boolean'
             ? partial.showDebugBar
             : cur.showDebugBar,
+        cameraMotion:
+          partial.cameraMotion !== undefined
+            ? sanitizeCameraMotion(partial.cameraMotion)
+            : cur.cameraMotion,
         byok: nextByok,
       };
 

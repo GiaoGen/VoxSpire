@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import React, { useEffect, useState } from 'react';
+import type { CameraMotionMode } from '@/game/core/types';
 import { DEFAULT_BYOK_CONFIG, useGameStore } from '@/store/useGameStore';
 import { useMetaStore } from '@/store/useMetaStore';
 
@@ -50,6 +51,9 @@ function SettingsModalDialog({
     () => settings.autoCastCards
   );
   const [showDebugBar, setShowDebugBar] = useState(() => settings.showDebugBar);
+  const [cameraMotion, setCameraMotion] = useState<CameraMotionMode>(
+    () => settings.cameraMotion ?? 'standard'
+  );
 
   const [apiKey, setApiKey] = useState(() => settings.byok.apiKey ?? '');
   const [showKey, setShowKey] = useState(false);
@@ -106,6 +110,7 @@ function SettingsModalDialog({
       sfxVolume: Math.max(0, Math.min(1, sfxPercent / 100)),
       autoCastCards,
       showDebugBar,
+      cameraMotion,
       byok: nextByok,
     });
 
@@ -141,6 +146,7 @@ function SettingsModalDialog({
     setSfxPercent(Math.round(fresh.sfxVolume * 100));
     setAutoCastCards(fresh.autoCastCards);
     setShowDebugBar(fresh.showDebugBar);
+    setCameraMotion(fresh.cameraMotion);
     setApiKey(fresh.byok.apiKey);
     setBaseUrl(fresh.byok.baseUrl || DEFAULT_BYOK_CONFIG.baseUrl);
     setSttModel(fresh.byok.sttModel || DEFAULT_BYOK_CONFIG.sttModel);
@@ -308,6 +314,46 @@ function SettingsModalDialog({
                   {showDebugBar ? '开 ON' : '关 OFF'}
                 </span>
               </button>
+            </div>
+
+            {/* V1.1-P5 Camera Motion Accessibility Selector */}
+            <div className="mt-1 flex flex-col gap-1.5 border-2 border-[#5A3D30] bg-[#1F2A22] px-3 py-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[#F4E6CC]">镜头动态推拉 · CAMERA MOTION</span>
+                <span className="font-pixel-8 text-[9px] text-[#9BE0D8]">
+                  防晕无障碍选项
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'standard', label: '标准 (1.42×)', desc: '电影感推拉' },
+                    { id: 'gentle', label: '柔和 (1.18×)', desc: '轻量微缩放' },
+                    { id: 'off', label: '关闭 (1.0×)', desc: '锁定全景' },
+                  ] as const
+                ).map((opt) => {
+                  const active = cameraMotion === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCameraMotion(opt.id)}
+                      className={`cursor-pointer border-2 px-2 py-1.5 text-center transition-none ${
+                        active
+                          ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
+                          : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#86AE4C]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold leading-none">
+                        {opt.label}
+                      </div>
+                      <div className="mt-1 font-pixel-8 text-[9px] leading-none text-[#B8946A]">
+                        {opt.desc}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </section>
 

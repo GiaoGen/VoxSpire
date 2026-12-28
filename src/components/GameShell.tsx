@@ -231,6 +231,7 @@ export default function GameShell() {
           weaponLevel={tutorialHeroLevel}
           bgmVolume={settings.bgmVolume}
           sfxVolume={settings.sfxVolume}
+          cameraMotion={settings.cameraMotion}
           autoCastCards={settings.autoCastCards}
           onTutorialComplete={handleTutorialComplete}
           onReturnLobby={handleReturnLobby}
@@ -256,6 +257,7 @@ export default function GameShell() {
           weaponLevel={runWeaponLevel}
           bgmVolume={settings.bgmVolume}
           sfxVolume={settings.sfxVolume}
+          cameraMotion={settings.cameraMotion}
           autoCastCards={settings.autoCastCards}
           onRunComplete={handleRunComplete}
           onReturnLobby={handleReturnLobby}

@@ -208,6 +208,9 @@ export class BubbleLayer {
   private readonly active = new Map<string, ActiveBubbleView>();
   private readonly shatteredChars: ShatteredChar[] = [];
   private readonly shatterSparks: ShatterSpark[] = [];
+  private projectToScreen: (wx: number, wy: number) => { x: number; y: number } =
+    (wx, wy) => ({ x: wx, y: wy });
+  private getCameraZoom: () => number = () => 1;
 
   constructor(assets: AssetLoader, glyphs: PixelGlyphCache) {
     void assets;
@@ -221,6 +224,15 @@ export class BubbleLayer {
     this.container.addChild(this.bubbleRoot);
     this.container.addChild(this.shatterParticleGfx);
     this.container.addChild(this.shatterRoot);
+  }
+
+  /** V1.1-P5: Projects monster world coordinates into 1:1 screen space under camera zoom */
+  setCameraProjector(
+    projectFn: (wx: number, wy: number) => { x: number; y: number },
+    getZoomFn: () => number
+  ): void {
+    this.projectToScreen = projectFn;
+    this.getCameraZoom = getZoomFn;
   }
 
   sync(entries: Array<BubbleSyncEntry>, dt: number): void {
@@ -257,19 +269,22 @@ export class BubbleLayer {
       }
     }
 
-    // 2. Compute desired screen boxes & run lightweight anti-overlap pass
+    // 2. Compute desired screen boxes (projected via CameraSystem.worldToScreen) & run lightweight anti-overlap pass
     const boxes: BoxRect[] = [];
-    const entryById = new Map<string, BubbleSyncEntry>();
+    const screenAnchorById = new Map<string, { x: number; y: number }>();
+    const zoom = Math.max(1, this.getCameraZoom());
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
-      entryById.set(entry.monsterId, entry);
+      const screenPos = this.projectToScreen(entry.x, entry.y);
+      screenAnchorById.set(entry.monsterId, screenPos);
       const view = this.active.get(entry.monsterId);
       if (!view) continue;
 
       const tailHeight = 5;
-      const desiredLeft = entry.x - view.width / 2;
+      const scaledMonsterH = entry.monsterHeight * zoom;
+      const desiredLeft = screenPos.x - view.width / 2;
       const desiredTop =
-        entry.y - entry.monsterHeight - view.height - tailHeight - 8;
+        screenPos.y - scaledMonsterH - view.height - tailHeight - 8;
 
       boxes.push({
         monsterId: entry.monsterId,
@@ -287,13 +302,13 @@ export class BubbleLayer {
     for (let i = 0; i < boxes.length; i++) {
       const box = boxes[i];
       const view = this.active.get(box.monsterId);
-      const entry = entryById.get(box.monsterId);
-      if (!view || !entry) continue;
+      const screenAnchor = screenAnchorById.get(box.monsterId);
+      if (!view || !screenAnchor) continue;
 
       view.age += safeDt;
       view.targetX = box.left;
       view.targetY = box.top;
-      view.anchorX = entry.x;
+      view.anchorX = screenAnchor.x;
 
       if (!view.initialized) {
         view.x = box.left;
@@ -320,8 +335,8 @@ export class BubbleLayer {
       view.root.position.set(drawX, drawY);
       view.root.scale.set(scale, scale);
 
-      // Keep downward pixel tail pointing toward monster X within bubble bounds
-      const relTailX = entry.x - view.x;
+      // Keep downward pixel tail pointing toward projected monster X within bubble bounds
+      const relTailX = screenAnchor.x - view.x;
       const clampedTailX = Math.max(
         8,
         Math.min(view.width - 8, relTailX)
@@ -342,8 +357,9 @@ export class BubbleLayer {
     originY: number,
     text: string
   ): void {
-    let centerX = originX;
-    let centerY = originY - 26;
+    const projectedOrigin = this.projectToScreen(originX, originY);
+    let centerX = projectedOrigin.x;
+    let centerY = projectedOrigin.y - 26;
     let spanWidth = 64;
 
     const existing = this.active.get(monsterId);

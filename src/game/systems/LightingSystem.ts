@@ -48,7 +48,12 @@ const CLOUD_MIST_BRIGHT_RGB = hexToRgb('#E4F6FA');
  * pressure, Free-mode final 30s countdown pulse, Space focus vignette, hurt vignette, and Wow/Frost flashes.
  */
 export class LightingSystem {
-  readonly container: Container;
+  readonly worldContainer: Container;
+  readonly screenContainer: Container;
+
+  get container(): Container {
+    return this.worldContainer;
+  }
 
   private config: LayerConfig;
   private overlayRgb: [number, number, number];
@@ -87,13 +92,14 @@ export class LightingSystem {
   constructor(config: LayerConfig) {
     this.config = config;
     this.overlayRgb = hexToRgb(config.overlayHex);
-    this.container = new Container();
+    this.worldContainer = new Container();
+    this.screenContainer = new Container();
 
-    // 1. Warm canopy sunbeams + lantern glow layer
+    // 1. Warm canopy sunbeams + lantern glow layer (world space, scales with CameraSystem)
     this.ambientGlowLayer = new Graphics();
-    this.container.addChild(this.ambientGlowLayer);
+    this.worldContainer.addChild(this.ambientGlowLayer);
 
-    // 2. 320x180 offscreen pixel lightmap scaled 2x nearest to 640x360
+    // 2. 320x180 offscreen pixel lightmap scaled 2x nearest to 640x360 (world space)
     if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
       canvas.width = LIGHTMAP_W;
@@ -114,39 +120,39 @@ export class LightingSystem {
         sprite.position.set(0, 0);
         sprite.scale.set(2, 2);
         this.lightSprite = sprite;
-        this.container.addChild(sprite);
+        this.worldContainer.addChild(sprite);
       }
     }
 
-    // 3. Boss shield crimson-dusk pressure border (#6A2430 / #A8383E)
+    // 3. Boss shield crimson-dusk pressure border (#6A2430 / #A8383E) — fixed 1:1 screen space
     this.bossPressureLayer = new Graphics();
     this.bossPressureLayer.visible = false;
-    this.container.addChild(this.bossPressureLayer);
+    this.screenContainer.addChild(this.bossPressureLayer);
 
-    // 4. Free-mode final 30s countdown rhythmic crimson edge pulse
+    // 4. Free-mode final 30s countdown rhythmic crimson edge pulse — screen space
     this.countdownPulseLayer = new Graphics();
     this.countdownPulseLayer.visible = false;
-    this.container.addChild(this.countdownPulseLayer);
+    this.screenContainer.addChild(this.countdownPulseLayer);
 
-    // 5. Space Focus Slow-Mo cool-blue pixel vignette (#34506A)
+    // 5. Space Focus Slow-Mo cool-blue pixel vignette (#34506A) — screen space
     this.focusVignetteLayer = new Graphics();
     this.focusVignetteLayer.visible = false;
-    this.container.addChild(this.focusVignetteLayer);
+    this.screenContainer.addChild(this.focusVignetteLayer);
 
-    // 6. Hero hurt red edge vignette
+    // 6. Hero hurt red edge vignette — screen space
     this.redVignetteLayer = new Graphics();
     this.redVignetteLayer.visible = false;
-    this.container.addChild(this.redVignetteLayer);
+    this.screenContainer.addChild(this.redVignetteLayer);
 
-    // 7. Wow full-screen golden flash
+    // 7. Wow full-screen golden flash — screen space
     this.goldFlashLayer = new Graphics();
     this.goldFlashLayer.visible = false;
-    this.container.addChild(this.goldFlashLayer);
+    this.screenContainer.addChild(this.goldFlashLayer);
 
-    // 8. Stage 3 Frost Dew Freeze full-screen icy flash
+    // 8. Stage 3 Frost Dew Freeze full-screen icy flash — screen space
     this.frostFlashLayer = new Graphics();
     this.frostFlashLayer.visible = false;
-    this.container.addChild(this.frostFlashLayer);
+    this.screenContainer.addChild(this.frostFlashLayer);
   }
 
   setLayerConfig(config: LayerConfig): void {
@@ -353,7 +359,8 @@ export class LightingSystem {
     if (this.lightTexture) {
       this.lightTexture.destroy(true);
     }
-    this.container.destroy({ children: true });
+    this.worldContainer.destroy({ children: true });
+    this.screenContainer.destroy({ children: true });
   }
 
   private renderLightmap(
