@@ -359,6 +359,11 @@ export class LightingSystem {
     if (this.lightTexture) {
       this.lightTexture.destroy(true);
     }
+    if (this.lightCanvas) {
+      // Release Safari per-page Canvas2D memory budget cleanly on teardown
+      this.lightCanvas.width = 0;
+      this.lightCanvas.height = 0;
+    }
     this.worldContainer.destroy({ children: true });
     this.screenContainer.destroy({ children: true });
   }

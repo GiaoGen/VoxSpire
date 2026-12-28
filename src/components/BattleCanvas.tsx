@@ -497,10 +497,14 @@ export default function BattleCanvas({
         {/* F3 Developer Telemetry Overlay (anchored inside viewport, below top-right buttons) */}
         {telemetryOpen && <TelemetryOverlay engineRef={engineRef} />}
 
-        {/* PixiJS Canvas Host */}
+        {/* PixiJS Canvas Host (explicit px dimensions prevent Safari box-content 0px height race) */}
         <div
           ref={canvasHostRef}
-          className="h-full w-full [&_canvas]:block [&_canvas]:h-full [&_canvas]:w-full [&_canvas]:[image-rendering:pixelated]"
+          className="absolute inset-0 h-full w-full [&_canvas]:block [&_canvas]:h-full [&_canvas]:w-full [&_canvas]:[image-rendering:pixelated]"
+          style={{
+            width: `${viewport.displayWidth}px`,
+            height: `${viewport.displayHeight}px`,
+          }}
         />
 
         {/* Loading Overlay */}

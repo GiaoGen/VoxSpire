@@ -331,22 +331,28 @@ export class GameEngine implements GameEngineHandle {
         width: ENGINE_CONSTANTS.LOGICAL_WIDTH,
         height: ENGINE_CONSTANTS.LOGICAL_HEIGHT,
         preference: this.rendererPreference,
+        autoStart: false,
         antialias: false,
         resolution: 1,
         roundPixels: true,
         preserveDrawingBuffer: true,
         powerPreference: 'high-performance',
         backgroundColor: '#141A16',
+        // Keep alpha: true on Canvas2D to bypass Safari WebKit's opaque
+        // ({ alpha: false }) backing-store blank paint bug on page refresh.
+        backgroundAlpha: 0,
       });
     } catch {
       await app.init({
         width: ENGINE_CONSTANTS.LOGICAL_WIDTH,
         height: ENGINE_CONSTANTS.LOGICAL_HEIGHT,
         preference: 'canvas',
+        autoStart: false,
         antialias: false,
         resolution: 1,
         roundPixels: true,
         backgroundColor: '#141A16',
+        backgroundAlpha: 0,
       });
     }
     this.rendererInfo = app.renderer.name || this.rendererPreference;
@@ -364,6 +370,7 @@ export class GameEngine implements GameEngineHandle {
     canvas.style.height = '100%';
     canvas.style.display = 'block';
     canvas.style.imageRendering = 'pixelated';
+    canvas.style.transform = 'translateZ(0)';
 
     // Ensure host container has no leftover canvases
     this.container.innerHTML = '';
@@ -648,7 +655,31 @@ export class GameEngine implements GameEngineHandle {
       });
     }
 
+    // Prime initial lighting & camera state and force first paint before ticker starts
+    if (this.player && this.lighting && this.stage) {
+      this.lighting.update(
+        0,
+        this.player.x,
+        this.player.y,
+        false,
+        0,
+        0,
+        0
+      );
+      const initCam = this.camera.update(0, {
+        x: this.player.x,
+        y: this.player.y,
+      });
+      this.stage.applyCameraTransform(
+        initCam.zoom,
+        initCam.offsetX,
+        initCam.offsetY
+      );
+    }
+
+    app.render();
     app.ticker.add(this.tick);
+    app.start();
   }
 
   private getEffectiveWowCooldownRemaining(): number {
@@ -3546,7 +3577,14 @@ export class GameEngine implements GameEngineHandle {
 
     if (this.app) {
       const canvas = this.app.canvas;
-      this.app.destroy(true, { children: true });
+      this.app.destroy(true, {
+        children: true,
+        texture: false,
+        textureSource: false,
+      });
+      // Release Safari per-page Canvas2D backing store cleanly
+      canvas.width = 0;
+      canvas.height = 0;
       if (canvas.parentElement === this.container) {
         this.container.removeChild(canvas);
       }

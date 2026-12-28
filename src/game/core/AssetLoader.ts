@@ -1,4 +1,4 @@
-import { Assets, Texture, TextureStyle } from 'pixi.js';
+import { ImageSource, Texture, TextureStyle, loadTextures } from 'pixi.js';
 
 /**
  * Complete Stage 1 formal PNG asset manifest (keys relative to `/assets/`, without `.png`).
@@ -202,13 +202,90 @@ export const STAGE1_ASSET_KEYS = [
 
 export type Stage1AssetKey = (typeof STAGE1_ASSET_KEYS)[number];
 
+/**
+ * Module-level decoded texture cache backed by main-thread HTMLImageElement.
+ * Bypasses PixiJS v8 WorkerManager + createImageBitmap, which intermittently
+ * causes blank/black CanvasRenderer frames on macOS/iOS Safari.
+ */
+const GLOBAL_TEXTURE_CACHE = new Map<string, Texture>();
+const GLOBAL_INFLIGHT_LOADS = new Map<string, Promise<Texture>>();
+const IMAGE_LOAD_CONCURRENCY = 20;
+
+function loadImageElement(url: string): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    let settled = false;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      const finalize = () => {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          resolve(img);
+        } else {
+          reject(new Error(`[AssetLoader] Image decoded with zero dimensions: ${url}`));
+        }
+      };
+      if (typeof img.decode === 'function') {
+        void img.decode().then(finalize, finalize);
+      } else {
+        finalize();
+      }
+    };
+
+    img.onload = finish;
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`[AssetLoader] Failed to load image: ${url}`));
+    };
+    img.src = url;
+    if (img.complete && img.naturalWidth > 0) {
+      finish();
+    }
+  });
+}
+
+function loadTextureViaImage(key: string): Promise<Texture> {
+  const cached = GLOBAL_TEXTURE_CACHE.get(key);
+  if (cached && cached.source && !cached.source.destroyed) {
+    return Promise.resolve(cached);
+  }
+  const inflight = GLOBAL_INFLIGHT_LOADS.get(key);
+  if (inflight) {
+    return inflight;
+  }
+
+  const url = `/assets/${key}.png`;
+  const promise = loadImageElement(url)
+    .then((img) => {
+      const source = new ImageSource({
+        resource: img,
+        scaleMode: 'nearest',
+        autoGenerateMipmaps: false,
+        alphaMode: 'premultiply-alpha-on-upload',
+      });
+      const texture = new Texture({ source });
+      GLOBAL_TEXTURE_CACHE.set(key, texture);
+      return texture;
+    })
+    .finally(() => {
+      GLOBAL_INFLIGHT_LOADS.delete(key);
+    });
+
+  GLOBAL_INFLIGHT_LOADS.set(key, promise);
+  return promise;
+}
+
 export class AssetLoader {
   private readonly textures = new Map<string, Texture>();
   private loadPromise: Promise<void> | null = null;
 
   /**
-   * Loads all Stage 1 formal PNG textures via PixiJS v8 `Assets.load`
-   * with strict nearest-neighbor pixel filtering enforced globally and per texture.
+   * Loads all formal PNG textures using main-thread HTMLImageElement + decode()
+   * in bounded batches with strict nearest-neighbor filtering.
    */
   async loadAll(): Promise<void> {
     if (this.loadPromise) {
@@ -216,25 +293,28 @@ export class AssetLoader {
     }
 
     TextureStyle.defaultOptions.scaleMode = 'nearest';
+    // Disable PixiJS v8 Worker + ImageBitmap texture parsing globally for Safari stability
+    if (loadTextures?.config) {
+      loadTextures.config.preferWorkers = false;
+      loadTextures.config.preferCreateImageBitmap = false;
+    }
 
     this.loadPromise = (async () => {
-      const results = await Promise.all(
-        STAGE1_ASSET_KEYS.map(async (key) => {
-          const url = `/assets/${key}.png`;
-          const texture = await Assets.load<Texture>(url);
-          if (texture?.source) {
-            texture.source.scaleMode = 'nearest';
-            texture.source.autoGenerateMipmaps = false;
-          }
-          return [key, texture] as const;
-        })
-      );
+      const keys = STAGE1_ASSET_KEYS;
+      let cursor = 0;
 
-      for (const [key, texture] of results) {
-        if (texture) {
+      const worker = async () => {
+        while (cursor < keys.length) {
+          const idx = cursor;
+          cursor += 1;
+          const key = keys[idx];
+          const texture = await loadTextureViaImage(key);
           this.textures.set(key, texture);
         }
-      }
+      };
+
+      const poolSize = Math.min(IMAGE_LOAD_CONCURRENCY, keys.length);
+      await Promise.all(Array.from({ length: poolSize }, () => worker()));
     })();
 
     try {
