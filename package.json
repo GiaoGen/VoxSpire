@@ -10,7 +10,7 @@
     "lint": "eslint .",
     "test": "vitest run --passWithNoTests",
     "art": "node scripts/art/pixelize.mjs && node scripts/art/palette-swap.mjs && node scripts/art/preview.mjs",
-    "assets": "node scripts/gen-assets.mjs && node scripts/check-palette.mjs"
+    "assets": "node scripts/gen-assets.mjs && node scripts/gen-v11-assets.mjs && node scripts/check-palette.mjs"
   },
   "dependencies": {
     "next": "^16.5.3",

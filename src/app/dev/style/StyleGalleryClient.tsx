@@ -27,7 +27,7 @@ export interface AssetInventory {
   codeGenFiles: string[];
 }
 
-type TabId = 'motion' | 'mockups' | 'assets' | 'palette';
+type TabId = 'motion' | 'mockups' | 'assets' | 'palette' | 'v11';
 type HeroId = 'acorn_knight' | 'firefly_weaver' | 'feather_ranger';
 type WeaponTier = 1 | 3 | 5;
 type MonsterId = 'parrot' | 'squirrel' | 'scarecrow' | 'owl_king';
@@ -133,6 +133,74 @@ const MONSTER_DEFS: Record<
     label: '80×80 Boss（红线预警俯冲）',
     sparkColors: ['#FFF8E7', '#D9584E'],
   },
+};
+
+const V11_WEAPONS_SHOWCASE = [
+  {
+    group: '⚔️ 橡果骑士 · Acorn Knight（6 把）',
+    accent: '#93BCE6',
+    items: [
+      { id: 'knight_acorn_blade', name: '橡果符文剑', rarity: '普通', fx: '/assets/fx/slash_arc.png' },
+      { id: 'knight_amber_greatsword', name: '琥珀烈焰巨剑', rarity: '稀有', fx: '/assets/fx/slash_flame.png' },
+      { id: 'knight_thorn_chainsaw', name: '荆棘链锯刃', rarity: '稀有', fx: '/assets/fx/slash_thorn.png' },
+      { id: 'knight_thunder_claymore', name: '雷霆圣树大剑', rarity: '史诗', fx: '/assets/fx/lightning_arc.png' },
+      { id: 'knight_dawn_prismblade', name: '破晓星穹双光刃', rarity: '史诗', fx: '/assets/fx/slash_cross.png' },
+      { id: 'knight_crimson_dragonblade', name: '绯红龙息圣剑', rarity: '传说', fx: '/assets/fx/slash_dragon.png' },
+    ],
+  },
+  {
+    group: '✨ 萤火织者 · Firefly Weaver（6 把）',
+    accent: '#C9A2E0',
+    items: [
+      { id: 'mage_firefly_lantern', name: '萤火灯笼杖', rarity: '普通', fx: '/assets/fx/orb_firefly.png' },
+      { id: 'mage_frost_grimoire', name: '霜晶秘典', rarity: '稀有', fx: '/assets/fx/burst_frost.png' },
+      { id: 'mage_storm_scepter', name: '唤雷天穹杖', rarity: '稀有', fx: '/assets/fx/pillar_thunder.png' },
+      { id: 'mage_void_astrolabe', name: '虚空星仪轮', rarity: '史诗', fx: '/assets/fx/orb_void.png' },
+      { id: 'mage_aurora_prismstaff', name: '极光折射权杖', rarity: '史诗', fx: '/assets/fx/burst_aurora.png' },
+      { id: 'mage_genesis_codex', name: '圣树创世圣典', rarity: '传说', fx: '/assets/fx/burst_genesis.png' },
+    ],
+  },
+  {
+    group: '🏹 羽叶游侠 · Feather Ranger（6 把）',
+    accent: '#E39256',
+    items: [
+      { id: 'ranger_leaf_bow', name: '古木叶片长弓', rarity: '普通', fx: '/assets/fx/arrow_leaf.png' },
+      { id: 'ranger_gale_crossbow', name: '疾风三连弩', rarity: '稀有', fx: '/assets/fx/arrow_gale.png' },
+      { id: 'ranger_pinecone_cannon', name: '爆裂松果炮', rarity: '稀有', fx: '/assets/fx/burst_explosion.png' },
+      { id: 'ranger_rail_goldbow', name: '磁轨金羽狙击弓', rarity: '史诗', fx: '/assets/fx/arrow_gold.png' },
+      { id: 'ranger_moon_boomerang', name: '幻影回旋月刃', rarity: '史诗', fx: '/assets/fx/proj_moonblade.png' },
+      { id: 'ranger_skyfall_divinebow', name: '苍穹箭雨神弓', rarity: '传说', fx: '/assets/fx/burst_skyfall.png' },
+    ],
+  },
+] as const;
+
+const V11_MONSTERS_SHOWCASE = [
+  { id: 'parrot', name: '复读鹦鹉', layer: 'L1', role: '普通 24×24', isNew: false },
+  { id: 'mushroom_goblin', name: '回声毒菇怪', layer: 'L1', role: '普通 24×24', isNew: true },
+  { id: 'mole_nitpicker', name: '钻地挑刺鼹', layer: 'L1', role: '普通 24×24', isNew: true },
+  { id: 'root_golem', name: '古根石像鬼', layer: 'L1 精英', role: '精英 40×40', isNew: true },
+  { id: 'squirrel', name: '抬杠松鼠', layer: 'L2', role: '普通 24×24', isNew: false },
+  { id: 'thorn_beetle', name: '硬壳甲虫', layer: 'L2', role: '普通 24×24', isNew: true },
+  { id: 'vine_bat', name: '回音垂藤蝠', layer: 'L2', role: '普通 24×24', isNew: true },
+  { id: 'scarecrow', name: '稻草人精英', layer: 'L2 精英', role: '精英 40×40', isNew: false },
+  { id: 'pollen_wisp', name: '诡辩花粉灵', layer: 'L3', role: '普通 24×24', isNew: true },
+  { id: 'chameleon_sophist', name: '诡辩变色蜥', layer: 'L3', role: '普通 24×24', isNew: true },
+  { id: 'hornet_heckler', name: '毒舌大胡蜂', layer: 'L3 精英', role: '精英 40×40', isNew: true },
+  { id: 'cloud_crow', name: '云雾乌鸦', layer: 'L4', role: '普通 24×24', isNew: true },
+  { id: 'owl_king', name: '杠精枭王', layer: 'L4 Boss', role: 'Boss 80×80', isNew: false },
+] as const;
+
+const V11_PORTRAITS_SHOWCASE = [
+  { id: 'acorn_knight', name: '橡果骑士', band: '#2C5234', line: '言锋所指，密林皆开！' },
+  { id: 'firefly_weaver', name: '萤火织者', band: '#4A3A6E', line: '以思辨为光，照亮更高树冠！' },
+  { id: 'feather_ranger', name: '羽叶游侠', band: '#6B3320', line: '下一层的风，会更喧嚣吗？' },
+] as const;
+
+const RARITY_COLOR: Record<string, string> = {
+  普通: '#B5CF6A',
+  稀有: '#93BCE6',
+  史诗: '#C9A2E0',
+  传说: '#FFD166',
 };
 
 interface Particle {
@@ -1115,8 +1183,9 @@ export default function StyleGalleryClient({
             [
               ['motion', '1. 肉鸽动效实验室（剑斩 / 能量球 / 射箭 + 武器进化）'],
               ['mockups', '2. 静态战斗样张（L3 密林群战 & L4 云顶枭王）'],
-              ['assets', '3. 全资产画廊（含 9 把三阶武器 & 战斗特效）'],
+              ['assets', '3. 全资产画廊（含全部 PNG 资产）'],
               ['palette', '4. 61 色森林色板'],
+              ['v11', '5. V1.1 新资产陈列（18 武器 / 13 怪物 / 3 立绘）'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -1432,8 +1501,22 @@ export default function StyleGalleryClient({
               {inventory.formalFiles.map((src) => {
                 const name = src.replace('/assets/', '');
                 const isBg = src.startsWith('/assets/bg/') && !src.includes('bark_tile');
-                const isBig = src.includes('owl_king') || src.includes('light_halo');
-                const effZoom = isBig ? Math.min(zoom, 1.5) : src.includes('scarecrow') ? Math.min(zoom, 2.5) : zoom;
+                const isPortrait = src.startsWith('/assets/portraits/');
+                const isBig =
+                  src.includes('owl_king') ||
+                  src.includes('light_halo') ||
+                  src.includes('pillar_thunder');
+                const isElite =
+                  src.includes('scarecrow') ||
+                  src.includes('root_golem') ||
+                  src.includes('hornet_heckler');
+                const effZoom = isPortrait
+                  ? 0.6
+                  : isBig
+                    ? Math.min(zoom, 1.5)
+                    : isElite
+                      ? Math.min(zoom, 2.2)
+                      : zoom;
                 return (
                   <div
                     key={src}
@@ -1486,6 +1569,136 @@ export default function StyleGalleryClient({
                   </div>
                 </div>
               ))}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 5: V1.1 ASSET SHOWCASE (18 Weapons, 13 Monsters, 3 Hero Portraits) */}
+        {tab === 'v11' && (
+          <section className="space-y-8">
+            {/* Hero Bust Portraits */}
+            <div className="space-y-3">
+              <h2 className="text-sm font-bold text-[#FFD166]">
+                V1.1 英雄像素半身立绘（160×180 · 议题模式切层转场演出）
+              </h2>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {V11_PORTRAITS_SHOWCASE.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center gap-4 border-2 border-[#5A3D30] p-4"
+                    style={{ backgroundColor: p.band }}
+                  >
+                    <img
+                      src={`/assets/portraits/${p.id}_portrait.png`}
+                      alt={p.name}
+                      width={160}
+                      height={180}
+                      className="pixel-art shrink-0 border border-[#3B2621] bg-[#141A16]/40"
+                    />
+                    <div className="space-y-2 text-xs">
+                      <div className="font-bold text-[#FFD166]">{p.name}</div>
+                      <div className="text-[#F4E6CC]">「{p.line}」</div>
+                      <div className="text-[10px] text-[#DFC9A4]">160×180 · 61 色零违规</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 18 Bespoke Weapons */}
+            <div className="space-y-4">
+              <h2 className="text-sm font-bold text-[#FFD166]">
+                V1.1 全职业 18 把酷炫像素武器与专属打击动效
+              </h2>
+              {V11_WEAPONS_SHOWCASE.map((group) => (
+                <div key={group.group} className="space-y-2">
+                  <h3 className="text-xs font-bold" style={{ color: group.accent }}>
+                    {group.group}
+                  </h3>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                    {group.items.map((w) => (
+                      <div
+                        key={w.id}
+                        className="flex flex-col items-center justify-between border border-[#5A3D30] bg-[#1F2A22] p-3"
+                      >
+                        <div className="flex h-20 items-center justify-center gap-4">
+                          <img
+                            src={`/assets/weapons/${w.id}.png`}
+                            alt={w.name}
+                            className="pixel-art"
+                            style={{ transform: 'scale(2.5)', transformOrigin: 'center' }}
+                          />
+                        </div>
+                        <div className="mt-1 flex h-12 items-center justify-center border-t border-[#3E2A20] pt-2">
+                          <img
+                            src={w.fx}
+                            alt={`${w.name} FX`}
+                            className="pixel-art max-h-11"
+                          />
+                        </div>
+                        <div className="mt-2 text-center text-xs font-bold text-[#F4E6CC]">
+                          {w.name}
+                        </div>
+                        <span
+                          className="mt-1 border px-1.5 py-0.5 text-[10px]"
+                          style={{
+                            borderColor: RARITY_COLOR[w.rarity],
+                            color: RARITY_COLOR[w.rarity],
+                          }}
+                        >
+                          {w.rarity}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* 13 Monsters Ecological Lineup */}
+            <div className="space-y-3">
+              <h2 className="text-sm font-bold text-[#FFD166]">
+                V1.1 全 13 种生态怪物图鉴（4 种经典 + 9 种新增，全部含 5 帧动画）
+              </h2>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
+                {V11_MONSTERS_SHOWCASE.map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex flex-col items-center justify-between border border-[#5A3D30] bg-[#1F2A22] p-3"
+                  >
+                    <div className="flex w-full items-center justify-between text-[10px]">
+                      <span className="text-[#9BE0D8]">{m.layer}</span>
+                      {m.isNew && (
+                        <span className="border border-[#FFD166] bg-[#6B3320] px-1 text-[#FFF1B8]">
+                          NEW
+                        </span>
+                      )}
+                    </div>
+                    <div className="my-2 flex h-20 items-center justify-center gap-3">
+                      <img
+                        src={`/assets/monsters/${m.id}_idle0.png`}
+                        alt={m.name}
+                        className="pixel-art"
+                        style={{
+                          transform: m.id === 'owl_king' ? 'scale(0.9)' : m.role.includes('40') ? 'scale(1.6)' : 'scale(2.5)',
+                          transformOrigin: 'center',
+                        }}
+                      />
+                      <img
+                        src={`/assets/monsters/${m.id}_attack.png`}
+                        alt={`${m.name} attack`}
+                        className="pixel-art opacity-85"
+                        style={{
+                          transform: m.id === 'owl_king' ? 'scale(0.75)' : m.role.includes('40') ? 'scale(1.3)' : 'scale(2)',
+                          transformOrigin: 'center',
+                        }}
+                      />
+                    </div>
+                    <div className="text-xs font-bold text-[#F4E6CC]">{m.name}</div>
+                    <div className="text-[10px] text-[#DFC9A4]">{m.role}</div>
+                  </div>
+                ))}
+              </div>
             </div>
           </section>
         )}

@@ -35,7 +35,7 @@ export const STAGE1_ASSET_KEYS = [
   'heroes/feather_ranger_hurt',
   'heroes/feather_ranger_flash',
 
-  // Weapons (3 classes x Lv.1 / Lv.3 / Lv.5)
+  // Weapons (V1.0 legacy 3 classes x Lv.1 / Lv.3 / Lv.5 + V1.1 18 bespoke weapons)
   'weapons/acorn_sword',
   'weapons/acorn_sword_lv3',
   'weapons/acorn_sword_lv5',
@@ -46,12 +46,51 @@ export const STAGE1_ASSET_KEYS = [
   'weapons/leaf_bow_lv3',
   'weapons/leaf_bow_lv5',
 
-  // Monsters (4 species x 5 frames)
+  'weapons/knight_acorn_blade',
+  'weapons/knight_amber_greatsword',
+  'weapons/knight_thorn_chainsaw',
+  'weapons/knight_thunder_claymore',
+  'weapons/knight_dawn_prismblade',
+  'weapons/knight_crimson_dragonblade',
+
+  'weapons/mage_firefly_lantern',
+  'weapons/mage_frost_grimoire',
+  'weapons/mage_storm_scepter',
+  'weapons/mage_void_astrolabe',
+  'weapons/mage_aurora_prismstaff',
+  'weapons/mage_genesis_codex',
+
+  'weapons/ranger_leaf_bow',
+  'weapons/ranger_gale_crossbow',
+  'weapons/ranger_pinecone_cannon',
+  'weapons/ranger_rail_goldbow',
+  'weapons/ranger_moon_boomerang',
+  'weapons/ranger_skyfall_divinebow',
+
+  // Monsters (13 species x 5 frames)
   'monsters/parrot_idle0',
   'monsters/parrot_idle1',
   'monsters/parrot_attack',
   'monsters/parrot_hurt',
   'monsters/parrot_flash',
+
+  'monsters/mushroom_goblin_idle0',
+  'monsters/mushroom_goblin_idle1',
+  'monsters/mushroom_goblin_attack',
+  'monsters/mushroom_goblin_hurt',
+  'monsters/mushroom_goblin_flash',
+
+  'monsters/mole_nitpicker_idle0',
+  'monsters/mole_nitpicker_idle1',
+  'monsters/mole_nitpicker_attack',
+  'monsters/mole_nitpicker_hurt',
+  'monsters/mole_nitpicker_flash',
+
+  'monsters/root_golem_idle0',
+  'monsters/root_golem_idle1',
+  'monsters/root_golem_attack',
+  'monsters/root_golem_hurt',
+  'monsters/root_golem_flash',
 
   'monsters/squirrel_idle0',
   'monsters/squirrel_idle1',
@@ -59,11 +98,47 @@ export const STAGE1_ASSET_KEYS = [
   'monsters/squirrel_hurt',
   'monsters/squirrel_flash',
 
+  'monsters/thorn_beetle_idle0',
+  'monsters/thorn_beetle_idle1',
+  'monsters/thorn_beetle_attack',
+  'monsters/thorn_beetle_hurt',
+  'monsters/thorn_beetle_flash',
+
+  'monsters/vine_bat_idle0',
+  'monsters/vine_bat_idle1',
+  'monsters/vine_bat_attack',
+  'monsters/vine_bat_hurt',
+  'monsters/vine_bat_flash',
+
   'monsters/scarecrow_idle0',
   'monsters/scarecrow_idle1',
   'monsters/scarecrow_attack',
   'monsters/scarecrow_hurt',
   'monsters/scarecrow_flash',
+
+  'monsters/pollen_wisp_idle0',
+  'monsters/pollen_wisp_idle1',
+  'monsters/pollen_wisp_attack',
+  'monsters/pollen_wisp_hurt',
+  'monsters/pollen_wisp_flash',
+
+  'monsters/chameleon_sophist_idle0',
+  'monsters/chameleon_sophist_idle1',
+  'monsters/chameleon_sophist_attack',
+  'monsters/chameleon_sophist_hurt',
+  'monsters/chameleon_sophist_flash',
+
+  'monsters/hornet_heckler_idle0',
+  'monsters/hornet_heckler_idle1',
+  'monsters/hornet_heckler_attack',
+  'monsters/hornet_heckler_hurt',
+  'monsters/hornet_heckler_flash',
+
+  'monsters/cloud_crow_idle0',
+  'monsters/cloud_crow_idle1',
+  'monsters/cloud_crow_attack',
+  'monsters/cloud_crow_hurt',
+  'monsters/cloud_crow_flash',
 
   'monsters/owl_king_idle0',
   'monsters/owl_king_idle1',
@@ -71,7 +146,12 @@ export const STAGE1_ASSET_KEYS = [
   'monsters/owl_king_hurt',
   'monsters/owl_king_flash',
 
-  // FX & Vine
+  // Hero Bust Portraits (V1.1 stage transition cut-ins, 160x180)
+  'portraits/acorn_knight_portrait',
+  'portraits/firefly_weaver_portrait',
+  'portraits/feather_ranger_portrait',
+
+  // FX & Vine (V1.0 + V1.1 18 new weapon & monster FX)
   'fx/vine_stem',
   'fx/vine_leaf',
   'fx/vine_bud',
@@ -79,11 +159,29 @@ export const STAGE1_ASSET_KEYS = [
   'fx/slash_arc',
   'fx/slash_crit',
   'fx/slash_lv5',
+  'fx/slash_flame',
+  'fx/slash_thorn',
+  'fx/lightning_arc',
+  'fx/slash_cross',
+  'fx/slash_dragon',
   'fx/arrow_leaf',
   'fx/arrow_gold',
+  'fx/arrow_gale',
+  'fx/proj_pinecone',
+  'fx/proj_moonblade',
+  'fx/proj_pollen',
   'fx/orb_firefly',
   'fx/orb_star',
+  'fx/orb_frost',
+  'fx/orb_void',
   'fx/starburst_fx',
+  'fx/burst_frost',
+  'fx/pillar_thunder',
+  'fx/burst_aurora',
+  'fx/burst_genesis',
+  'fx/burst_explosion',
+  'fx/burst_skyfall',
+  'fx/spore_ring',
   'fx/shockwave_slam',
   'fx/shield_ripple',
   'fx/ult_rune_ring',
