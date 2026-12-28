@@ -196,7 +196,7 @@ export interface GameStoreState {
 
 export const useGameStore = create<GameStoreState>((set) => ({
   snapshot: INITIAL_ENGINE_SNAPSHOT,
-  debugBarOpen: true,
+  debugBarOpen: false,
   telemetryOpen: false,
   grayscale: false,
   mockLatencyMs: 600,

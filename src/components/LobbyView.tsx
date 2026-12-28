@@ -3,9 +3,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import LeaderboardPanel from '@/components/LeaderboardPanel';
 import { HERO_CONFIGS, HERO_LIST } from '@/config/characters';
+import { ENDLESS_BOARD_KEY } from '@/config/leaderboard';
 import { FREE_DURATION_OPTIONS } from '@/config/run';
 import { DEBATE_TOPICS } from '@/config/topics';
+import { WEAPON_RARITY_META, getWeaponsForHero } from '@/config/weapons';
 import type {
   FreeDurationOption,
   GameMode,
@@ -125,19 +128,25 @@ export default function LobbyView({
 }: LobbyViewProps) {
   const coins = useMetaStore((s) => s.coins);
   const weaponLevels = useMetaStore((s) => s.weaponLevels);
-  const bestAltitudeMeters = useMetaStore((s) => s.bestAltitudeMeters);
+  const bestScore = useMetaStore((s) => s.bestScore);
+  const playerName = useMetaStore((s) => s.playerName);
   const runHistory = useMetaStore((s) => s.runHistory);
   const selectedHeroId = useMetaStore((s) => s.selectedHeroId);
   const settings = useMetaStore((s) => s.settings);
   const setSelectedHero = useMetaStore((s) => s.setSelectedHero);
+  const setPlayerName = useMetaStore((s) => s.setPlayerName);
   const upgradeHeroWeapon = useMetaStore((s) => s.upgradeHeroWeapon);
   const updateSettings = useMetaStore((s) => s.updateSettings);
 
+  const [activeTab, setActiveTab] = useState<'camp' | 'leaderboard'>('camp');
+  const [leaderboardBoardKey, setLeaderboardBoardKey] =
+    useState<string>(ENDLESS_BOARD_KEY);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [mode, setMode] = useState<GameMode>('topic');
   const [topicId, setTopicId] = useState<string>(DEBATE_TOPICS[0].id);
   const [customTopicTitle, setCustomTopicTitle] = useState('');
   const [freeDurationSec, setFreeDurationSec] =
-    useState<FreeDurationOption>(300);
+    useState<FreeDurationOption>(0);
 
   // Showcase attack preview trigger (starts at 0 so initial mount idles calmly)
   const [previewTrigger, setPreviewTrigger] = useState<{
@@ -183,6 +192,14 @@ export default function LobbyView({
   );
   const isEn = settings.locale === 'en-US';
   const lastRun = runHistory.length > 0 ? runHistory[0] : null;
+  const heroArsenal = getWeaponsForHero(selectedHeroId);
+
+  const handleCommitPlayerName = () => {
+    if (nameDraft !== null) {
+      setPlayerName(nameDraft);
+      setNameDraft(null);
+    }
+  };
 
   const stopMicTest = useCallback(() => {
     if (micRafRef.current) {
@@ -821,7 +838,7 @@ export default function LobbyView({
       cancelled = true;
       cancelAnimationFrame(rafId);
     };
-  }, [selectedHeroId, currentWeaponTier, heroConfig, previewTrigger]);
+  }, [activeTab, selectedHeroId, currentWeaponTier, heroConfig, previewTrigger]);
 
   const litMicSegments = micTesting
     ? Math.round(Math.max(0, Math.min(1, micLevel)) * MIC_SEGMENTS)
@@ -867,11 +884,58 @@ export default function LobbyView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Editable Player Nickname */}
+            <div className="flex items-center gap-1.5 border-2 border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-xs">
+              <label
+                htmlFor="lobby-player-name"
+                className="font-pixel-8 text-[9px] text-[#B8946A]"
+              >
+                代号
+              </label>
+              <input
+                id="lobby-player-name"
+                type="text"
+                maxLength={16}
+                value={nameDraft ?? playerName}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onBlur={handleCommitPlayerName}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="w-24 bg-transparent text-xs text-[#FFF1B8] focus:outline-none"
+                title="点击修改你的排行榜玩家代号"
+              />
+            </div>
+
+            {/* Camp vs Leaderboard Switcher */}
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab === 'leaderboard') {
+                  setActiveTab('camp');
+                } else {
+                  setLeaderboardBoardKey(
+                    mode === 'topic' ? `topic:${topicId}` : ENDLESS_BOARD_KEY
+                  );
+                  setActiveTab('leaderboard');
+                }
+              }}
+              className={`cursor-pointer border-2 px-2.5 py-1 text-xs transition-colors active:translate-y-px ${
+                activeTab === 'leaderboard'
+                  ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFD166]'
+                  : 'border-[#B5CF6A] bg-[#1E3A2A] text-[#FFF8E7] hover:bg-[#2C5234]'
+              }`}
+            >
+              {activeTab === 'leaderboard' ? '🏕 返回营地' : '🏆 排行榜'}
+            </button>
+
             {/* Coin Balance */}
             <div className="flex items-center gap-1.5 border-2 border-[#8A6244] bg-[#2A1A14] px-2.5 py-1 text-xs text-[#FFD166]">
               <img
                 src="/assets/ui/icon_coin.png"
-                alt="金币"
+                alt="松果币"
                 width={16}
                 height={16}
                 className="pixel-art shrink-0"
@@ -879,10 +943,12 @@ export default function LobbyView({
               <span>{coins}</span>
             </div>
 
-            {/* Personal Best Altitude */}
+            {/* Personal Best Score */}
             <div className="border-2 border-[#3F6E3A] bg-[#1E3A2A] px-2.5 py-1 text-xs text-[#FFF8E7]">
-              最高攀登{' '}
-              <strong className="text-[#FFD166]">{bestAltitudeMeters}m</strong>
+              最高得分{' '}
+              <strong className="text-[#FFD166]">
+                {bestScore.toLocaleString()}
+              </strong>
             </div>
 
             {/* Replay Tutorial */}
@@ -920,7 +986,21 @@ export default function LobbyView({
           </div>
         </header>
 
-        {/* Main 2-Column Campfire Workspace */}
+        {/* Main Workspace: Campfire Setup OR Full Leaderboard Panel */}
+        {activeTab === 'leaderboard' ? (
+          <main className="flex flex-1 flex-col gap-3">
+            <LeaderboardPanel
+              initialBoardKey={leaderboardBoardKey}
+              isEn={isEn}
+              onSelectTopicToPlay={(pickedTopicId) => {
+                setMode('topic');
+                setTopicId(pickedTopicId);
+                setCustomTopicTitle('');
+                setActiveTab('camp');
+              }}
+            />
+          </main>
+        ) : (
         <main className="grid flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
           {/* Left Column: Campfire Showcase + Hero Selection + Blacksmith */}
           <section className="flex flex-col gap-3 lg:col-span-7">
@@ -1202,6 +1282,45 @@ export default function LobbyView({
                   {upgradeNotice.text}
                 </div>
               )}
+
+              {/* V1.1 Hero 6-Weapon Arsenal Preview Strip */}
+              <div className="mt-2.5 border-t border-[#5A3D30] pt-2">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="font-pixel-8 text-[9px] text-[#DFC9A4]">
+                    ✦ 局内商店可解锁 · {heroConfig.name} 专属武器库（6 把）
+                  </span>
+                  <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                    每把独立弹道与打击特效
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                  {heroArsenal.map((w) => {
+                    const rm = WEAPON_RARITY_META[w.rarity];
+                    return (
+                      <div
+                        key={w.id}
+                        title={`${w.nameZh}（${rm.labelZh}）· ${w.vfxTagZh} — ${w.descriptionZh}`}
+                        className="flex flex-col items-center border bg-[#141A16]/90 px-1.5 py-1 text-center"
+                        style={{ borderColor: rm.borderHex }}
+                      >
+                        <img
+                          src={w.iconPath}
+                          alt={w.nameZh}
+                          width={22}
+                          height={22}
+                          className="pixel-art h-5 w-5 object-contain"
+                        />
+                        <span
+                          className="mt-0.5 w-full truncate font-pixel-8 text-[9px]"
+                          style={{ color: rm.textHex }}
+                        >
+                          {w.nameZh}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </section>
 
@@ -1229,9 +1348,9 @@ export default function LobbyView({
                           : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
                       }`}
                     >
-                      <div className="text-xs sm:text-sm">⚔ 论战攀登</div>
+                      <div className="text-xs sm:text-sm">⚔ 议题闯关</div>
                       <div className="mt-0.5 font-pixel-8 text-[10px] text-[#B8946A]">
-                        Topic · 4层决战枭王
+                        4层严苛积分 + 立绘过场
                       </div>
                     </button>
 
@@ -1244,9 +1363,9 @@ export default function LobbyView({
                           : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
                       }`}
                     >
-                      <div className="text-xs sm:text-sm">🌿 自由攀登</div>
+                      <div className="text-xs sm:text-sm">🔥 无尽生存</div>
                       <div className="mt-0.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
-                        Free · 畅聊冲刺高空
+                        单场景冲分 · 冲击总榜
                       </div>
                     </button>
                   </div>
@@ -1365,7 +1484,7 @@ export default function LobbyView({
                       })}
                     </div>
                     <p className="border border-[#3B2621] bg-[#141A16]/80 p-2.5 text-xs leading-relaxed text-[#DFC9A4]">
-                      🌿 自由攀登不限定话题：聊聊日常、吐吐槽、讲段子或练习英语口语，开口即发声波弹，灌满藤蔓能量即可一路登顶！
+                      🔥 无尽生存不限定话题：聊聊日常、讲段子或练口语，开口即发声波弹！分数越高、内容越有深度，实时战功分与 AI 加分飙升越快，每跨过分数节点自动升级并开启金币兑换商店！
                     </p>
                   </div>
                 )}
@@ -1424,21 +1543,36 @@ export default function LobbyView({
                   </div>
                   <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[#F4E6CC]">
                     <span>
-                      L{lastRun.maxFloor} ·{' '}
+                      {lastRun.mode === 'topic'
+                        ? `L${lastRun.maxFloor}`
+                        : `Wave ${lastRun.waveReached ?? lastRun.maxFloor}`}{' '}
+                      · Lv.{lastRun.heroLevel ?? 1} ·{' '}
                       <strong className="text-[#FFD166]">
-                        {lastRun.altitudeMeters}m
+                        {(lastRun.realtimeScore ?? 0).toLocaleString()} 分
                       </strong>{' '}
                       · 击杀 {lastRun.kills}
                     </span>
-                    <span className="text-[#FFD166]">
-                      +{lastRun.coinsEarned} 金币
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLeaderboardBoardKey(
+                          lastRun.mode === 'topic'
+                            ? `topic:${lastRun.topicId}`
+                            : ENDLESS_BOARD_KEY
+                        );
+                        setActiveTab('leaderboard');
+                      }}
+                      className="cursor-pointer font-pixel-8 text-[10px] text-[#B5CF6A] underline hover:text-[#FFD166]"
+                    >
+                      查看榜单 →
+                    </button>
                   </div>
                 </div>
               )}
             </div>
           </section>
         </main>
+        )}
 
         {/* Bottom Launch Bar: Live MicMeter Strip + Headphone Tip + Launch CTA */}
         <footer

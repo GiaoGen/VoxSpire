@@ -1,11 +1,22 @@
 import { HERO_CONFIGS } from '@/config/characters';
 import { WOW_REWARD_MAP } from '@/config/cards';
+import { computeMetaCoinsReward } from '@/config/progression';
+import { getStarterWeaponId, getWeaponDef } from '@/config/weapons';
 import type {
   RunResultPayload,
   SummaryApiResponse,
+  WeaponId,
   WowHighlightItem,
 } from '@/game/core/types';
 import { getWeaponTierForLevel } from '@/store/useMetaStore';
+
+export interface PosterExportOptions {
+  rank?: number;
+  isNewRecord?: boolean;
+  playerName?: string;
+  boardLabel?: string;
+  metaCoinsAwarded?: number;
+}
 
 const LOGICAL_WIDTH = 360;
 const LOGICAL_HEIGHT = 480;
@@ -289,7 +300,8 @@ function getGradeColor(grade: SummaryApiResponse['grade']): string {
  */
 export async function renderPosterCanvas(
   result: RunResultPayload,
-  summary: SummaryApiResponse
+  summary: SummaryApiResponse,
+  opts?: PosterExportOptions
 ): Promise<HTMLCanvasElement> {
   await waitForPixelFonts();
 
@@ -307,7 +319,26 @@ export async function renderPosterCanvas(
   const heroCfg = HERO_CONFIGS[result.heroId] ?? HERO_CONFIGS.acorn_knight;
   const weaponLevel = Math.max(1, Math.min(5, Math.floor(result.weaponLevel || 1)));
   const weaponTier = getWeaponTierForLevel(weaponLevel);
+  const heroLevel = Math.max(1, Math.floor(result.heroLevel ?? 1));
+  const finalWeaponDef =
+    (result.finalWeaponId
+      ? getWeaponDef(result.finalWeaponId as WeaponId)
+      : undefined) ?? getWeaponDef(getStarterWeaponId(heroCfg.id));
+  const weaponRefine = Math.max(0, Math.floor(result.weaponRefine ?? 0));
+  const weaponImgPath =
+    finalWeaponDef?.iconPath ?? `/assets/${heroCfg.weaponTextures[weaponTier]}.png`;
   const isZh = result.locale !== 'en-US';
+
+  const realtimeScore = Math.max(0, Math.floor(result.realtimeScore ?? 0));
+  const settlementBonus = Math.max(
+    0,
+    Math.floor(summary.settlementBonusPoints ?? 0)
+  );
+  const finalScore = realtimeScore + settlementBonus;
+  const metaCoins =
+    typeof opts?.metaCoinsAwarded === 'number' && opts.metaCoinsAwarded > 0
+      ? opts.metaCoinsAwarded
+      : computeMetaCoinsReward(finalScore, result.victory);
 
   const layerKey = KNOWN_BG_LAYERS.has(result.maxLayerId)
     ? result.maxLayerId
@@ -320,7 +351,7 @@ export async function renderPosterCanvas(
       ? Promise.resolve(null)
       : loadImageSafe('/assets/bg/l3_canopy.png'),
     loadImageSafe(`/assets/heroes/${heroCfg.id}_idle0.png`),
-    loadImageSafe(`/assets/${heroCfg.weaponTextures[weaponTier]}.png`),
+    loadImageSafe(weaponImgPath),
   ]);
 
   const bgImg = primaryBg ?? fallbackBg;
@@ -362,7 +393,7 @@ export async function renderPosterCanvas(
   ctx.fillRect(10, 466, 4, 4);
   ctx.fillRect(346, 466, 4, 4);
 
-  // 2. Top Header: Title + Mode + Altitude Badge + Grade Seal
+  // 2. Top Header: Title + Mode + Final Score & Rank Badge + Grade Seal
   ctx.font = FONT_12;
   ctx.textAlign = 'left';
   drawShadowedText(ctx, '言灵之树 · VoxSpire', 20, 20, PALETTE.goldBright);
@@ -370,11 +401,11 @@ export async function renderPosterCanvas(
   const modeLabel =
     result.mode === 'topic'
       ? isZh
-        ? `论战 · ${result.topicTitle || '自由论题'}`
+        ? `议题闯关 · ${result.topicTitle || '自由论题'}`
         : `Topic · ${result.topicTitle || 'Debate'}`
       : isZh
-        ? '自由攀登 · 森林言灵战报'
-        : 'Free Climb · Forest Report';
+        ? '无尽生存 · 森林言灵战报'
+        : 'Endless · Forest Report';
   ctx.font = FONT_12;
   drawShadowedText(
     ctx,
@@ -384,16 +415,32 @@ export async function renderPosterCanvas(
     PALETTE.parchmentSoft
   );
 
-  // Altitude badge
-  const altitudeMeters = Math.max(0, Math.round(result.altitudeMeters || 0));
-  const layerLabel = result.maxLayerName || `L${result.maxFloor}`;
-  const altText = `${layerLabel} · ${altitudeMeters}m`;
+  // V1.1 Final Score + Rank Badge
+  const rankBadge =
+    opts?.rank && opts.rank > 0
+      ? opts.isNewRecord
+        ? ` · ★ #${opts.rank} NEW!`
+        : ` · #${opts.rank}`
+      : '';
+  const scoreText = `${isZh ? '总分' : 'SCORE'} ${finalScore.toLocaleString()}${rankBadge}`;
   ctx.font = FONT_12;
-  const altTrunc = truncateToWidth(ctx, altText, 248);
-  const altW = Math.min(262, Math.ceil(ctx.measureText(altTrunc).width) + 14);
-  drawPixelRect(ctx, 20, 56, altW, 20, PALETTE.shadeMid, PALETTE.leafBright, 1);
-  ctx.fillStyle = PALETTE.leafBright;
-  ctx.fillText(altTrunc, 27, 60);
+  const scoreTrunc = truncateToWidth(ctx, scoreText, 248);
+  const scoreW = Math.min(
+    262,
+    Math.ceil(ctx.measureText(scoreTrunc).width) + 14
+  );
+  drawPixelRect(
+    ctx,
+    20,
+    56,
+    scoreW,
+    20,
+    PALETTE.shadeMid,
+    opts?.isNewRecord ? PALETTE.gold : PALETTE.leafBright,
+    1
+  );
+  ctx.fillStyle = opts?.isNewRecord ? PALETTE.gold : PALETTE.leafBright;
+  ctx.fillText(scoreTrunc, 27, 60);
 
   // Grade Seal (top right 54×56)
   const gradeColor = getGradeColor(summary.grade);
@@ -434,10 +481,24 @@ export async function renderPosterCanvas(
 
   // Hero text info on right side of banner
   const heroDisplayName = isZh ? heroCfg.name : heroCfg.nameEn;
+  const nameLine = opts?.playerName
+    ? `${opts.playerName} · Lv.${heroLevel}`
+    : `${heroDisplayName} · Lv.${heroLevel}`;
   ctx.font = FONT_12;
-  drawShadowedText(ctx, heroDisplayName, 166, 95, PALETTE.goldBright);
+  drawShadowedText(
+    ctx,
+    truncateToWidth(ctx, nameLine, 164),
+    166,
+    95,
+    PALETTE.goldBright
+  );
 
-  const weaponLabel = `Lv.${weaponLevel} ${heroCfg.weaponNames[weaponTier].replace(/^Lv\.\d+\s*/, '')}`;
+  const weaponNameRaw = finalWeaponDef
+    ? isZh
+      ? finalWeaponDef.nameZh
+      : finalWeaponDef.nameEn
+    : heroCfg.weaponNames[weaponTier].replace(/^Lv\.\d+\s*/, '');
+  const weaponLabel = `${weaponNameRaw}${weaponRefine > 0 ? ` +${weaponRefine}` : ''}`;
   drawShadowedText(
     ctx,
     truncateToWidth(ctx, weaponLabel, 164),
@@ -446,27 +507,34 @@ export async function renderPosterCanvas(
     PALETTE.gold
   );
 
+  const progressTag =
+    result.mode === 'topic'
+      ? `L${result.maxFloor}`
+      : `Wave ${result.waveReached ?? result.maxFloor}`;
   const statusText = result.settledEarly
     ? isZh
-      ? '✦ 满载而归'
-      : '✦ SETTLED'
+      ? `✦ 满载结算 · ${progressTag}`
+      : `✦ SETTLED · ${progressTag}`
     : result.victory
       ? isZh
-        ? '★ 登顶凯旋'
-        : '★ VICTORY'
+        ? `★ 登顶凯旋 · ${progressTag}`
+        : `★ VICTORY · ${progressTag}`
       : isZh
-        ? '✦ 言灵远征'
-        : '✦ CLIMB RUN';
+        ? `🔥 言灵征途 · ${progressTag}`
+        : `🔥 VOX RUN · ${progressTag}`;
   const statusColor = result.victory ? PALETTE.leafBright : PALETTE.blossom;
-  const statusW = Math.min(160, Math.ceil(ctx.measureText(statusText).width) + 12);
+  const statusW = Math.min(
+    164,
+    Math.ceil(ctx.measureText(statusText).width) + 12
+  );
   drawPixelRect(ctx, 166, 134, statusW, 18, PALETTE.umberDark, statusColor, 1);
   ctx.fillStyle = statusColor;
-  ctx.fillText(statusText, 172, 137);
+  ctx.fillText(truncateToWidth(ctx, statusText, statusW - 8), 172, 137);
 
   ctx.font = FONT_8;
   ctx.fillStyle = PALETTE.parchmentSoft;
   ctx.fillText(
-    `TIME ${formatDuration(result.durationSec)}  MAX BURST ${result.maxSingleUtteranceBullets}`,
+    `RT ${realtimeScore} + AI ${settlementBonus} · ${formatDuration(result.durationSec)}`,
     166,
     157
   );
@@ -531,8 +599,8 @@ export async function renderPosterCanvas(
       color: PALETTE.leafBright,
     },
     {
-      label: isZh ? '金币' : 'COINS',
-      value: `+${result.coinsEarned}`,
+      label: isZh ? '松果币' : 'COINS',
+      value: `+${metaCoins}`,
       color: PALETTE.goldBright,
     },
   ];
@@ -614,10 +682,14 @@ export async function renderPosterCanvas(
  */
 export async function downloadPosterPng(
   result: RunResultPayload,
-  summary: SummaryApiResponse
+  summary: SummaryApiResponse,
+  opts?: PosterExportOptions
 ): Promise<void> {
-  const canvas = await renderPosterCanvas(result, summary);
-  const filename = `voxspire-poster-${Math.max(0, Math.round(result.altitudeMeters || 0))}m.png`;
+  const canvas = await renderPosterCanvas(result, summary, opts);
+  const finalScore =
+    Math.max(0, Math.floor(result.realtimeScore ?? 0)) +
+    Math.max(0, Math.floor(summary.settlementBonusPoints ?? 0));
+  const filename = `voxspire-poster-${finalScore}pts.png`;
 
   const blob = await new Promise<Blob | null>((resolve) => {
     canvas.toBlob((b) => resolve(b), 'image/png');

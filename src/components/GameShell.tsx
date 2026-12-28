@@ -108,7 +108,12 @@ export default function GameShell() {
   const handleRunComplete = useCallback((result: RunResultPayload) => {
     if (lastRecordedRunIdRef.current !== result.id) {
       lastRecordedRunIdRef.current = result.id;
-      useMetaStore.getState().recordRunResult(result);
+      // V1.1 dual economy: in-run coins are spent in ShopModal; post-run metaCoins
+      // are awarded once finalScore settles inside SummaryView.
+      useMetaStore.getState().recordRunResult({
+        ...result,
+        coinsEarned: 0,
+      });
     }
     setLastResult(result);
     setStage('summary');
@@ -123,7 +128,7 @@ export default function GameShell() {
       mode: activeRunOpts?.mode ?? lastResult?.mode ?? 'free',
       topicId: activeRunOpts?.topicId ?? lastResult?.topicId,
       customTopicTitle: activeRunOpts?.customTopicTitle,
-      freeDurationSec: activeRunOpts?.freeDurationSec ?? 300,
+      freeDurationSec: activeRunOpts?.freeDurationSec ?? 0,
       heroId,
       weaponLevel: updatedLevel,
       weaponTier: getWeaponTierForLevel(updatedLevel),
@@ -246,7 +251,7 @@ export default function GameShell() {
           initialRunOpts={
             activeRunOpts ?? {
               mode: 'free',
-              freeDurationSec: 300,
+              freeDurationSec: 0,
               heroId: selectedHeroId,
               weaponLevel: tutorialHeroLevel,
               weaponTier: getWeaponTierForLevel(tutorialHeroLevel),

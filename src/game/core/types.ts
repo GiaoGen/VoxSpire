@@ -598,3 +598,25 @@ export interface GameEngineHandle {
   resetSession(): void;
   destroy(): void;
 }
+
+export type LeaderboardStorageMode = 'postgres' | 'local';
+
+export interface LeaderboardEntry {
+  id: string; // runId (UUID)
+  boardKey: string; // 'endless' | 'topic:sweet_vs_salty_tofu' | ...
+  guestId: string; // persisted client guest UUID (for V1.2 auth claim)
+  userId: string | null; // V1.1 always null; V1.2 auth user id
+  playerName: string; // display nickname (default '林间旅人')
+  heroId: HeroId;
+  finalWeaponId: string;
+  heroLevel: number;
+  finalScore: number;
+  realtimeScore: number;
+  settlementBonus: number;
+  grade: 'S' | 'A' | 'B' | 'C';
+  kills: number;
+  maxFloor: number; // endless records waveReached; topic records floor 1..4
+  durationSec: number;
+  topQuote: string; // best quote (<=36 chars)
+  createdAt: string;
+}

@@ -1,14 +1,31 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { evaluateRunContentSummary } from '@/combat-math/contentValue';
+import LeaderboardPanel from '@/components/LeaderboardPanel';
 import { WOW_REWARD_MAP } from '@/config/cards';
 import { HERO_CONFIGS } from '@/config/characters';
-import { computeSettlementBonus } from '@/config/progression';
+import {
+  getBoardKeyForRun,
+  getBoardSpec,
+  sanitizeTopQuote,
+} from '@/config/leaderboard';
+import {
+  computeMetaCoinsReward,
+  computeSettlementBonus,
+} from '@/config/progression';
+import {
+  WEAPON_RARITY_META,
+  getStarterWeaponId,
+  getWeaponDef,
+} from '@/config/weapons';
 import type {
+  LeaderboardEntry,
+  LeaderboardStorageMode,
   RunResultPayload,
   SummaryApiResponse,
+  WeaponId,
   WowHighlightItem,
 } from '@/game/core/types';
 import { useMetaStore } from '@/store/useMetaStore';
@@ -312,6 +329,18 @@ export default function SummaryView({
     'idle' | 'exporting' | 'done' | 'error'
   >('idle');
 
+  const storedPlayerName = useMetaStore((s) => s.playerName);
+  const guestId = useMetaStore((s) => s.guestId);
+  const setPlayerName = useMetaStore((s) => s.setPlayerName);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [boardRankInfo, setBoardRankInfo] = useState<{
+    rank: number;
+    isNewRecord: boolean;
+    metaCoinsAwarded: number;
+    storage: LeaderboardStorageMode;
+  } | null>(null);
+  const submittedRunKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -416,11 +445,166 @@ export default function SummaryView({
   const gradeStyle = GRADE_STYLES[effectiveSummary.grade];
   const hero = HERO_CONFIGS[result.heroId];
   const isEn = result.locale === 'en-US';
+  const boardKey = getBoardKeyForRun(result.mode, result.topicId);
+  const boardSpec = getBoardSpec(boardKey);
+  const finalWeaponDef =
+    (result.finalWeaponId
+      ? getWeaponDef(result.finalWeaponId as WeaponId)
+      : undefined) ?? getWeaponDef(getStarterWeaponId(result.heroId));
+  const weaponRarity = WEAPON_RARITY_META[finalWeaponDef.rarity];
+  const heroLevel = Math.max(1, Math.floor(result.heroLevel ?? 1));
+  const weaponRefine = Math.max(0, Math.floor(result.weaponRefine ?? 0));
+
+  const realtimeScore = Math.max(0, Math.floor(result.realtimeScore ?? 0));
+  const settlementBonusPts = Math.max(
+    0,
+    Math.floor(effectiveSummary.settlementBonusPoints ?? 0)
+  );
+  const finalScore = realtimeScore + settlementBonusPts;
+  const displayedMetaCoins =
+    boardRankInfo && boardRankInfo.metaCoinsAwarded > 0
+      ? boardRankInfo.metaCoinsAwarded
+      : computeMetaCoinsReward(finalScore, result.victory);
 
   const quoteCards = useMemo(
     () => selectQuoteCards(result, effectiveSummary),
     [result, effectiveSummary]
   );
+
+  // Record settled finalScore to local v2 leaderboard + award metaCoins (deduped) + POST /api/leaderboard
+  useEffect(() => {
+    if (summarySource === 'loading') return;
+    const submitKey = `${result.id}:${finalScore}:${effectiveSummary.grade}`;
+    if (submittedRunKeyRef.current === submitKey) return;
+    submittedRunKeyRef.current = submitKey;
+
+    const entry: LeaderboardEntry = {
+      id: result.id,
+      boardKey,
+      guestId,
+      userId: null,
+      playerName: useMetaStore.getState().playerName,
+      heroId: result.heroId,
+      finalWeaponId: finalWeaponDef.id,
+      heroLevel,
+      finalScore,
+      realtimeScore,
+      settlementBonus: settlementBonusPts,
+      grade: effectiveSummary.grade,
+      kills: Math.max(0, Math.floor(result.kills || 0)),
+      maxFloor:
+        result.mode === 'topic'
+          ? Math.max(1, Math.floor(result.maxFloor || 1))
+          : Math.max(1, Math.floor(result.waveReached ?? result.maxFloor ?? 1)),
+      durationSec: Math.max(0, Math.floor(result.durationSec || 0)),
+      topQuote: sanitizeTopQuote(quoteCards[0]?.quoteText ?? ''),
+      createdAt: result.finishedAt || new Date().toISOString(),
+    };
+
+    const localOutcome = useMetaStore.getState().submitLeaderboardEntry({
+      entry,
+      victory: result.victory,
+    });
+
+    let cancelled = false;
+    void fetch('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(entry),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          json: {
+            ok?: boolean;
+            storage?: LeaderboardStorageMode;
+            rank?: number;
+          } | null
+        ) => {
+          if (cancelled) return;
+          const useCloud =
+            Boolean(json?.ok) &&
+            json?.storage === 'postgres' &&
+            Boolean(json?.rank && json.rank > 0);
+          setBoardRankInfo((prev) => ({
+            rank: useCloud ? json!.rank! : localOutcome.rank,
+            isNewRecord:
+              localOutcome.isNewRecord || Boolean(prev?.isNewRecord),
+            metaCoinsAwarded:
+              localOutcome.metaCoinsAwarded ||
+              prev?.metaCoinsAwarded ||
+              computeMetaCoinsReward(finalScore, result.victory),
+            storage: useCloud ? 'postgres' : 'local',
+          }));
+        }
+      )
+      .catch(() => {
+        if (cancelled) return;
+        setBoardRankInfo((prev) => ({
+          rank: localOutcome.rank,
+          isNewRecord: localOutcome.isNewRecord || Boolean(prev?.isNewRecord),
+          metaCoinsAwarded:
+            localOutcome.metaCoinsAwarded ||
+            prev?.metaCoinsAwarded ||
+            computeMetaCoinsReward(finalScore, result.victory),
+          storage: 'local',
+        }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    summarySource,
+    result,
+    boardKey,
+    guestId,
+    finalWeaponDef.id,
+    heroLevel,
+    finalScore,
+    realtimeScore,
+    settlementBonusPts,
+    effectiveSummary.grade,
+    quoteCards,
+  ]);
+
+  const handleCommitPlayerName = () => {
+    if (nameDraft === null) return;
+    const clean = setPlayerName(nameDraft);
+    setNameDraft(null);
+    if (summarySource !== 'loading') {
+      const updatedEntry: LeaderboardEntry = {
+        id: result.id,
+        boardKey,
+        guestId,
+        userId: null,
+        playerName: clean,
+        heroId: result.heroId,
+        finalWeaponId: finalWeaponDef.id,
+        heroLevel,
+        finalScore,
+        realtimeScore,
+        settlementBonus: settlementBonusPts,
+        grade: effectiveSummary.grade,
+        kills: Math.max(0, Math.floor(result.kills || 0)),
+        maxFloor:
+          result.mode === 'topic'
+            ? Math.max(1, Math.floor(result.maxFloor || 1))
+            : Math.max(
+                1,
+                Math.floor(result.waveReached ?? result.maxFloor ?? 1)
+              ),
+        durationSec: Math.max(0, Math.floor(result.durationSec || 0)),
+        topQuote: sanitizeTopQuote(quoteCards[0]?.quoteText ?? ''),
+        createdAt: result.finishedAt || new Date().toISOString(),
+      };
+      void fetch('/api/leaderboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedEntry),
+      }).catch(() => {});
+    }
+  };
 
   const isTopicVictory = result.victory && !result.settledEarly;
   const headline = isTopicVictory
@@ -455,7 +639,13 @@ export default function SummaryView({
     if (posterState === 'exporting') return;
     setPosterState('exporting');
     try {
-      await downloadPosterPng(result, effectiveSummary);
+      await downloadPosterPng(result, effectiveSummary, {
+        rank: boardRankInfo?.rank,
+        isNewRecord: boardRankInfo?.isNewRecord,
+        playerName: storedPlayerName,
+        boardLabel: isEn ? boardSpec.shortEn : boardSpec.shortZh,
+        metaCoinsAwarded: displayedMetaCoins,
+      });
       setPosterState('done');
     } catch (err) {
       console.error('[SummaryView] Poster export failed:', err);
@@ -517,7 +707,7 @@ export default function SummaryView({
                 {/* Mode / Hero / Weapon / Locale / Time Tags */}
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className="border border-[#C2973F] bg-[#3E2A20] px-2 py-0.5 text-[#FFF1B8]">
-                    {result.mode === 'topic' ? '⚔ 论战攀登' : '🌿 自由攀登'}
+                    {result.mode === 'topic' ? '⚔ 议题闯关' : '🔥 无尽生存'}
                   </span>
                   {result.mode === 'topic' && result.topicTitle && (
                     <span className="max-w-[220px] truncate border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-[#FFD166]">
@@ -525,10 +715,26 @@ export default function SummaryView({
                     </span>
                   )}
                   <span className="border border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-[#F4E6CC]">
-                    {hero.name} · Lv.{result.weaponLevel}
+                    {hero.name} · Lv.{heroLevel}
                   </span>
-                  <span className="border border-[#3B2621] bg-[#141A16] px-2 py-0.5 font-pixel-8 text-[10px] text-[#A9D8EC]">
-                    {result.locale}
+                  <span
+                    className="inline-flex items-center gap-1 border bg-[#141A16] px-2 py-0.5"
+                    style={{
+                      borderColor: weaponRarity.borderHex,
+                      color: weaponRarity.textHex,
+                    }}
+                  >
+                    <img
+                      src={finalWeaponDef.iconPath}
+                      alt={isEn ? finalWeaponDef.nameEn : finalWeaponDef.nameZh}
+                      width={14}
+                      height={14}
+                      className="pixel-art shrink-0"
+                    />
+                    <span>
+                      {isEn ? finalWeaponDef.nameEn : finalWeaponDef.nameZh}
+                      {weaponRefine > 0 ? ` +${weaponRefine}` : ''}
+                    </span>
                   </span>
                   <span className="border border-[#3B2621] bg-[#141A16] px-2 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
                     ⏱ {formatDuration(result.durationSec)}
@@ -625,6 +831,50 @@ export default function SummaryView({
                       <strong className="font-pixel-12 text-lg text-[#FFD166] sm:text-xl">
                         {finalScore.toLocaleString()}
                       </strong>
+                    </div>
+                  </div>
+                  {/* V1.1 Leaderboard Rank Banner + Editable Player Handle */}
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border border-[#5A3D30] bg-[#1F2A22]/90 px-2.5 py-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-8 text-[10px] text-[#FFD166]">
+                        🏆 {isEn ? boardSpec.shortEn : boardSpec.shortZh}{' '}
+                        {boardRankInfo && boardRankInfo.rank > 0
+                          ? `#${boardRankInfo.rank}`
+                          : '统计中...'}
+                      </span>
+                      {boardRankInfo?.isNewRecord && (
+                        <span className="border border-[#FFF1B8] bg-[#B25A2E] px-1.5 py-0.5 font-pixel-8 text-[10px] text-[#FFF8E7]">
+                          ★ NEW RECORD #1!
+                        </span>
+                      )}
+                      <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                        {boardRankInfo?.storage === 'postgres'
+                          ? '☁ 云端已同步'
+                          : '💾 本地已入榜'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <label
+                        htmlFor="summary-player-name"
+                        className="font-pixel-8 text-[9px] text-[#DFC9A4]"
+                      >
+                        代号
+                      </label>
+                      <input
+                        id="summary-player-name"
+                        type="text"
+                        maxLength={16}
+                        value={nameDraft ?? storedPlayerName}
+                        onChange={(e) => setNameDraft(e.target.value)}
+                        onBlur={handleCommitPlayerName}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className="w-28 border border-[#8A6244] bg-[#141A16] px-1.5 py-0.5 text-xs text-[#FFF1B8] focus:border-[#FFD166] focus:outline-none"
+                      />
                     </div>
                   </div>
                   {effectiveSummary.bonusReason && (
@@ -735,7 +985,7 @@ export default function SummaryView({
 
             <div className="border-2 border-[#C2973F] bg-[#2A1A14] px-3 py-2">
               <div className="font-pixel-8 text-[9px] text-[#DFC9A4]">
-                本局收获金币
+                本局局外松果币奖励
               </div>
               <div className="mt-1 flex items-center gap-1.5 text-base text-[#FFD166]">
                 <img
@@ -745,7 +995,7 @@ export default function SummaryView({
                   height={18}
                   className="pixel-art shrink-0"
                 />
-                <span>+{result.coinsEarned}</span>
+                <span>+{displayedMetaCoins}</span>
               </div>
               <div className="mt-0.5 text-[10px] text-[#B8946A]">
                 已存入营地金库
@@ -831,6 +1081,16 @@ export default function SummaryView({
                 「言灵之树已记录本次攀登足迹——下次试着用精妙类比、犀利反驳或生动故事唤醒传说 Wow 金句卡！」
               </div>
             )}
+          </div>
+
+          {/* 3.5 Current Board Top Rankings Preview */}
+          <div className="mt-4">
+            <LeaderboardPanel
+              initialBoardKey={boardKey}
+              highlightRunId={result.id}
+              compact
+              isEn={isEn}
+            />
           </div>
 
           {/* 4. Action Row */}
