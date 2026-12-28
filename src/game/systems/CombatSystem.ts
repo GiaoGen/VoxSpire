@@ -1,6 +1,10 @@
 import { Sprite, type Container } from 'pixi.js';
 import { computeHeroLevelStats } from '@/config/progression';
-import { getWeaponDef, getWeaponRefineDamageMult } from '@/config/weapons';
+import {
+  getWeaponDef,
+  getWeaponRefineDamageMult,
+  type WeaponArchetype,
+} from '@/config/weapons';
 import { analyzeUtterance, NoveltyHistory } from '@/combat-math/density';
 import {
   buildParrotStutter,
@@ -57,6 +61,34 @@ interface EnemyPollenProjectile {
   age: number;
   maxAge: number;
 }
+
+type PendingWeaponEffect =
+  | {
+      kind: 'saw_rend';
+      delay: number;
+      monsterId: string;
+      damage: number;
+      isCrit: boolean;
+    }
+  | {
+      kind: 'genesis_starfall';
+      delay: number;
+      x: number;
+      y: number;
+      radius: number;
+      damage: number;
+      scale: number;
+      impactWord?: string;
+      isGolden: boolean;
+    }
+  | {
+      kind: 'skyfall_arrow';
+      delay: number;
+      x: number;
+      y: number;
+      damage: number;
+      scale: number;
+    };
 
 export interface CombatCallbacks {
   onRequestHitStop: (sec: number) => void;
@@ -181,6 +213,7 @@ export class CombatSystem {
   readonly coins: Coin[] = [];
   private readonly enemyProjectiles: EnemyPollenProjectile[] = [];
   private readonly pendingVolley: QueuedWordShot[] = [];
+  private readonly pendingWeaponEffects: PendingWeaponEffect[] = [];
 
   kills = 0;
   collectedCoins = 0;
@@ -573,6 +606,7 @@ export class CombatSystem {
     this.voiceBoltCooldown = 0;
     this.stormDamageTimer = 0;
     this.pendingVolley.length = 0;
+    this.pendingWeaponEffects.length = 0;
     this.fx.renderWordStormTornados([]);
     this.fx.renderBossDiveLane(null);
     this.bubbleLayer.clear();
@@ -989,6 +1023,10 @@ export class CombatSystem {
 
     const tip = this.player.getWeaponTipWorldPos();
     const tier = this.player.weaponTier;
+    const weaponDef = getWeaponDef(this.player.weaponId);
+    const archetype = weaponDef.archetype;
+    const refine = this.player.weaponRefine;
+    const refineScale = 1 + Math.min(0.6, refine * 0.12);
     const buffDmgMult = this.wowSystem.getDamageMultiplier();
     const mods = this.upgradeSystem.getModifiers();
     // VoiceBolt is light 0ms fallback (~0.55x EffectiveAtk, boosted by Overload Buff & Booming Voice)
@@ -1003,88 +1041,240 @@ export class CombatSystem {
     );
 
     if (this.player.heroId === 'acorn_knight') {
-      this.audio.playSwordSlash(tier, false);
+      const slashTex = this.getKnightSlashTex(archetype, tier, false);
+      if (archetype === 'melee_chain_lightning') {
+        this.audio.playLightningZap();
+      } else if (
+        archetype === 'melee_heavy_flame' ||
+        archetype === 'melee_dragon_wave'
+      ) {
+        this.audio.playCannonBoom();
+      } else {
+        this.audio.playSwordSlash(tier, false);
+      }
+
       this.fx.spawnKnightMeleeSlash(
         tip.x,
         tip.y,
         this.player.aimAngle,
         tier,
-        this.player.getLastSwingDir()
+        this.player.getLastSwingDir(),
+        slashTex,
+        (archetype === 'melee_heavy_flame' || archetype === 'melee_dragon_wave'
+          ? 1.3
+          : 1.0) * refineScale
       );
-      this.spawnVoiceBolt({
-        heroId: 'acorn_knight',
-        weaponTier: tier,
-        startX: tip.x,
-        startY: tip.y,
-        targetX,
-        targetY,
-        damage: dmg,
-        arcSign: this.player.getLastSwingDir(),
-      });
-      if (tier === 5) {
-        // Lv.5 fires dual radiant crescent waves!
+
+      if (archetype === 'melee_cross_wave') {
+        for (const spread of [-0.22, 0.22]) {
+          this.spawnVoiceBolt({
+            heroId: 'acorn_knight',
+            weaponTier: tier,
+            weaponId: this.player.weaponId,
+            weaponArchetype: archetype,
+            weaponRefine: refine,
+            startX: tip.x,
+            startY: tip.y,
+            targetX,
+            targetY,
+            damage: Math.max(1, Math.round(dmg * 0.72)),
+            arcSign: spread < 0 ? -1 : 1,
+            spreadAngle: spread,
+          });
+        }
+      } else if (archetype === 'melee_dragon_wave') {
+        for (const spread of [-0.24, 0.24]) {
+          this.spawnVoiceBolt({
+            heroId: 'acorn_knight',
+            weaponTier: tier,
+            weaponId: this.player.weaponId,
+            weaponArchetype: archetype,
+            weaponRefine: refine,
+            startX: tip.x,
+            startY: tip.y,
+            targetX,
+            targetY,
+            damage: Math.max(1, Math.round(dmg * 0.78)),
+            arcSign: this.player.getLastSwingDir(),
+            spreadAngle: spread,
+          });
+        }
+      } else {
         this.spawnVoiceBolt({
           heroId: 'acorn_knight',
-          weaponTier: 5,
+          weaponTier: tier,
+          weaponId: this.player.weaponId,
+          weaponArchetype: archetype,
+          weaponRefine: refine,
           startX: tip.x,
           startY: tip.y,
           targetX,
           targetY,
-          damage: Math.max(1, Math.round(dmg * 0.7)),
-          arcSign: -this.player.getLastSwingDir(),
-          delaySec: 0.055,
+          damage: dmg,
+          arcSign: this.player.getLastSwingDir(),
         });
       }
     } else if (this.player.heroId === 'firefly_weaver') {
-      this.audio.playMageOrb(tier);
-      const orbCount = tier === 5 ? 3 : tier === 3 ? 2 : 1;
-      const perOrbDmg = Math.max(
-        1,
-        Math.round(dmg * (orbCount === 1 ? 1 : orbCount === 2 ? 0.65 : 0.5))
-      );
-      for (let k = 0; k < orbCount; k++) {
-        const arcSign =
-          orbCount === 1
-            ? this.swingParity
-            : k === 0
-              ? -1
-              : k === 1
-                ? 1
-                : 0.45 * this.swingParity;
-        this.spawnVoiceBolt({
-          heroId: 'firefly_weaver',
-          weaponTier: tier,
-          startX: tip.x,
-          startY: tip.y,
+      if (archetype === 'mage_thunder_pillar') {
+        this.executeThunderPillarStrike(
           targetX,
           targetY,
-          targetMonsterId: target?.id,
-          damage: perOrbDmg,
-          arcSign,
-          delaySec: k * 0.04,
-        });
+          dmg,
+          false,
+          refineScale,
+          monsters
+        );
+      } else if (archetype === 'mage_prism_split') {
+        this.executeAuroraPrismBeam(
+          tip.x,
+          tip.y,
+          target,
+          targetX,
+          targetY,
+          dmg,
+          false,
+          refineScale,
+          monsters
+        );
+      } else if (archetype === 'mage_rune_meteor') {
+        this.executeGenesisRuneCast(
+          targetX,
+          targetY,
+          dmg,
+          false,
+          refineScale,
+          2
+        );
+      } else if (archetype === 'mage_void_helix') {
+        this.audio.playMageOrb(tier);
+        const perOrb = Math.max(1, Math.round(dmg * 0.62));
+        for (const sign of [-1, 1]) {
+          this.spawnVoiceBolt({
+            heroId: 'firefly_weaver',
+            weaponTier: tier,
+            weaponId: this.player.weaponId,
+            weaponArchetype: archetype,
+            weaponRefine: refine,
+            startX: tip.x,
+            startY: tip.y,
+            targetX,
+            targetY,
+            targetMonsterId: target?.id,
+            damage: perOrb,
+            arcSign: sign,
+          });
+        }
+        this.fx.spawnLightningChain(
+          [
+            { x: tip.x, y: tip.y },
+            { x: targetX, y: targetY },
+          ],
+          '#C9A2E0',
+          '#FFF1B8',
+          2
+        );
+      } else {
+        this.audio.playMageOrb(tier);
+        const orbCount = tier === 5 ? 2 : 1;
+        const perOrbDmg = Math.max(
+          1,
+          Math.round(dmg * (orbCount === 1 ? 1 : 0.65))
+        );
+        for (let k = 0; k < orbCount; k++) {
+          this.spawnVoiceBolt({
+            heroId: 'firefly_weaver',
+            weaponTier: tier,
+            weaponId: this.player.weaponId,
+            weaponArchetype: archetype,
+            weaponRefine: refine,
+            startX: tip.x,
+            startY: tip.y,
+            targetX,
+            targetY,
+            targetMonsterId: target?.id,
+            damage: perOrbDmg,
+            arcSign: k === 0 ? this.swingParity : -this.swingParity,
+            delaySec: k * 0.04,
+          });
+        }
       }
     } else {
-      this.audio.playBowShot(tier === 5);
-      this.fx.spawnFeatherBurst(tip.x, tip.y, tier === 5);
-      const arrowCount = tier === 5 ? 3 : tier === 3 ? 2 : 1;
-      const perArrowDmg = Math.max(
-        1,
-        Math.round(dmg * (arrowCount === 1 ? 1 : arrowCount === 2 ? 0.68 : 0.52))
-      );
-      for (let k = 0; k < arrowCount; k++) {
-        const spread =
-          arrowCount === 1 ? 0 : (k - (arrowCount - 1) / 2) * 0.11;
+      if (archetype === 'ranger_rail_beam') {
+        this.executeRailgunBeam(
+          tip.x,
+          tip.y,
+          targetX,
+          targetY,
+          dmg,
+          false,
+          refineScale,
+          monsters
+        );
+      } else if (archetype === 'ranger_spread_bolt') {
+        this.audio.playBowShot(false);
+        this.fx.spawnFeatherBurst(tip.x, tip.y, false);
+        const perBolt = Math.max(1, Math.round(dmg * 0.56));
+        for (const spread of [-0.16, 0, 0.16]) {
+          this.spawnVoiceBolt({
+            heroId: 'feather_ranger',
+            weaponTier: tier,
+            weaponId: this.player.weaponId,
+            weaponArchetype: archetype,
+            weaponRefine: refine,
+            startX: tip.x,
+            startY: tip.y,
+            targetX,
+            targetY,
+            damage: perBolt,
+            spreadAngle: spread,
+          });
+        }
+      } else if (archetype === 'ranger_aoe_bomb') {
+        this.audio.playBowShot(true);
         this.spawnVoiceBolt({
           heroId: 'feather_ranger',
           weaponTier: tier,
+          weaponId: this.player.weaponId,
+          weaponArchetype: archetype,
+          weaponRefine: refine,
           startX: tip.x,
           startY: tip.y,
           targetX,
           targetY,
-          damage: perArrowDmg,
-          spreadAngle: spread,
-          delaySec: k * 0.025,
+          damage: dmg,
+        });
+      } else if (archetype === 'ranger_boomerang') {
+        this.audio.playBoomerangThrow();
+        this.spawnVoiceBolt({
+          heroId: 'feather_ranger',
+          weaponTier: tier,
+          weaponId: this.player.weaponId,
+          weaponArchetype: archetype,
+          weaponRefine: refine,
+          startX: tip.x,
+          startY: tip.y,
+          targetX,
+          targetY,
+          damage: Math.max(1, Math.round(dmg * 0.85)),
+        });
+      } else {
+        this.audio.playBowShot(tier === 5 || archetype === 'ranger_arrow_rain');
+        this.fx.spawnFeatherBurst(
+          tip.x,
+          tip.y,
+          tier === 5 || archetype === 'ranger_arrow_rain'
+        );
+        this.spawnVoiceBolt({
+          heroId: 'feather_ranger',
+          weaponTier: tier,
+          weaponId: this.player.weaponId,
+          weaponArchetype: archetype,
+          weaponRefine: refine,
+          startX: tip.x,
+          startY: tip.y,
+          targetX,
+          targetY,
+          damage: dmg,
         });
       }
     }
@@ -1414,40 +1604,166 @@ export class CombatSystem {
     this.swingParity *= -1;
     const tip = this.player.getWeaponTipWorldPos();
     const tier = this.player.weaponTier;
+    const weaponDef = getWeaponDef(this.player.weaponId);
+    const archetype = weaponDef.archetype;
+    const refine = this.player.weaponRefine;
+    const refineScale = 1 + Math.min(0.6, refine * 0.12);
+
+    const pushWordBullet = (extra?: {
+      spreadAngle?: number;
+      arcSign?: number;
+      damageScale?: number;
+      includeWord?: boolean;
+    }) => {
+      const bullet = new WordBullet(this.assets, {
+        heroId: this.player.heroId,
+        weaponTier: tier,
+        weaponId: this.player.weaponId,
+        weaponArchetype: archetype,
+        weaponRefine: refine,
+        startX: tip.x,
+        startY: tip.y,
+        targetX,
+        targetY,
+        targetMonsterId: target?.id,
+        damage: Math.max(1, Math.round(damage * (extra?.damageScale ?? 1))),
+        impactWord: extra?.includeWord === false ? '' : shot.impactWord,
+        isCrit,
+        isGolden,
+        isHeavyGoldenArrow,
+        arcSign: extra?.arcSign ?? this.swingParity,
+        spreadAngle: extra?.spreadAngle,
+      });
+      this.fxLayer.addChild(bullet.container);
+      this.wordBullets.push(bullet);
+    };
 
     if (this.player.heroId === 'acorn_knight') {
-      this.audio.playSwordSlash(tier, isCrit);
+      const slashTex = this.getKnightSlashTex(archetype, isCrit ? 5 : tier, isCrit);
+      if (archetype === 'melee_chain_lightning') {
+        this.audio.playLightningZap();
+      } else if (
+        archetype === 'melee_heavy_flame' ||
+        archetype === 'melee_dragon_wave'
+      ) {
+        this.audio.playCannonBoom();
+      } else if (archetype === 'melee_cross_wave') {
+        this.audio.playLaserRail();
+      } else {
+        this.audio.playSwordSlash(tier, isCrit);
+      }
+
       this.fx.spawnKnightMeleeSlash(
         tip.x,
         tip.y,
         this.player.aimAngle,
         isCrit ? 5 : tier,
-        this.player.getLastSwingDir()
+        this.player.getLastSwingDir(),
+        slashTex,
+        (archetype === 'melee_heavy_flame' || archetype === 'melee_dragon_wave'
+          ? 1.4
+          : 1.1) * refineScale
       );
-    } else if (this.player.heroId === 'firefly_weaver') {
-      this.audio.playMageOrb(tier);
-    } else {
-      this.audio.playBowShot(isGolden || isHeavyGoldenArrow);
-      this.fx.spawnFeatherBurst(tip.x, tip.y, isGolden || isHeavyGoldenArrow);
-    }
 
-    const bullet = new WordBullet(this.assets, {
-      heroId: this.player.heroId,
-      weaponTier: tier,
-      startX: tip.x,
-      startY: tip.y,
-      targetX,
-      targetY,
-      targetMonsterId: target?.id,
-      damage,
-      impactWord: shot.impactWord,
-      isCrit,
-      isGolden,
-      isHeavyGoldenArrow,
-      arcSign: this.swingParity,
-    });
-    this.fxLayer.addChild(bullet.container);
-    this.wordBullets.push(bullet);
+      if (archetype === 'melee_cross_wave') {
+        pushWordBullet({ spreadAngle: -0.22, arcSign: -1, damageScale: 0.72, includeWord: true });
+        pushWordBullet({ spreadAngle: 0.22, arcSign: 1, damageScale: 0.72, includeWord: false });
+      } else if (archetype === 'melee_dragon_wave') {
+        pushWordBullet({ spreadAngle: 0, arcSign: this.swingParity, damageScale: 0.85, includeWord: true });
+        pushWordBullet({ spreadAngle: -0.32, arcSign: -1, damageScale: 0.65, includeWord: false });
+        pushWordBullet({ spreadAngle: 0.32, arcSign: 1, damageScale: 0.65, includeWord: false });
+        this.callbacks.onRequestShake(3.2, 0.14);
+      } else {
+        pushWordBullet();
+      }
+    } else if (this.player.heroId === 'firefly_weaver') {
+      if (archetype === 'mage_thunder_pillar') {
+        this.executeThunderPillarStrike(
+          targetX,
+          targetY,
+          damage,
+          isCrit,
+          refineScale,
+          monsters,
+          shot.impactWord,
+          isGolden,
+          true
+        );
+      } else if (archetype === 'mage_prism_split') {
+        this.executeAuroraPrismBeam(
+          tip.x,
+          tip.y,
+          target,
+          targetX,
+          targetY,
+          damage,
+          isCrit,
+          refineScale,
+          monsters,
+          shot.impactWord,
+          isGolden,
+          true
+        );
+      } else if (archetype === 'mage_rune_meteor') {
+        this.executeGenesisRuneCast(
+          targetX,
+          targetY,
+          damage,
+          isGolden,
+          refineScale,
+          3,
+          shot.impactWord
+        );
+      } else if (archetype === 'mage_void_helix') {
+        this.audio.playMageOrb(tier);
+        pushWordBullet({ arcSign: -1, damageScale: 0.68, includeWord: true });
+        pushWordBullet({ arcSign: 1, damageScale: 0.68, includeWord: false });
+        this.fx.spawnLightningChain(
+          [
+            { x: tip.x, y: tip.y },
+            { x: targetX, y: targetY },
+          ],
+          '#C9A2E0',
+          '#FFD166',
+          3
+        );
+      } else {
+        this.audio.playMageOrb(tier);
+        pushWordBullet();
+      }
+    } else {
+      if (archetype === 'ranger_rail_beam') {
+        this.executeRailgunBeam(
+          tip.x,
+          tip.y,
+          targetX,
+          targetY,
+          damage,
+          isCrit,
+          refineScale,
+          monsters,
+          shot.impactWord,
+          isGolden,
+          true
+        );
+      } else if (archetype === 'ranger_spread_bolt') {
+        this.audio.playBowShot(isGolden || isHeavyGoldenArrow);
+        this.fx.spawnFeatherBurst(tip.x, tip.y, isGolden || isHeavyGoldenArrow);
+        pushWordBullet({ spreadAngle: 0, damageScale: 0.64, includeWord: true });
+        pushWordBullet({ spreadAngle: -0.17, damageScale: 0.56, includeWord: false });
+        pushWordBullet({ spreadAngle: 0.17, damageScale: 0.56, includeWord: false });
+      } else if (archetype === 'ranger_aoe_bomb') {
+        this.audio.playBowShot(true);
+        pushWordBullet();
+      } else if (archetype === 'ranger_boomerang') {
+        this.audio.playBoomerangThrow();
+        pushWordBullet();
+      } else {
+        this.audio.playBowShot(isGolden || isHeavyGoldenArrow);
+        this.fx.spawnFeatherBurst(tip.x, tip.y, isGolden || isHeavyGoldenArrow);
+        pushWordBullet();
+      }
+    }
 
     this.bus.emit('combat:hero_attack', {
       heroId: this.player.heroId,
@@ -1457,6 +1773,411 @@ export class CombatSystem {
       targetX,
       targetY,
     });
+  }
+
+  private getKnightSlashTex(
+    archetype: WeaponArchetype,
+    tier: WeaponTier,
+    isCrit: boolean
+  ): string {
+    switch (archetype) {
+      case 'melee_heavy_flame':
+        return 'fx/slash_flame';
+      case 'melee_bleed_saw':
+        return 'fx/slash_thorn';
+      case 'melee_chain_lightning':
+        return 'fx/lightning_arc';
+      case 'melee_cross_wave':
+        return 'fx/slash_cross';
+      case 'melee_dragon_wave':
+        return 'fx/slash_dragon';
+      default:
+        return tier === 5
+          ? 'fx/slash_lv5'
+          : isCrit || tier === 3
+            ? 'fx/slash_crit'
+            : 'fx/slash_arc';
+    }
+  }
+
+  /** V1.1-P4: Thunder Claymore chain lightning jumping to 2-3 nearby monsters */
+  private triggerChainLightning(
+    source: Monster,
+    baseDamage: number,
+    isCrit: boolean,
+    monsters: readonly Monster[]
+  ): void {
+    const chainPts: Array<{ x: number; y: number }> = [
+      { x: source.x, y: source.getCenterY() },
+    ];
+    const visited = new Set<string>([source.id]);
+    let curr = source;
+    const maxJumps = isCrit ? 3 : 2;
+    const jumpDmg = Math.max(1, Math.round(baseDamage * 0.65));
+
+    for (let hop = 0; hop < maxJumps; hop++) {
+      let best: Monster | null = null;
+      let bestDistSq = 140 * 140;
+      for (let i = 0; i < monsters.length; i++) {
+        const cand = monsters[i];
+        if (!cand.isAlive() || visited.has(cand.id)) continue;
+        const dSq = (cand.x - curr.x) ** 2 + (cand.y - curr.y) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          best = cand;
+        }
+      }
+      if (!best) break;
+      visited.add(best.id);
+      chainPts.push({ x: best.x, y: best.getCenterY() });
+      this.applyMonsterHit(
+        best,
+        jumpDmg,
+        best.x - curr.x,
+        best.y - curr.y,
+        4,
+        false
+      );
+      curr = best;
+    }
+
+    if (chainPts.length >= 2) {
+      this.audio.playLightningZap();
+      this.fx.spawnLightningChain(chainPts, '#A9D8EC', '#FFF8E7', 3);
+    }
+  }
+
+  /** V1.1-P4: Storm Scepter instant overhead pixel thunder pillar */
+  private executeThunderPillarStrike(
+    x: number,
+    y: number,
+    damage: number,
+    isCrit: boolean,
+    scale: number,
+    monsters: readonly Monster[],
+    impactWord?: string,
+    isWordGolden?: boolean,
+    isWordBullet = false
+  ): void {
+    this.audio.playLightningZap();
+    this.fx.spawnThunderPillar(x, y, scale);
+    const radius = Math.round(38 * scale);
+    let poppedWord = false;
+    for (let i = 0; i < monsters.length; i++) {
+      const m = monsters[i];
+      if (!m.isAlive()) continue;
+      const dist = Math.hypot(m.x - x, m.getCenterY() - y);
+      if (dist <= radius + m.config.size * 0.4) {
+        if (isWordBullet && !poppedWord) {
+          this.callbacks.onWordBulletHit?.();
+        }
+        const word = !poppedWord ? impactWord : undefined;
+        if (word) poppedWord = true;
+        this.applyMonsterHit(
+          m,
+          dist <= 18 ? damage : Math.max(1, Math.round(damage * 0.72)),
+          m.x - x,
+          m.y - y,
+          8,
+          isCrit && dist <= 18,
+          word,
+          isWordGolden
+        );
+      }
+    }
+  }
+
+  /** V1.1-P4: Aurora Prism Staff main 3-color beam + 3-way refraction split */
+  private executeAuroraPrismBeam(
+    startX: number,
+    startY: number,
+    primary: Monster | null,
+    targetX: number,
+    targetY: number,
+    damage: number,
+    isCrit: boolean,
+    scale: number,
+    monsters: readonly Monster[],
+    impactWord?: string,
+    isWordGolden?: boolean,
+    isWordBullet = false
+  ): void {
+    this.audio.playLaserRail();
+    const hx = primary ? primary.x : targetX;
+    const hy = primary ? primary.getCenterY() : targetY;
+    this.fx.spawnPixelBeam(startX, startY, hx, hy, {
+      outerHex: '#9BE0D8',
+      coreHex: '#FFF8E7',
+      width: Math.round(6 * scale),
+      maxAge: 0.24,
+    });
+    this.fx.spawnPixelBeam(startX, startY, hx, hy, {
+      outerHex: '#C9A2E0',
+      coreHex: '#FFD166',
+      width: Math.round(3 * scale),
+      maxAge: 0.2,
+    });
+    this.fx.spawnWeaponBurstSprite('fx/burst_aurora', hx, hy, {
+      startScale: 0.65 * scale,
+      endScale: 1.45 * scale,
+      maxAge: 0.28,
+      spin: 2.2,
+    });
+
+    if (primary && primary.isAlive()) {
+      if (isWordBullet) this.callbacks.onWordBulletHit?.();
+      this.applyMonsterHit(
+        primary,
+        damage,
+        hx - startX,
+        hy - startY,
+        7,
+        isCrit,
+        impactWord,
+        isWordGolden
+      );
+    }
+
+    // Refract to up to 3 nearby enemies!
+    const candidates = monsters
+      .filter((m) => m.isAlive() && m !== primary)
+      .map((m) => ({ m, d: Math.hypot(m.x - hx, m.getCenterY() - hy) }))
+      .filter((e) => e.d <= 160 * scale)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3);
+
+    const splitColors = ['#9BE0D8', '#C9A2E0', '#FFD166'] as const;
+    const splitDmg = Math.max(1, Math.round(damage * 0.68));
+    for (let i = 0; i < candidates.length; i++) {
+      const m = candidates[i].m;
+      this.fx.spawnPixelBeam(hx, hy, m.x, m.getCenterY(), {
+        outerHex: splitColors[i % splitColors.length],
+        coreHex: '#FFF8E7',
+        width: 4,
+        maxAge: 0.22,
+      });
+      this.applyMonsterHit(m, splitDmg, m.x - hx, m.y - hy, 5, false);
+    }
+  }
+
+  /** V1.1-P4: Genesis Codex spinning golden rune circle + 3 consecutive starfalls */
+  private executeGenesisRuneCast(
+    x: number,
+    y: number,
+    damage: number,
+    isGolden: boolean,
+    scale: number,
+    burstCount: number,
+    impactWord?: string
+  ): void {
+    this.audio.playBuffChime();
+    this.fx.spawnGenesisRuneCircle(x, y, scale);
+    const perBurstDmg = Math.max(1, Math.round(damage * 0.68));
+    for (let i = 0; i < burstCount; i++) {
+      const ang = (i / Math.max(1, burstCount)) * Math.PI * 2 + Math.random();
+      const off = i === 0 ? 0 : 18;
+      this.pendingWeaponEffects.push({
+        kind: 'genesis_starfall',
+        delay: 0.14 + i * 0.14,
+        x: x + Math.cos(ang) * off,
+        y: y + Math.sin(ang) * off * 0.7,
+        radius: Math.round(52 * scale),
+        damage: perBurstDmg,
+        scale,
+        impactWord: i === 0 ? impactWord : undefined,
+        isGolden,
+      });
+    }
+  }
+
+  /** V1.1-P4: Goldfeather Railbow full-screen piercing golden railgun beam */
+  private executeRailgunBeam(
+    startX: number,
+    startY: number,
+    targetX: number,
+    targetY: number,
+    damage: number,
+    isCrit: boolean,
+    scale: number,
+    monsters: readonly Monster[],
+    impactWord?: string,
+    isWordGolden?: boolean,
+    isWordBullet = false
+  ): void {
+    this.audio.playLaserRail();
+    const dx = targetX - startX;
+    const dy = targetY - startY;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    const ux = dx / len;
+    const uy = dy / len;
+    const beamLen = 720;
+    const endX = startX + ux * beamLen;
+    const endY = startY + uy * beamLen;
+
+    this.fx.spawnPixelBeam(startX, startY, endX, endY, {
+      outerHex: '#FFD166',
+      coreHex: '#FFF8E7',
+      width: Math.round((isCrit ? 8 : 6) * scale),
+      maxAge: 0.26,
+      sonicRings: true,
+    });
+    this.callbacks.onRequestShake(isCrit ? 3.2 : 2.0, 0.12);
+
+    const beamHalfWidth = 18 * scale;
+    let poppedWord = false;
+    for (let i = 0; i < monsters.length; i++) {
+      const m = monsters[i];
+      if (!m.isAlive()) continue;
+      const mx = m.x - startX;
+      const my = m.getCenterY() - startY;
+      const proj = mx * ux + my * uy;
+      if (proj < -6 || proj > beamLen) continue;
+      const perpDist = Math.abs(mx * -uy + my * ux);
+      if (perpDist <= beamHalfWidth + m.config.size * 0.35) {
+        if (isWordBullet && !poppedWord) {
+          this.callbacks.onWordBulletHit?.();
+        }
+        const word = !poppedWord ? impactWord : undefined;
+        if (word) poppedWord = true;
+        this.applyMonsterHit(
+          m,
+          damage,
+          ux,
+          uy,
+          9,
+          isCrit,
+          word,
+          isWordGolden
+        );
+      }
+    }
+  }
+
+  /** V1.1-P4: Blast Pinecone Cannon 54px fireball AoE explosion */
+  private detonatePineconeBomb(
+    x: number,
+    y: number,
+    damage: number,
+    knockback: number,
+    radius: number,
+    isCrit: boolean,
+    scale: number,
+    monsters: readonly Monster[],
+    impactWord?: string,
+    isWordGolden?: boolean
+  ): void {
+    this.audio.playCannonBoom();
+    this.fx.spawnWeaponBurstSprite('fx/burst_explosion', x, y, {
+      startScale: 0.75 * scale,
+      endScale: 1.65 * scale,
+      maxAge: 0.32,
+    });
+    this.fx.spawnShockwaveSlam(x, y + 4, 1.35 * scale);
+    this.fx.spawnSparks(
+      x,
+      y,
+      ['#FFD166', '#E07A3A', '#D9584E', '#FFF8E7'],
+      16,
+      1.35
+    );
+    this.callbacks.onRequestShake(3.6, 0.16);
+
+    let poppedWord = false;
+    for (let i = 0; i < monsters.length; i++) {
+      const m = monsters[i];
+      if (!m.isAlive()) continue;
+      const dist = Math.hypot(m.x - x, m.getCenterY() - y);
+      if (dist <= radius + m.config.size * 0.4) {
+        const word = !poppedWord ? impactWord : undefined;
+        if (word) poppedWord = true;
+        this.applyMonsterHit(
+          m,
+          dist <= radius * 0.5 ? damage : Math.max(1, Math.round(damage * 0.8)),
+          m.x - x,
+          m.y - y,
+          knockback,
+          isCrit && dist <= radius * 0.5,
+          word,
+          isWordGolden
+        );
+      }
+    }
+  }
+
+  /** V1.1-P4: Skyfall Divine Bow queues 6 falling divine light arrows around impact */
+  private queueSkyfallRain(
+    x: number,
+    y: number,
+    baseDamage: number,
+    scale: number,
+    count = 6
+  ): void {
+    const perArrowDmg = Math.max(1, Math.round(baseDamage * 0.45));
+    const spreadRad = 54 * scale;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const dist = 12 + Math.random() * spreadRad;
+      this.pendingWeaponEffects.push({
+        kind: 'skyfall_arrow',
+        delay: 0.05 + i * 0.055,
+        x: Math.max(40, Math.min(ENGINE_CONSTANTS.LOGICAL_WIDTH - 40, x + Math.cos(ang) * dist)),
+        y: Math.max(60, Math.min(ENGINE_CONSTANTS.LOGICAL_HEIGHT - 40, y + Math.sin(ang) * dist * 0.72)),
+        damage: perArrowDmg,
+        scale,
+      });
+    }
+  }
+
+  /** Shared on-hit hook for Knight & Ranger bespoke weapon special effects */
+  private triggerWeaponOnHitSpecial(
+    weaponArchetype: WeaponArchetype,
+    monster: Monster,
+    damage: number,
+    isCrit: boolean,
+    refineScale: number,
+    monsters: readonly Monster[],
+    isWordBullet: boolean
+  ): void {
+    if (weaponArchetype === 'melee_heavy_flame') {
+      this.fx.spawnSparks(
+        monster.x,
+        monster.getCenterY(),
+        ['#F5A84A', '#E07A3A', '#FFD166'],
+        8,
+        1.15
+      );
+    } else if (weaponArchetype === 'melee_bleed_saw') {
+      const bonus = monster.brokenVulnerable ? 0.65 : 0.45;
+      this.pendingWeaponEffects.push({
+        kind: 'saw_rend',
+        delay: 0.12,
+        monsterId: monster.id,
+        damage: Math.max(1, Math.round(damage * bonus)),
+        isCrit: false,
+      });
+    } else if (weaponArchetype === 'melee_chain_lightning') {
+      this.triggerChainLightning(monster, damage, isCrit, monsters);
+    } else if (weaponArchetype === 'melee_dragon_wave') {
+      this.fx.spawnShockwaveSlam(monster.x, monster.y, 1.15 * refineScale);
+      this.fx.spawnSparks(
+        monster.x,
+        monster.getCenterY(),
+        ['#D9584E', '#FFD166', '#E07A3A'],
+        10,
+        1.25
+      );
+      if (isCrit) {
+        this.lighting.triggerGoldFlash(0.25);
+      }
+    } else if (weaponArchetype === 'ranger_arrow_rain' && isWordBullet) {
+      this.queueSkyfallRain(
+        monster.x,
+        monster.getCenterY(),
+        damage,
+        refineScale,
+        6
+      );
+    }
   }
 
   private maybeSpawnEchoRicochet(
@@ -1619,9 +2340,35 @@ export class CombatSystem {
     impactWord?: string,
     isWordGolden?: boolean,
     isWordBullet = false,
-    sourceWordBullet?: WordBullet
+    sourceWordBullet?: WordBullet,
+    weaponArchetype: WeaponArchetype = 'mage_homing_orb',
+    refineScale = 1
   ): void {
-    this.fx.spawnStarburst(x, y, splashRadius >= 20 ? 1.2 : 0.9);
+    if (weaponArchetype === 'mage_frost_ring') {
+      this.fx.spawnWeaponBurstSprite('fx/burst_frost', x, y, {
+        startScale: 0.65 * refineScale,
+        endScale: 1.55 * refineScale,
+        maxAge: 0.32,
+      });
+      this.fx.spawnSparks(
+        x,
+        y,
+        ['#E4F6FA', '#A9D8EC', '#5F94B8'],
+        10,
+        1.0
+      );
+    } else if (weaponArchetype === 'mage_void_helix') {
+      this.fx.spawnStarburst(x, y, 1.15 * refineScale);
+      this.fx.spawnSparks(
+        x,
+        y,
+        ['#8E62AE', '#C9A2E0', '#FFD166'],
+        10,
+        1.1
+      );
+    } else {
+      this.fx.spawnStarburst(x, y, (splashRadius >= 20 ? 1.2 : 0.9) * refineScale);
+    }
     let primaryHit: Monster | null = null;
     let primaryDist = Infinity;
 
@@ -1640,6 +2387,9 @@ export class CombatSystem {
       if (isWordBullet) {
         this.callbacks.onWordBulletHit?.();
       }
+      if (weaponArchetype === 'mage_frost_ring') {
+        primaryHit.applyChill(2.0);
+      }
       this.applyMonsterHit(
         primaryHit,
         damage,
@@ -1655,7 +2405,7 @@ export class CombatSystem {
       }
     }
 
-    // Word-infused Mage orb splashes 50% damage within 20px AoE radius!
+    // Word-infused Mage orb splashes damage within AoE radius (and chills for Frost Grimoire!)
     if (splashRadius > 0 && splashRatio > 0) {
       const splashDmg = Math.max(1, Math.round(damage * splashRatio));
       for (let i = 0; i < monsters.length; i++) {
@@ -1663,6 +2413,9 @@ export class CombatSystem {
         if (!m.isAlive() || m === primaryHit) continue;
         const dist = Math.hypot(m.x - x, m.getCenterY() - y);
         if (dist <= splashRadius + m.config.size * 0.4) {
+          if (weaponArchetype === 'mage_frost_ring') {
+            m.applyChill(2.0);
+          }
           this.applyMonsterHit(
             m,
             splashDmg,
@@ -1688,6 +2441,95 @@ export class CombatSystem {
       if (item.delay <= 0) {
         this.pendingVolley.splice(i, 1);
         this.fireQueuedWordShot(item, monsters);
+      }
+    }
+
+    // 1b. Drain V1.1-P4 delayed bespoke weapon effects (saw rend, genesis starfall, skyfall rain)
+    for (let i = this.pendingWeaponEffects.length - 1; i >= 0; i--) {
+      const eff = this.pendingWeaponEffects[i];
+      eff.delay -= dt;
+      if (eff.delay > 0) continue;
+      this.pendingWeaponEffects.splice(i, 1);
+
+      if (eff.kind === 'saw_rend') {
+        const target = monsters.find(
+          (m) => m.id === eff.monsterId && m.isAlive()
+        );
+        if (target) {
+          this.fx.spawnSparks(
+            target.x,
+            target.getCenterY(),
+            ['#B5CF6A', '#86AE4C', '#FFF8E7'],
+            8,
+            1.1
+          );
+          this.applyMonsterHit(
+            target,
+            eff.damage,
+            target.x - this.player.x,
+            target.y - this.player.y,
+            4,
+            eff.isCrit
+          );
+        }
+      } else if (eff.kind === 'genesis_starfall') {
+        this.audio.playCannonBoom();
+        this.fx.spawnWeaponBurstSprite('fx/burst_genesis', eff.x, eff.y, {
+          startScale: 0.7 * eff.scale,
+          endScale: 1.65 * eff.scale,
+          maxAge: 0.34,
+          spin: 1.8,
+        });
+        this.fx.spawnShockwaveSlam(eff.x, eff.y + 4, 1.3 * eff.scale);
+        this.fx.spawnSparks(
+          eff.x,
+          eff.y,
+          ['#FFD166', '#FFF8E7', '#C9A2E0'],
+          12,
+          1.25
+        );
+        let popped = false;
+        for (let j = 0; j < monsters.length; j++) {
+          const m = monsters[j];
+          if (!m.isAlive()) continue;
+          const dist = Math.hypot(m.x - eff.x, m.getCenterY() - eff.y);
+          if (dist <= eff.radius + m.config.size * 0.4) {
+            const word = !popped ? eff.impactWord : undefined;
+            if (word) {
+              popped = true;
+              this.callbacks.onWordBulletHit?.();
+            }
+            this.applyMonsterHit(
+              m,
+              eff.damage,
+              m.x - eff.x,
+              m.y - eff.y,
+              9,
+              eff.isGolden,
+              word,
+              eff.isGolden
+            );
+          }
+        }
+      } else if (eff.kind === 'skyfall_arrow') {
+        this.audio.playBowShot(true);
+        this.fx.spawnSkyfallArrow(eff.x, eff.y, eff.scale);
+        const hitRad = 28 * eff.scale;
+        for (let j = 0; j < monsters.length; j++) {
+          const m = monsters[j];
+          if (!m.isAlive()) continue;
+          const dist = Math.hypot(m.x - eff.x, m.getCenterY() - eff.y);
+          if (dist <= hitRad + m.config.size * 0.4) {
+            this.applyMonsterHit(
+              m,
+              eff.damage,
+              m.x - eff.x,
+              m.y - eff.y,
+              6,
+              false
+            );
+          }
+        }
       }
     }
 
@@ -1923,11 +2765,17 @@ export class CombatSystem {
     this.fx.renderBossDiveLane(activeDiveLane);
 
     // 3. Update VoiceBolts & collisions (NO display word)
+    const heroPos = { x: this.player.x, y: this.player.y };
     for (let i = this.voiceBolts.length - 1; i >= 0; i--) {
       const bolt = this.voiceBolts[i];
-      const res = bolt.update(dt, monsters, (tx, ty, hex) => {
-        this.fx.spawnTrailSpark(tx, ty, hex);
-      });
+      const res = bolt.update(
+        dt,
+        monsters,
+        (tx, ty, hex) => {
+          this.fx.spawnTrailSpark(tx, ty, hex);
+        },
+        heroPos
+      );
 
       if (res.arrivedOrb) {
         this.detonateMageOrb(
@@ -1936,8 +2784,25 @@ export class CombatSystem {
           bolt.damage,
           bolt.knockback,
           bolt.splashRadius,
-          0.3,
+          bolt.weaponArchetype === 'mage_frost_ring' ? 0.55 : 0.3,
           bolt.isCrit,
+          monsters,
+          undefined,
+          false,
+          false,
+          undefined,
+          bolt.weaponArchetype,
+          bolt.refineScale
+        );
+      } else if (res.explodedBomb) {
+        this.detonatePineconeBomb(
+          bolt.x,
+          bolt.y,
+          bolt.damage,
+          bolt.knockback,
+          bolt.splashRadius || 48,
+          bolt.isCrit,
+          bolt.refineScale,
           monsters
         );
       } else if (bolt.isActive() && bolt.archetype !== 'mage_orb') {
@@ -1948,14 +2813,40 @@ export class CombatSystem {
           const dist = Math.hypot(m.x - bolt.x, m.getCenterY() - bolt.y);
           if (dist <= bolt.hitRadius + m.config.size * 0.4) {
             if (bolt.registerHit(m.id)) {
-              this.applyMonsterHit(
-                m,
-                bolt.damage,
-                dir.x,
-                dir.y,
-                bolt.knockback,
-                bolt.isCrit
-              );
+              if (bolt.weaponArchetype === 'ranger_aoe_bomb') {
+                this.detonatePineconeBomb(
+                  bolt.x,
+                  bolt.y,
+                  bolt.damage,
+                  bolt.knockback,
+                  bolt.splashRadius || 48,
+                  bolt.isCrit,
+                  bolt.refineScale,
+                  monsters
+                );
+              } else {
+                const effDmg =
+                  bolt.weaponArchetype === 'melee_bleed_saw' && m.brokenVulnerable
+                    ? Math.round(bolt.damage * 1.35)
+                    : bolt.damage;
+                this.applyMonsterHit(
+                  m,
+                  effDmg,
+                  dir.x,
+                  dir.y,
+                  bolt.knockback,
+                  bolt.isCrit
+                );
+                this.triggerWeaponOnHitSpecial(
+                  bolt.weaponArchetype,
+                  m,
+                  effDmg,
+                  bolt.isCrit,
+                  bolt.refineScale,
+                  monsters,
+                  false
+                );
+              }
               if (bolt.dead) break;
             }
           }
@@ -1971,9 +2862,14 @@ export class CombatSystem {
     // 4. Update WordBullets & collisions (pops CR-010 impactWord above struck monster's head!)
     for (let i = this.wordBullets.length - 1; i >= 0; i--) {
       const wb = this.wordBullets[i];
-      const res = wb.update(dt, monsters, (tx, ty, hex) => {
-        this.fx.spawnTrailSpark(tx, ty, hex);
-      });
+      const res = wb.update(
+        dt,
+        monsters,
+        (tx, ty, hex) => {
+          this.fx.spawnTrailSpark(tx, ty, hex);
+        },
+        heroPos
+      );
 
       if (res.arrivedOrb) {
         this.detonateMageOrb(
@@ -1988,7 +2884,22 @@ export class CombatSystem {
           wb.impactWord,
           wb.isGolden,
           true,
-          wb
+          wb,
+          wb.weaponArchetype,
+          wb.refineScale
+        );
+      } else if (res.explodedBomb) {
+        this.detonatePineconeBomb(
+          wb.x,
+          wb.y,
+          wb.damage,
+          wb.knockback,
+          wb.splashRadius || 54,
+          wb.isCrit,
+          wb.refineScale,
+          monsters,
+          wb.impactWord,
+          wb.isGolden
         );
       } else if (!wb.dead && wb.archetype !== 'mage_orb') {
         const dir = wb.getTravelDir();
@@ -2001,17 +2912,45 @@ export class CombatSystem {
               this.callbacks.onWordBulletHit?.();
               const wordForThisHit = !wb.wordPopped ? wb.impactWord : undefined;
               wb.wordPopped = true;
-              this.applyMonsterHit(
-                m,
-                wb.damage,
-                dir.x,
-                dir.y,
-                wb.knockback,
-                wb.isCrit,
-                wordForThisHit,
-                wb.isGolden
-              );
-              this.maybeSpawnEchoRicochet(m, wb, monsters);
+              if (wb.weaponArchetype === 'ranger_aoe_bomb') {
+                this.detonatePineconeBomb(
+                  wb.x,
+                  wb.y,
+                  wb.damage,
+                  wb.knockback,
+                  wb.splashRadius || 54,
+                  wb.isCrit,
+                  wb.refineScale,
+                  monsters,
+                  wordForThisHit,
+                  wb.isGolden
+                );
+              } else {
+                const effDmg =
+                  wb.weaponArchetype === 'melee_bleed_saw' && m.brokenVulnerable
+                    ? Math.round(wb.damage * 1.35)
+                    : wb.damage;
+                this.applyMonsterHit(
+                  m,
+                  effDmg,
+                  dir.x,
+                  dir.y,
+                  wb.knockback,
+                  wb.isCrit,
+                  wordForThisHit,
+                  wb.isGolden
+                );
+                this.triggerWeaponOnHitSpecial(
+                  wb.weaponArchetype,
+                  m,
+                  effDmg,
+                  wb.isCrit,
+                  wb.refineScale,
+                  monsters,
+                  true
+                );
+                this.maybeSpawnEchoRicochet(m, wb, monsters);
+              }
               if (wb.dead) break;
             }
           }

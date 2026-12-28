@@ -56,6 +56,37 @@ interface ChargeBurstRingFx {
   maxAge: number;
 }
 
+interface JaggedArcFx {
+  points: Array<{ x: number; y: number }>;
+  outerColor: number;
+  coreColor: number;
+  width: number;
+  age: number;
+  maxAge: number;
+}
+
+interface PixelBeamFx {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  outerColor: number;
+  coreColor: number;
+  width: number;
+  sonicRings: boolean;
+  age: number;
+  maxAge: number;
+}
+
+interface SkyfallArrowFx {
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  age: number;
+  duration: number;
+}
+
 interface DamagePopup {
   monsterId: string;
   sprite: Sprite;
@@ -210,6 +241,9 @@ export class FxSystem {
   private readonly spriteBursts: SpriteBurstFx[] = [];
   private readonly sonicRings: SonicRingFx[] = [];
   private readonly chargeBurstRings: ChargeBurstRingFx[] = [];
+  private readonly jaggedArcs: JaggedArcFx[] = [];
+  private readonly pixelBeams: PixelBeamFx[] = [];
+  private readonly skyfallArrows: SkyfallArrowFx[] = [];
   private readonly damagePopups: DamagePopup[] = [];
   private readonly healPopups: HealPopup[] = [];
   private readonly impactWords: ImpactWordPopup[] = [];
@@ -422,31 +456,195 @@ export class FxSystem {
     y: number,
     aimAngle: number,
     tier: WeaponTier,
-    swingDir: 1 | -1
+    swingDir: 1 | -1,
+    customTexKey?: string,
+    scaleMult = 1
   ): void {
     const texKey =
-      tier === 5
+      customTexKey ??
+      (tier === 5
         ? 'fx/slash_lv5'
         : tier === 3
           ? 'fx/slash_crit'
-          : 'fx/slash_arc';
+          : 'fx/slash_arc');
     const sp = new Sprite(this.assets.get(texKey));
     sp.anchor.set(0.5, 0.5);
     sp.position.set(Math.round(x), Math.round(y));
     sp.rotation = aimAngle;
-    const base = tier === 5 ? 1.25 : 1.0;
+    const base = (tier === 5 ? 1.25 : 1.0) * scaleMult;
     sp.scale.set(base, swingDir * base);
     this.fxLayer.addChild(sp);
     this.spriteBursts.push({
       sprite: sp,
       age: 0,
-      maxAge: 0.16,
+      maxAge: 0.17,
       startScaleX: base,
       startScaleY: swingDir * base,
-      endScaleX: base * 1.18,
-      endScaleY: swingDir * base * 1.12,
+      endScaleX: base * 1.22,
+      endScaleY: swingDir * base * 1.15,
       spin: 0,
     });
+  }
+
+  /** V1.1-P4: Generic weapon sprite burst (frost/aurora/genesis/explosion/skyfall/rune ring) */
+  spawnWeaponBurstSprite(
+    texKey: string,
+    x: number,
+    y: number,
+    opts?: {
+      startScale?: number;
+      endScale?: number;
+      maxAge?: number;
+      spin?: number;
+      rotation?: number;
+      tint?: number;
+    }
+  ): void {
+    const sp = new Sprite(this.assets.get(texKey));
+    sp.anchor.set(0.5, 0.5);
+    sp.position.set(Math.round(x), Math.round(y));
+    const s0 = opts?.startScale ?? 0.65;
+    const s1 = opts?.endScale ?? 1.45;
+    sp.scale.set(s0, s0);
+    if (opts?.rotation !== undefined) {
+      sp.rotation = opts.rotation;
+    }
+    if (opts?.tint !== undefined) {
+      sp.tint = opts.tint;
+    }
+    this.fxLayer.addChild(sp);
+    this.spriteBursts.push({
+      sprite: sp,
+      age: 0,
+      maxAge: opts?.maxAge ?? 0.3,
+      startScaleX: s0,
+      startScaleY: s0,
+      endScaleX: s1,
+      endScaleY: s1,
+      spin: opts?.spin ?? 0,
+    });
+  }
+
+  /** V1.1-P4: Pixel jagged lightning chain / void astral arc between points */
+  spawnLightningChain(
+    points: ReadonlyArray<{ x: number; y: number }>,
+    outerHex = '#A9D8EC',
+    coreHex = '#FFF8E7',
+    width = 3
+  ): void {
+    if (points.length < 2) return;
+    const jagged: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const perpX = -dy / dist;
+      const perpY = dx / dist;
+      const segs = Math.max(3, Math.min(7, Math.round(dist / 16)));
+      if (i === 0) jagged.push({ x: a.x, y: a.y });
+      for (let s = 1; s < segs; s++) {
+        const t = s / segs;
+        const jitter = (Math.random() - 0.5) * 14;
+        jagged.push({
+          x: Math.round(a.x + dx * t + perpX * jitter),
+          y: Math.round(a.y + dy * t + perpY * jitter),
+        });
+      }
+      jagged.push({ x: Math.round(b.x), y: Math.round(b.y) });
+    }
+    this.jaggedArcs.push({
+      points: jagged,
+      outerColor: hexToNumber(outerHex),
+      coreColor: hexToNumber(coreHex),
+      width,
+      age: 0,
+      maxAge: 0.2,
+    });
+  }
+
+  /** V1.1-P4: Crisp multi-layer pixel laser / aurora prism ray */
+  spawnPixelBeam(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    opts?: {
+      outerHex?: string;
+      coreHex?: string;
+      width?: number;
+      maxAge?: number;
+      sonicRings?: boolean;
+    }
+  ): void {
+    this.pixelBeams.push({
+      x1,
+      y1,
+      x2,
+      y2,
+      outerColor: hexToNumber(opts?.outerHex ?? '#FFD166'),
+      coreColor: hexToNumber(opts?.coreHex ?? '#FFF8E7'),
+      width: opts?.width ?? 6,
+      sonicRings: Boolean(opts?.sonicRings),
+      age: 0,
+      maxAge: opts?.maxAge ?? 0.24,
+    });
+  }
+
+  /** V1.1-P4: Overhead pixel thunder pillar strike (Storm Scepter) */
+  spawnThunderPillar(x: number, y: number, scale = 1): void {
+    this.spawnLightningChain(
+      [
+        { x: x + (Math.random() - 0.5) * 12, y: Math.max(0, y - 160) },
+        { x, y },
+      ],
+      '#93BCE6',
+      '#FFF8E7',
+      4
+    );
+    this.spawnWeaponBurstSprite('fx/pillar_thunder', x, y - 14, {
+      startScale: 0.9 * scale,
+      endScale: 1.25 * scale,
+      maxAge: 0.24,
+    });
+    this.spawnShockwaveSlam(x, y + 4, 0.85 * scale);
+    this.spawnSparks(x, y - 6, ['#A9D8EC', '#FFF8E7', '#FFD166'], 10, 1.15);
+  }
+
+  /** V1.1-P4: Spinning golden genesis rune circle (Genesis Codex) */
+  spawnGenesisRuneCircle(x: number, y: number, scale = 1): void {
+    this.spawnWeaponBurstSprite('fx/ult_rune_ring', x, y, {
+      startScale: 0.85 * scale,
+      endScale: 1.45 * scale,
+      maxAge: 0.56,
+      spin: 3.4,
+      tint: 0xffd166,
+    });
+  }
+
+  /** V1.1-P4: Falling diagonal divine light arrow (Skyfall Divine Bow) */
+  spawnSkyfallArrow(targetX: number, targetY: number, scale = 1): void {
+    this.skyfallArrows.push({
+      startX: targetX - 38,
+      startY: Math.max(0, targetY - 120),
+      targetX,
+      targetY,
+      age: 0,
+      duration: 0.16,
+    });
+    this.spawnWeaponBurstSprite('fx/burst_skyfall', targetX, targetY - 6, {
+      startScale: 0.65 * scale,
+      endScale: 1.35 * scale,
+      maxAge: 0.26,
+    });
+    this.spawnSparks(
+      targetX,
+      targetY - 4,
+      ['#FFD166', '#FFF8E7', '#F5A84A'],
+      6,
+      0.95
+    );
   }
 
   spawnParrotSonicRing(x: number, y: number, facing: 1 | -1): void {
@@ -1485,6 +1683,99 @@ export class FxSystem {
         .stroke({ width: 2, color: 0xfff8e7, alpha: alpha * 0.78 });
     }
 
+    // 3b. V1.1-P4 Jagged Pixel Lightning Chains & Void Astral Arcs
+    for (let i = this.jaggedArcs.length - 1; i >= 0; i--) {
+      const arc = this.jaggedArcs[i];
+      arc.age += dt;
+      if (arc.age >= arc.maxAge) {
+        this.jaggedArcs.splice(i, 1);
+        continue;
+      }
+      const alpha = Math.max(0, 1 - arc.age / arc.maxAge);
+      if (arc.points.length >= 2) {
+        this.ringGfx.moveTo(arc.points[0].x, arc.points[0].y);
+        for (let k = 1; k < arc.points.length; k++) {
+          this.ringGfx.lineTo(arc.points[k].x, arc.points[k].y);
+        }
+        this.ringGfx.stroke({
+          width: arc.width + 2,
+          color: arc.outerColor,
+          alpha: alpha * 0.85,
+        });
+
+        this.ringGfx.moveTo(arc.points[0].x, arc.points[0].y);
+        for (let k = 1; k < arc.points.length; k++) {
+          this.ringGfx.lineTo(arc.points[k].x, arc.points[k].y);
+        }
+        this.ringGfx.stroke({
+          width: Math.max(1, arc.width - 1),
+          color: arc.coreColor,
+          alpha,
+        });
+      }
+    }
+
+    // 3c. V1.1-P4 Pixel Railgun / Aurora Prism Beams
+    for (let i = this.pixelBeams.length - 1; i >= 0; i--) {
+      const b = this.pixelBeams[i];
+      b.age += dt;
+      if (b.age >= b.maxAge) {
+        this.pixelBeams.splice(i, 1);
+        continue;
+      }
+      const u = b.age / b.maxAge;
+      const alpha = Math.max(0, 1 - u);
+      const w = Math.max(2, Math.round(b.width * (1 - u * 0.55)));
+      this.ringGfx
+        .moveTo(Math.round(b.x1), Math.round(b.y1))
+        .lineTo(Math.round(b.x2), Math.round(b.y2))
+        .stroke({ width: w + 2, color: b.outerColor, alpha: alpha * 0.85 });
+      this.ringGfx
+        .moveTo(Math.round(b.x1), Math.round(b.y1))
+        .lineTo(Math.round(b.x2), Math.round(b.y2))
+        .stroke({
+          width: Math.max(1, Math.round(w * 0.5)),
+          color: b.coreColor,
+          alpha,
+        });
+
+      if (b.sonicRings) {
+        const dx = b.x2 - b.x1;
+        const dy = b.y2 - b.y1;
+        for (let r = 1; r <= 3; r++) {
+          const t = r * 0.25;
+          const rx = Math.round(b.x1 + dx * t);
+          const ry = Math.round(b.y1 + dy * t);
+          this.ringGfx
+            .circle(rx, ry, Math.round(5 + u * 14))
+            .stroke({ width: 2, color: b.outerColor, alpha: alpha * 0.75 });
+        }
+      }
+    }
+
+    // 3d. V1.1-P4 Skyfall Falling Divine Light Arrows
+    for (let i = this.skyfallArrows.length - 1; i >= 0; i--) {
+      const a = this.skyfallArrows[i];
+      a.age += dt;
+      if (a.age >= a.duration) {
+        this.skyfallArrows.splice(i, 1);
+        continue;
+      }
+      const p = Math.min(1, a.age / a.duration);
+      const cx = a.startX + (a.targetX - a.startX) * p;
+      const cy = a.startY + (a.targetY - a.startY) * p;
+      const tailX = cx - (a.targetX - a.startX) * 0.28;
+      const tailY = cy - (a.targetY - a.startY) * 0.28;
+      this.ringGfx
+        .moveTo(Math.round(tailX), Math.round(tailY))
+        .lineTo(Math.round(cx), Math.round(cy))
+        .stroke({ width: 4, color: 0xffd166, alpha: 0.9 });
+      this.ringGfx
+        .moveTo(Math.round(tailX), Math.round(tailY))
+        .lineTo(Math.round(cx), Math.round(cy))
+        .stroke({ width: 2, color: 0xfff8e7, alpha: 1 });
+    }
+
     // 4. Merged floating damage numbers
     for (let i = this.damagePopups.length - 1; i >= 0; i--) {
       const d = this.damagePopups[i];
@@ -2096,6 +2387,9 @@ export class FxSystem {
     this.spectacleGfx.clear();
     this.sonicRings.length = 0;
     this.chargeBurstRings.length = 0;
+    this.jaggedArcs.length = 0;
+    this.pixelBeams.length = 0;
+    this.skyfallArrows.length = 0;
     this.frostWaves.length = 0;
     this.overloadColumns.length = 0;
     this.speechlessWaves.length = 0;

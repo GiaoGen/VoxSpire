@@ -1486,6 +1486,120 @@ export class AudioSynth {
     }
   }
 
+  /** V1.1-P4: Crisp electric crackle + high-voltage zap for Thunder Claymore / Storm Scepter */
+  playLightningZap(): void {
+    if (!this.canTrigger('lightning_zap', 55)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      const now = ctx.currentTime;
+      this.playFilteredNoise(ctx, now, 0.1, 4600, 1200, 0.2, 'bandpass', 2.6);
+      this.playTone(ctx, {
+        type: 'sawtooth',
+        startFreq: 1680,
+        endFreq: 420,
+        startTime: now,
+        duration: 0.085,
+        peakGain: 0.14,
+      });
+      this.playTone(ctx, {
+        type: 'square',
+        startFreq: 2420,
+        endFreq: 880,
+        startTime: now + 0.025,
+        duration: 0.065,
+        peakGain: 0.09,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** V1.1-P4: Punchy low cannon thump + explosive crunch for Pinecone Cannon / Dragonblade */
+  playCannonBoom(): void {
+    if (!this.canTrigger('cannon_boom', 75)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      this.notifyLoudSound();
+      const now = ctx.currentTime;
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: 175,
+        endFreq: 38,
+        startTime: now,
+        duration: 0.24,
+        peakGain: 0.28,
+      });
+      this.playFilteredNoise(ctx, now, 0.19, 980, 140, 0.22, 'lowpass', 1.2);
+      this.playTone(ctx, {
+        type: 'sawtooth',
+        startFreq: 260,
+        endFreq: 72,
+        startTime: now + 0.01,
+        duration: 0.12,
+        peakGain: 0.11,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** V1.1-P4: Piercing high-energy railgun discharge + harmonic shimmer for Railbow / Aurora Prism */
+  playLaserRail(): void {
+    if (!this.canTrigger('laser_rail', 65)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      this.notifyLoudSound();
+      const now = ctx.currentTime;
+      this.playTone(ctx, {
+        type: 'sawtooth',
+        startFreq: 1920,
+        endFreq: 260,
+        startTime: now,
+        duration: 0.16,
+        peakGain: 0.16,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 2637.02,
+        endFreq: 1318.51,
+        startTime: now + 0.01,
+        duration: 0.18,
+        peakGain: 0.13,
+      });
+      this.playFilteredNoise(ctx, now, 0.12, 3600, 900, 0.12, 'highpass', 1.8);
+    } catch {
+      // Ignore
+    }
+  }
+
+  /** V1.1-P4: Spinning boomerang whoosh for Phantom Moon Boomerang */
+  playBoomerangThrow(): void {
+    if (!this.canTrigger('boomerang', 60)) return;
+    const ctx = this.getReadyContext();
+    if (!ctx || !this.lowpassFilter) return;
+
+    try {
+      const now = ctx.currentTime;
+      this.playFilteredNoise(ctx, now, 0.14, 650, 2100, 0.13, 'bandpass', 2.4);
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: 420,
+        endFreq: 840,
+        startTime: now,
+        duration: 0.09,
+        peakGain: 0.1,
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
   private playFilteredNoise(
     ctx: AudioContext,
     startTime: number,

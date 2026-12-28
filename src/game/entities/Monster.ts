@@ -96,12 +96,13 @@ export class Monster {
   dead = false;
   fledOffscreen = false;
 
-  // Stage 3: Bubble, defense break, stun, freeze & speechless states
+  // Stage 3: Bubble, defense break, stun, freeze, chill & speechless states
   bubble: MonsterBubble | null = null;
   brokenVulnerable = false;
   armorBroken = false;
   stunTimer = 0;
   freezeTimer = 0;
+  chillTimer = 0;
   speechlessTimer = 0;
 
   // Stage 4: Topic elite, vine-bloom flee & Owl King / Cloud Guardian boss state
@@ -414,6 +415,11 @@ export class Monster {
     this.redrawHpBar();
   }
 
+  applyChill(sec: number): void {
+    if (!this.isAlive()) return;
+    this.chillTimer = Math.max(this.chillTimer, sec);
+  }
+
   applyFreeze(sec: number): void {
     if (!this.isAlive()) return;
     this.freezeTimer = Math.max(this.freezeTimer, sec);
@@ -709,6 +715,9 @@ export class Monster {
     }
     if (this.freezeTimer > 0) {
       this.freezeTimer = Math.max(0, this.freezeTimer - dt);
+    }
+    if (this.chillTimer > 0) {
+      this.chillTimer = Math.max(0, this.chillTimer - dt);
     }
     if (this.speechlessTimer > 0) {
       this.speechlessTimer = Math.max(0, this.speechlessTimer - dt);
@@ -1077,6 +1086,7 @@ export class Monster {
           const mLen = Math.hypot(moveX, moveY);
           if (mLen > 0.01) {
             const speechlessMult = this.speechlessTimer > 0 ? 0.5 : 1.0;
+            const chillMult = this.chillTimer > 0 ? 0.6 : 1.0;
             const burrowBurst =
               this.kind === 'mole_nitpicker' && this.specialActiveTimer > 0
                 ? 1.65
@@ -1088,6 +1098,7 @@ export class Monster {
               this.speedMult *
               burrowBurst *
               speechlessMult *
+              chillMult *
               (this.hurtTimer > 0 ? 0.35 : 1);
             this.x += (moveX / mLen) * spd * dt;
             this.y += (moveY / mLen) * spd * dt;
