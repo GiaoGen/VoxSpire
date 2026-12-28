@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resolveAudioUrlCandidates } from '@/game/core/BgmPlayer';
 import { OnsetDetector } from '@/voice/OnsetDetector';
 import {
   ECHO_GUARD_FRAMES,
@@ -333,5 +334,21 @@ describe('VadEngine', () => {
 
     // Subsequent flush with no new audio returns null
     expect(vad.flushChargeSegment()).toBeNull();
+  });
+});
+
+describe('Safari audio compatibility', () => {
+  it('prefers MP3 over OGG when Ogg Vorbis is unsupported (Safari) and falls back cleanly on Chrome', () => {
+    expect(resolveAudioUrlCandidates('/audio/bgm_battle.ogg', false)).toEqual([
+      '/audio/bgm_battle.mp3',
+      '/audio/bgm_battle.ogg',
+    ]);
+    expect(resolveAudioUrlCandidates('/audio/bgm_lobby.ogg', true)).toEqual([
+      '/audio/bgm_lobby.ogg',
+      '/audio/bgm_lobby.mp3',
+    ]);
+    expect(resolveAudioUrlCandidates('/audio/custom.wav', false)).toEqual([
+      '/audio/custom.wav',
+    ]);
   });
 });

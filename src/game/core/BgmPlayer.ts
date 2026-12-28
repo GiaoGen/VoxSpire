@@ -12,6 +12,64 @@ const BOSS_INTENSITY_GAIN = 1.14;
 const BOSS_RAMP_SEC = 0.55;
 const MIN_EXP_VALUE = 0.0001;
 
+let cachedOggSupport: boolean | null = null;
+
+/**
+ * Detects whether the current browser natively decodes Ogg Vorbis audio.
+ * Safari (macOS & iOS) returns empty string and should use MP3 tracks directly.
+ */
+export function browserSupportsOggVorbis(): boolean {
+  if (cachedOggSupport !== null) return cachedOggSupport;
+  if (typeof document === 'undefined') return true;
+  try {
+    const audio = document.createElement('audio');
+    if (!audio || typeof audio.canPlayType !== 'function') {
+      cachedOggSupport = false;
+      return false;
+    }
+    const support = audio.canPlayType('audio/ogg; codecs="vorbis"');
+    cachedOggSupport = support === 'probably' || support === 'maybe';
+    return cachedOggSupport;
+  } catch {
+    cachedOggSupport = false;
+    return false;
+  }
+}
+
+/**
+ * Resolves ordered audio URL candidates for cross-browser playback (Safari MP3 + Chrome OGG).
+ */
+export function resolveAudioUrlCandidates(
+  url: string,
+  oggSupported: boolean = browserSupportsOggVorbis()
+): string[] {
+  if (/\.ogg$/i.test(url)) {
+    const mp3Url = url.replace(/\.ogg$/i, '.mp3');
+    return oggSupported ? [url, mp3Url] : [mp3Url, url];
+  }
+  return [url];
+}
+
+function decodeAudioDataSafe(
+  ctx: AudioContext,
+  buffer: ArrayBuffer
+): Promise<AudioBuffer> {
+  return new Promise<AudioBuffer>((resolve, reject) => {
+    try {
+      const maybePromise = ctx.decodeAudioData(
+        buffer,
+        (decoded) => resolve(decoded),
+        (err) => reject(err ?? new Error('Audio decode failed'))
+      );
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(resolve, reject);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
 /**
  * SSR-safe Web Audio API looping BGM player with speaking ducking (-8dB),
  * Space Focus lowpass sweep (16000Hz <-> 800Hz), and Stage 4 L4+ Boss intensity
@@ -295,6 +353,16 @@ export class BgmPlayer {
     this.duckGain = duck;
     this.intensityGain = intensity;
     this.masterGain = master;
+
+    // Safari may mark output AudioContext as 'interrupted' when mic opens;
+    // try gently resuming when transitioning out of interruption.
+    ctx.onstatechange = () => {
+      if (this.destroyed || this.ctx !== ctx) return;
+      if (ctx.state === 'suspended' && this.source && !this.muted) {
+        void ctx.resume().catch(() => {});
+      }
+    };
+
     return ctx;
   }
 
@@ -310,16 +378,22 @@ export class BgmPlayer {
 
     const promise = (async (): Promise<AudioBuffer | null> => {
       try {
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        const arrayBuf = await res.arrayBuffer();
-        if (this.destroyed || this.ctx !== ctx) return null;
-        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
-        if (!this.destroyed) {
-          this.bufferCache.set(url, decoded);
+        const candidates = resolveAudioUrlCandidates(url);
+        for (const candidateUrl of candidates) {
+          try {
+            const res = await fetch(candidateUrl);
+            if (!res.ok) continue;
+            const arrayBuf = await res.arrayBuffer();
+            if (this.destroyed || this.ctx !== ctx) return null;
+            const decoded = await decodeAudioDataSafe(ctx, arrayBuf.slice(0));
+            if (!this.destroyed) {
+              this.bufferCache.set(url, decoded);
+            }
+            return decoded;
+          } catch {
+            // Try next format candidate (e.g. .ogg -> .mp3 on Safari)
+          }
         }
-        return decoded;
-      } catch {
         return null;
       } finally {
         this.inflightLoads.delete(url);

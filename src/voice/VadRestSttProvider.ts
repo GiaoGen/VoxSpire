@@ -41,9 +41,40 @@ interface WorkletFrameMessage {
   rms?: number;
 }
 
+interface BrowserSpeechRecognitionAlternative {
+  transcript?: string;
+}
+
+interface BrowserSpeechRecognitionResult {
+  isFinal?: boolean;
+  0?: BrowserSpeechRecognitionAlternative;
+}
+
+interface BrowserSpeechRecognitionEvent {
+  resultIndex?: number;
+  results?: ArrayLike<BrowserSpeechRecognitionResult>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
 type AudioGlobal = typeof globalThis & {
   AudioContext?: typeof AudioContext;
   webkitAudioContext?: typeof AudioContext;
+  SpeechRecognition?: BrowserSpeechRecognitionCtor;
+  webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
 };
 
 const WORKLET_URL = '/worklets/vad-processor.js';
@@ -86,7 +117,8 @@ function mapGetUserMediaError(err: unknown): VoiceError {
 
   return {
     code: 'MIC_UNSUPPORTED',
-    message: '当前浏览器环境不支持麦克风采集（请使用 Chrome/Edge 及 HTTPS 或 localhost）。',
+    message:
+      '当前浏览器环境不支持麦克风采集（请使用 Safari / Chrome / Edge 及 HTTPS 或 localhost）。',
   };
 }
 
@@ -210,6 +242,12 @@ export class VadRestSttProvider implements VoiceProvider {
   private lastSttLatencyMs: number | null = null;
   private readonly latencyRing: number[] = [];
 
+  // Optional Safari / Chrome SpeechRecognition fallback when /api/stt has no API Key
+  private speechRecognition: BrowserSpeechRecognition | null = null;
+  private webSpeechFallbackActive = false;
+  private webSpeechRestartTimer: ReturnType<typeof setTimeout> | null = null;
+  private webSpeechDisabledByError = false;
+
   private readonly listeners: {
     [K in keyof VoiceProviderEvents]: Set<VoiceProviderEvents[K]>;
   } = {
@@ -249,27 +287,10 @@ export class VadRestSttProvider implements VoiceProvider {
       throw new Error(error.code);
     }
 
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-    } catch (err) {
-      const mapped = mapGetUserMediaError(err);
-      this.state = 'error';
-      this.emit('error', mapped);
-      throw err;
-    }
-
     const audioGlobal = globalThis as AudioGlobal;
     const AudioContextCtor =
       audioGlobal.AudioContext || audioGlobal.webkitAudioContext;
     if (!AudioContextCtor) {
-      stream.getTracks().forEach((track) => track.stop());
       const error: VoiceError = {
         code: 'MIC_UNSUPPORTED',
         message: '当前浏览器不支持 Web Audio API。',
@@ -279,11 +300,55 @@ export class VadRestSttProvider implements VoiceProvider {
       throw new Error(error.code);
     }
 
+    // Safari requires creating and resuming AudioContext synchronously within
+    // the user gesture handler BEFORE awaiting getUserMedia().
     const audioCtx = new AudioContextCtor();
+    if (audioCtx.state !== 'running') {
+      void audioCtx.resume().catch(() => {});
+    }
+
+    let stream: MediaStream;
     try {
-      if (audioCtx.state === 'suspended') {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch (firstErr) {
+        const errName = firstErr instanceof Error ? firstErr.name : '';
+        if (
+          errName === 'OverconstrainedError' ||
+          errName === 'NotReadableError' ||
+          errName === 'ConstraintNotSatisfiedError'
+        ) {
+          // Hackintosh / Safari fallback with relaxed constraints
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } else {
+          throw firstErr;
+        }
+      }
+    } catch (err) {
+      void audioCtx.close().catch(() => {});
+      const mapped = mapGetUserMediaError(err);
+      this.state = 'error';
+      this.emit('error', mapped);
+      throw err;
+    }
+
+    try {
+      if (audioCtx.state !== 'running') {
         await audioCtx.resume();
       }
+
+      audioCtx.onstatechange = () => {
+        if (!this.running || this.audioCtx !== audioCtx) return;
+        if (audioCtx.state === 'suspended') {
+          void audioCtx.resume().catch(() => {});
+        }
+      };
 
       const sourceNode = audioCtx.createMediaStreamSource(stream);
       const silentGainNode = audioCtx.createGain();
@@ -342,6 +407,8 @@ export class VadRestSttProvider implements VoiceProvider {
       this.vad.setMode(this.mode);
       this.consecutiveFailures = 0;
       this.pendingSegments = [];
+      this.webSpeechFallbackActive = false;
+      this.webSpeechDisabledByError = false;
       this.running = true;
       this.state = this.resolveInitialState();
     } catch (err) {
@@ -360,6 +427,7 @@ export class VadRestSttProvider implements VoiceProvider {
   stop(): void {
     this.running = false;
     this.pendingSegments = [];
+    this.stopWebSpeechFallback();
 
     for (const controller of this.activeControllers) {
       controller.abort();
@@ -411,6 +479,7 @@ export class VadRestSttProvider implements VoiceProvider {
 
     if (this.audioCtx) {
       const ctx = this.audioCtx;
+      ctx.onstatechange = null;
       this.audioCtx = null;
       void ctx.close().catch(() => {});
     }
@@ -475,6 +544,11 @@ export class VadRestSttProvider implements VoiceProvider {
   setByokConfig(cfg: Partial<ByokConfig>): void {
     if (cfg.apiKey !== undefined) {
       this.byok.apiKey = cfg.apiKey;
+      // Re-enable cloud /api/stt immediately once user supplies a BYOK key
+      if (cfg.apiKey.trim() && this.webSpeechFallbackActive) {
+        this.stopWebSpeechFallback();
+        this.consecutiveFailures = 0;
+      }
     }
     if (cfg.baseUrl !== undefined) {
       this.byok.baseUrl = cfg.baseUrl;
@@ -539,6 +613,9 @@ export class VadRestSttProvider implements VoiceProvider {
 
   private enqueueSegmentUpload(segment: VadSegment): void {
     if (!this.running) return;
+    // When browser SpeechRecognition fallback is active (no cloud STT key),
+    // skip redundant /api/stt uploads while keeping 0ms VAD voice bolts live.
+    if (this.webSpeechFallbackActive) return;
 
     if (this.inFlightStt < MAX_IN_FLIGHT_STT) {
       void this.uploadSegment(segment);
@@ -622,6 +699,23 @@ export class VadRestSttProvider implements VoiceProvider {
             : data?.error === 'STT_TIMEOUT'
               ? 'STT_TIMEOUT'
               : 'STT_UNAVAILABLE';
+
+        // If /api/stt has no API key configured, seamlessly activate browser
+        // SpeechRecognition / webkitSpeechRecognition (e.g. macOS Safari) so
+        // real-mic playtesting still converts speech into word bullets.
+        if (
+          mappedCode === 'STT_UNAVAILABLE' &&
+          !this.byok.apiKey.trim() &&
+          this.tryStartWebSpeechFallback()
+        ) {
+          this.emit('error', {
+            code: 'STT_UNAVAILABLE',
+            message:
+              '未配置云端 STT Key：已自动启用 Safari/浏览器内置语音识别（填写硅基流动 BYOK 可获极速精准识别）。',
+          });
+          return;
+        }
+
         this.recordSttFailure(
           mappedCode,
           data?.message || '语音识别暂不可用，可继续使用文本模拟或填写 BYOK。'
@@ -700,6 +794,123 @@ export class VadRestSttProvider implements VoiceProvider {
         code: 'STT_REPEATED_FAILURE',
         message: '语音识别连续失败，可展开文本模拟（Shift+D）或填写 BYOK API Key。',
       });
+    }
+  }
+
+  private tryStartWebSpeechFallback(): boolean {
+    if (this.webSpeechFallbackActive) return true;
+    if (this.webSpeechDisabledByError || !this.running) return false;
+
+    const audioGlobal = globalThis as AudioGlobal;
+    const SpeechCtor =
+      audioGlobal.SpeechRecognition || audioGlobal.webkitSpeechRecognition;
+    if (!SpeechCtor) return false;
+
+    try {
+      const recognition = new SpeechCtor();
+      recognition.lang = this.locale;
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onresult = (event: BrowserSpeechRecognitionEvent) => {
+        if (!this.running || !this.webSpeechFallbackActive) return;
+        const results = event.results;
+        if (!results) return;
+        const startIdx = Math.max(0, event.resultIndex ?? 0);
+        for (let i = startIdx; i < results.length; i += 1) {
+          const res = results[i];
+          if (!res || !res.isFinal) continue;
+          const raw = res[0]?.transcript ?? '';
+          const cleanedText = stripSenseVoiceTags(raw);
+          if (!cleanedText) continue;
+
+          this.seq += 1;
+          const utterance: UtteranceResult = {
+            id: `webspeech-${this.seq}`,
+            seq: this.seq,
+            text: cleanedText,
+            durationMs: Math.max(400, cleanedText.length * 140),
+            isCharged: this.mode === 'charging',
+            chargeSec: 0,
+            sttLatencyMs: 0,
+            source: 'webspeech',
+          };
+          this.emit('utterance', utterance);
+        }
+      };
+
+      recognition.onerror = (evt: { error?: string }) => {
+        const errType = evt?.error ?? '';
+        if (
+          errType === 'not-allowed' ||
+          errType === 'service-not-allowed' ||
+          errType === 'language-not-supported'
+        ) {
+          this.webSpeechDisabledByError = true;
+          this.stopWebSpeechFallback();
+        }
+      };
+
+      recognition.onend = () => {
+        if (
+          !this.running ||
+          !this.webSpeechFallbackActive ||
+          this.webSpeechDisabledByError
+        ) {
+          return;
+        }
+        if (this.webSpeechRestartTimer) {
+          clearTimeout(this.webSpeechRestartTimer);
+        }
+        this.webSpeechRestartTimer = setTimeout(() => {
+          this.webSpeechRestartTimer = null;
+          if (
+            !this.running ||
+            !this.webSpeechFallbackActive ||
+            this.speechRecognition !== recognition
+          ) {
+            return;
+          }
+          try {
+            recognition.start();
+          } catch {
+            // Ignore restart race if already active
+          }
+        }, 250);
+      };
+
+      recognition.start();
+      this.speechRecognition = recognition;
+      this.webSpeechFallbackActive = true;
+      return true;
+    } catch {
+      this.webSpeechDisabledByError = true;
+      return false;
+    }
+  }
+
+  private stopWebSpeechFallback(): void {
+    this.webSpeechFallbackActive = false;
+    if (this.webSpeechRestartTimer) {
+      clearTimeout(this.webSpeechRestartTimer);
+      this.webSpeechRestartTimer = null;
+    }
+    if (this.speechRecognition) {
+      const rec = this.speechRecognition;
+      this.speechRecognition = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.stop();
+      } catch {
+        try {
+          rec.abort();
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 

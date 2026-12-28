@@ -1271,6 +1271,15 @@ export class AudioSynth {
     this.lowpassFilter = lowpass;
     this.duckGain = duck;
     this.masterGain = master;
+
+    // Safari may pause output AudioContext while getUserMedia acquires the mic.
+    ctx.onstatechange = () => {
+      if (this.ctx !== ctx) return;
+      if (ctx.state === 'suspended' && !this.muted && this.volume > 0) {
+        void ctx.resume().catch(() => {});
+      }
+    };
+
     return ctx;
   }
 

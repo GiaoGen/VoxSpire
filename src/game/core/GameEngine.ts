@@ -3096,6 +3096,12 @@ export class GameEngine implements GameEngineHandle {
       this.voiceInputSource = 'mic';
       this.micActive = true;
       this.micErrorCode = null;
+      // Safari can temporarily suspend output AudioContexts while opening a mic stream;
+      // gently re-unlock SFX & BGM right after mic acquisition succeeds.
+      this.audio?.unlock();
+      if (!this.bgmMuted) {
+        this.bgm?.unlockAndPlay();
+      }
       this.pushSnapshotNow();
       return true;
     } catch (err) {

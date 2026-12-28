@@ -54,6 +54,7 @@ export class MicMeter {
   private audioCtx: AudioContext | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private analyser: AnalyserNode | null = null;
+  private silentGainNode: GainNode | null = null;
   private buffer: Float32Array<ArrayBuffer> | null = null;
   private running = false;
 
@@ -72,41 +73,71 @@ export class MicMeter {
       );
     }
 
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-    } catch (err) {
-      throw classifyMicError(err);
-    }
-
     const audioGlobal = globalThis as AudioGlobal;
     const AudioContextCtor =
       audioGlobal.AudioContext || audioGlobal.webkitAudioContext;
     if (!AudioContextCtor) {
-      stream.getTracks().forEach((track) => track.stop());
       throw createMicError('MIC_UNSUPPORTED', 'Web Audio API unavailable');
     }
 
+    // Safari requires creating and resuming AudioContext synchronously inside
+    // the user gesture handler BEFORE awaiting getUserMedia().
     const audioCtx = new AudioContextCtor();
+    if (audioCtx.state !== 'running') {
+      void audioCtx.resume().catch(() => {});
+    }
+
+    let stream: MediaStream;
     try {
-      if (audioCtx.state === 'suspended') {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch (firstErr) {
+        const errName =
+          firstErr instanceof Error ? firstErr.name : '';
+        if (
+          errName === 'OverconstrainedError' ||
+          errName === 'NotReadableError' ||
+          errName === 'ConstraintNotSatisfiedError'
+        ) {
+          // Hackintosh / Safari fallback with plain audio constraints
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } else {
+          throw firstErr;
+        }
+      }
+    } catch (err) {
+      void audioCtx.close().catch(() => {});
+      throw classifyMicError(err);
+    }
+
+    try {
+      if (audioCtx.state !== 'running') {
         await audioCtx.resume();
       }
       const sourceNode = audioCtx.createMediaStreamSource(stream);
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
+
+      // Connect through a zero-gain sink to destination so Safari WebKit always
+      // pulls frames through the AnalyserNode graph without playing feedback.
+      const silentGainNode = audioCtx.createGain();
+      silentGainNode.gain.value = 0;
+
       sourceNode.connect(analyser);
+      analyser.connect(silentGainNode);
+      silentGainNode.connect(audioCtx.destination);
 
       this.stream = stream;
       this.audioCtx = audioCtx;
       this.sourceNode = sourceNode;
       this.analyser = analyser;
+      this.silentGainNode = silentGainNode;
       this.buffer = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
       this.running = true;
     } catch (err) {
@@ -135,6 +166,15 @@ export class MicMeter {
         // ignore teardown errors
       }
       this.analyser = null;
+    }
+
+    if (this.silentGainNode) {
+      try {
+        this.silentGainNode.disconnect();
+      } catch {
+        // ignore teardown errors
+      }
+      this.silentGainNode = null;
     }
 
     if (this.stream) {
