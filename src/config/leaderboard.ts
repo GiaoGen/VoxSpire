@@ -1,10 +1,45 @@
-import { DEBATE_TOPICS } from '@/config/topics';
-import type { GameMode, LeaderboardEntry } from '@/game/core/types';
+import { ADHD_SEED_WORDS } from '@/config/adhdSeeds';
+import { DEBATE_TOPICS, getTopicById } from '@/config/topics';
+import type {
+  GameMode,
+  LeaderboardChallengeTarget,
+  LeaderboardEntry,
+  LeaderboardHighlight,
+  WowType,
+} from '@/game/core/types';
 
 export const ENDLESS_BOARD_KEY = 'endless';
 export const CUSTOM_TOPIC_BOARD_KEY = 'topic:custom';
 export const DEFAULT_PLAYER_NAME = '林间旅人';
 export const MAX_LEADERBOARD_ENTRIES = 20;
+
+/**
+ * V1.4 database-friendly hard caps (guaranteed <1.2KB per Postgres row,
+ * safely under the 2KB TOAST threshold; zero raw utterance transcripts).
+ */
+export const LEADERBOARD_LIMITS = {
+  MAX_PLAYER_NAME_CHARS: 16,
+  MAX_TOP_QUOTE_CHARS: 36,
+  MAX_HIGHLIGHTS: 3,
+  MAX_HIGHLIGHT_TEXT_CHARS: 36,
+  MAX_ADHD_ROUTE_NODES: 10,
+  MAX_ADHD_NODE_CHARS: 16,
+  MAX_ADHD_NODE_BYTES: 21,
+  MAX_AI_COMMENT_CHARS: 50,
+  MAX_TOPIC_TITLE_CHARS: 28,
+  MAX_SEED_WORD_CHARS: 24,
+  MAX_SEED_WORD_BYTES: 48,
+  MAX_METADATA_BYTES: 1024,
+  MAX_POST_BODY_BYTES: 4096,
+} as const;
+
+const VALID_WOW_TYPES = new Set<WowType>([
+  'ANALOGY',
+  'REBUTTAL',
+  'HUMOR',
+  'INSIGHT',
+  'STORY',
+]);
 
 export interface LeaderboardBoardSpec {
   readonly key: string;
@@ -13,9 +48,17 @@ export interface LeaderboardBoardSpec {
   readonly labelEn: string;
   readonly shortZh: string;
   readonly shortEn: string;
+  readonly emoji?: string;
+  readonly categoryZh?: string;
+  readonly categoryEn?: string;
   readonly topicId?: string;
 }
 
+/**
+ * V1.4 curated boards: ADHD Mind-Drift + 12 official debate topics.
+ * Legacy `topic:custom` is intentionally omitted from default tabs while
+ * remaining readable via `getBoardSpec` & `isValidBoardKey`.
+ */
 export const LEADERBOARD_BOARDS: readonly LeaderboardBoardSpec[] = [
   {
     key: ENDLESS_BOARD_KEY,
@@ -24,24 +67,20 @@ export const LEADERBOARD_BOARDS: readonly LeaderboardBoardSpec[] = [
     labelEn: 'ADHD Mind-Drift',
     shortZh: 'ADHD 漫游榜',
     shortEn: 'ADHD Drift',
+    emoji: '⚡',
   },
   ...DEBATE_TOPICS.map((t) => ({
     key: `topic:${t.id}`,
     kind: 'topic' as const,
-    labelZh: `⚔ ${t.titleZh}`,
+    labelZh: `${t.emoji} ${t.titleZh}`,
     labelEn: t.titleEn,
     shortZh: t.titleZh,
     shortEn: t.titleEn,
+    emoji: t.emoji,
+    categoryZh: t.categoryZh,
+    categoryEn: t.categoryEn,
     topicId: t.id,
   })),
-  {
-    key: CUSTOM_TOPIC_BOARD_KEY,
-    kind: 'custom',
-    labelZh: '✦ 自定义议题榜',
-    labelEn: 'Custom Topics',
-    shortZh: '自定义议题',
-    shortEn: 'Custom',
-  },
 ];
 
 const KNOWN_TOPIC_IDS = new Set<string>(DEBATE_TOPICS.map((t) => t.id));
@@ -69,26 +108,294 @@ export function getBoardSpec(boardKey: string): LeaderboardBoardSpec {
     key: boardKey,
     kind: boardKey === ENDLESS_BOARD_KEY ? 'endless' : 'custom',
     labelZh:
-      boardKey === ENDLESS_BOARD_KEY ? '⚡ ADHD 思维漫游榜' : '✦ 自定义议题榜',
+      boardKey === ENDLESS_BOARD_KEY ? '⚡ ADHD 思维漫游榜' : '✦ 历史议题榜',
     labelEn:
-      boardKey === ENDLESS_BOARD_KEY ? 'ADHD Mind-Drift' : 'Custom Topics',
-    shortZh: boardKey === ENDLESS_BOARD_KEY ? 'ADHD 漫游榜' : '自定义议题',
-    shortEn: boardKey === ENDLESS_BOARD_KEY ? 'ADHD Drift' : 'Custom',
+      boardKey === ENDLESS_BOARD_KEY ? 'ADHD Mind-Drift' : 'Archive Topics',
+    shortZh: boardKey === ENDLESS_BOARD_KEY ? 'ADHD 漫游榜' : '历史议题',
+    shortEn: boardKey === ENDLESS_BOARD_KEY ? 'ADHD Drift' : 'Archive',
   };
+}
+
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp <= 0x7f) bytes += 1;
+    else if (cp <= 0x7ff) bytes += 2;
+    else if (cp <= 0xffff) bytes += 3;
+    else bytes += 4;
+  }
+  return bytes;
+}
+
+export function truncateByCharsAndBytes(
+  raw: string,
+  maxChars: number,
+  maxBytes?: number
+): string {
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '';
+  let out = '';
+  let chars = 0;
+  let bytes = 0;
+  for (const ch of collapsed) {
+    if (chars >= maxChars) break;
+    const chBytes = utf8ByteLength(ch);
+    if (maxBytes !== undefined && bytes + chBytes > maxBytes) break;
+    out += ch;
+    chars += 1;
+    bytes += chBytes;
+  }
+  return out.trim();
 }
 
 export function sanitizePlayerName(raw: unknown): string {
   if (typeof raw !== 'string') return DEFAULT_PLAYER_NAME;
-  const collapsed = raw.replace(/\s+/g, ' ').trim();
-  if (!collapsed) return DEFAULT_PLAYER_NAME;
-  return Array.from(collapsed).slice(0, 16).join('');
+  const clean = truncateByCharsAndBytes(
+    raw,
+    LEADERBOARD_LIMITS.MAX_PLAYER_NAME_CHARS
+  );
+  return clean || DEFAULT_PLAYER_NAME;
 }
 
 export function sanitizeTopQuote(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const collapsed = raw.replace(/\s+/g, ' ').trim();
-  if (!collapsed) return '';
-  return Array.from(collapsed).slice(0, 36).join('');
+  return truncateByCharsAndBytes(raw, LEADERBOARD_LIMITS.MAX_TOP_QUOTE_CHARS);
+}
+
+export function sanitizeHighlights(raw: unknown): LeaderboardHighlight[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LeaderboardHighlight[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= LEADERBOARD_LIMITS.MAX_HIGHLIGHTS) break;
+    let rawText = '';
+    let rawWowType: unknown;
+    if (typeof item === 'string') {
+      rawText = item;
+    } else if (item && typeof item === 'object') {
+      const obj = item as { text?: unknown; wowType?: unknown };
+      rawText = typeof obj.text === 'string' ? obj.text : '';
+      rawWowType = obj.wowType;
+    }
+    const text = truncateByCharsAndBytes(
+      rawText,
+      LEADERBOARD_LIMITS.MAX_HIGHLIGHT_TEXT_CHARS
+    );
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    const wowType =
+      typeof rawWowType === 'string' &&
+      VALID_WOW_TYPES.has(rawWowType as WowType)
+        ? (rawWowType as WowType)
+        : undefined;
+    out.push(wowType ? { text, wowType } : { text });
+  }
+  return out;
+}
+
+export function sanitizeAdhdRoute(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const node = truncateByCharsAndBytes(
+      item,
+      LEADERBOARD_LIMITS.MAX_ADHD_NODE_CHARS,
+      LEADERBOARD_LIMITS.MAX_ADHD_NODE_BYTES
+    );
+    if (!node) continue;
+    if (cleaned[cleaned.length - 1] === node) continue;
+    cleaned.push(node);
+  }
+  const maxNodes = LEADERBOARD_LIMITS.MAX_ADHD_ROUTE_NODES;
+  if (cleaned.length <= maxNodes) return cleaned;
+
+  // Uniformly sample while strictly keeping start (index 0) and end (last)
+  const sampled: string[] = [cleaned[0]];
+  const innerSlots = maxNodes - 2;
+  const span = cleaned.length - 1;
+  for (let i = 1; i <= innerSlots; i++) {
+    const idx = Math.round((i * span) / (innerSlots + 1));
+    sampled.push(cleaned[idx]);
+  }
+  sampled.push(cleaned[cleaned.length - 1]);
+  return sampled;
+}
+
+export function sanitizeAiComment(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return truncateByCharsAndBytes(raw, LEADERBOARD_LIMITS.MAX_AI_COMMENT_CHARS);
+}
+
+export function sanitizeTopicTitle(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return truncateByCharsAndBytes(raw, LEADERBOARD_LIMITS.MAX_TOPIC_TITLE_CHARS);
+}
+
+export function sanitizeSeedWord(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return truncateByCharsAndBytes(
+    raw,
+    LEADERBOARD_LIMITS.MAX_SEED_WORD_CHARS,
+    LEADERBOARD_LIMITS.MAX_SEED_WORD_BYTES
+  );
+}
+
+export function sanitizeAdhdMaxDrift(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
+export function sanitizeAdhdDomainsCount(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  return Math.max(0, Math.min(50, Math.round(raw)));
+}
+
+export interface LeaderboardDetailFields {
+  highlights?: LeaderboardHighlight[];
+  adhdRoute?: string[];
+  aiComment?: string;
+  topicTitle?: string;
+  seedWord?: string;
+  adhdMaxDrift?: number;
+  adhdDomainsCount?: number;
+}
+
+/**
+ * Enforces per-field limits, mode mutual exclusion (Topic vs ADHD), and the
+ * Postgres metadata JSONB byte ceiling (<= 1024 bytes).
+ */
+export function sanitizeLeaderboardDetail(
+  raw: Partial<LeaderboardDetailFields> | null | undefined,
+  boardKey: string
+): LeaderboardDetailFields {
+  if (!raw || typeof raw !== 'object') return {};
+  const isEndless = boardKey === ENDLESS_BOARD_KEY;
+  const detail: LeaderboardDetailFields = {};
+
+  const highlights = sanitizeHighlights(raw.highlights);
+  if (highlights.length > 0) detail.highlights = highlights;
+
+  const aiComment = sanitizeAiComment(raw.aiComment);
+  if (aiComment) detail.aiComment = aiComment;
+
+  if (isEndless) {
+    const seedWord = sanitizeSeedWord(raw.seedWord);
+    if (seedWord) detail.seedWord = seedWord;
+    const adhdRoute = sanitizeAdhdRoute(raw.adhdRoute);
+    if (adhdRoute.length > 0) detail.adhdRoute = adhdRoute;
+    const maxDrift = sanitizeAdhdMaxDrift(raw.adhdMaxDrift);
+    if (maxDrift !== undefined) detail.adhdMaxDrift = maxDrift;
+    const domainsCount = sanitizeAdhdDomainsCount(raw.adhdDomainsCount);
+    if (domainsCount !== undefined) detail.adhdDomainsCount = domainsCount;
+  } else {
+    const topicTitle = sanitizeTopicTitle(raw.topicTitle);
+    if (topicTitle) detail.topicTitle = topicTitle;
+  }
+
+  // Final hard byte-budget guard so serialized JSONB never exceeds 1024 bytes
+  const fitsBudget = (d: LeaderboardDetailFields): boolean =>
+    utf8ByteLength(JSON.stringify(d)) <= LEADERBOARD_LIMITS.MAX_METADATA_BYTES;
+
+  if (!fitsBudget(detail) && detail.highlights && detail.highlights.length > 2) {
+    detail.highlights = detail.highlights.slice(0, 2);
+  }
+  if (!fitsBudget(detail) && detail.aiComment) {
+    detail.aiComment = truncateByCharsAndBytes(detail.aiComment, 32);
+  }
+  if (!fitsBudget(detail) && detail.adhdRoute && detail.adhdRoute.length > 6) {
+    detail.adhdRoute = [
+      detail.adhdRoute[0],
+      ...detail.adhdRoute.slice(1, 5),
+      detail.adhdRoute[detail.adhdRoute.length - 1],
+    ];
+  }
+  if (!fitsBudget(detail) && detail.highlights && detail.highlights.length > 1) {
+    detail.highlights = detail.highlights.slice(0, 1);
+  }
+
+  return detail;
+}
+
+export function buildLeaderboardMetadataJson(
+  entry: Pick<
+    LeaderboardEntry,
+    | 'boardKey'
+    | 'highlights'
+    | 'adhdRoute'
+    | 'aiComment'
+    | 'topicTitle'
+    | 'seedWord'
+    | 'adhdMaxDrift'
+    | 'adhdDomainsCount'
+  >
+): Record<string, unknown> {
+  return sanitizeLeaderboardDetail(entry, entry.boardKey) as Record<
+    string,
+    unknown
+  >;
+}
+
+export function extractLeaderboardDetailFromMetadata(
+  metadata: unknown,
+  boardKey: string
+): LeaderboardDetailFields {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    return {};
+  }
+  return sanitizeLeaderboardDetail(
+    metadata as Partial<LeaderboardDetailFields>,
+    boardKey
+  );
+}
+
+export function resolveAdhdSeedEmoji(seedWord?: string | null): string {
+  if (!seedWord) return '⚡';
+  const normalized = seedWord.trim().toLowerCase();
+  if (!normalized) return '⚡';
+  const matched = ADHD_SEED_WORDS.find(
+    (s) =>
+      s.wordZh.toLowerCase() === normalized ||
+      s.wordEn.toLowerCase() === normalized
+  );
+  return matched?.emoji ?? '⚡';
+}
+
+export function buildChallengeTargetFromEntry(
+  entry: LeaderboardEntry,
+  fallbackBoardKey?: string
+): LeaderboardChallengeTarget {
+  const boardKey = entry.boardKey || fallbackBoardKey || ENDLESS_BOARD_KEY;
+  if (boardKey === ENDLESS_BOARD_KEY) {
+    const seedWord =
+      sanitizeSeedWord(entry.seedWord) ||
+      sanitizeSeedWord(entry.adhdRoute?.[0]) ||
+      undefined;
+    return {
+      mode: 'free',
+      boardKey,
+      adhdSeedWord: seedWord,
+      adhdSeedEmoji: seedWord ? resolveAdhdSeedEmoji(seedWord) : undefined,
+      targetScore: entry.finalScore,
+      targetPlayerName: entry.playerName,
+      sourceEntryId: entry.id,
+    };
+  }
+
+  const rawTopicId = boardKey.startsWith('topic:')
+    ? boardKey.slice('topic:'.length)
+    : undefined;
+  const official = rawTopicId ? getTopicById(rawTopicId) : undefined;
+  return {
+    mode: 'topic',
+    boardKey,
+    topicId: official?.id ?? DEBATE_TOPICS[0].id,
+    topicTitle: official?.titleZh ?? entry.topicTitle ?? DEBATE_TOPICS[0].titleZh,
+    targetScore: entry.finalScore,
+    targetPlayerName: entry.playerName,
+    sourceEntryId: entry.id,
+  };
 }
 
 export function sortLeaderboardEntries(

@@ -260,4 +260,53 @@ describe('useMetaStore', () => {
     expect(reloaded.settings.bgmVolume).toBe(0.4);
     expect(reloaded.settings.byok.apiKey).toBe('sk-test-key');
   });
+
+  it('persists and rehydrates V1.4 leaderboard detail fields safely through localStorage', () => {
+    const storage = createMemoryStorage();
+    (globalThis as Record<string, unknown>).window = { localStorage: storage };
+
+    useMetaStore.getState().hydrate();
+    const guestId = useMetaStore.getState().guestId;
+    useMetaStore.getState().submitLeaderboardEntry({
+      entry: {
+        id: 'run-v14-persist',
+        boardKey: 'endless',
+        guestId,
+        userId: null,
+        playerName: '漫游者',
+        heroId: 'firefly_weaver',
+        finalWeaponId: 'mage_firefly_lantern',
+        heroLevel: 6,
+        finalScore: 5200,
+        realtimeScore: 4400,
+        settlementBonus: 800,
+        grade: 'S',
+        kills: 64,
+        maxFloor: 5,
+        durationSec: 260,
+        topQuote: '冰美式 → 熬夜 → 宇宙热寂',
+        seedWord: '冰美式',
+        adhdRoute: ['冰美式', '咖啡因', '熬夜', '宇宙热寂'],
+        adhdMaxDrift: 92,
+        adhdDomainsCount: 4,
+        aiComment: '从一杯咖啡一路漂移到熵增定律，思维跨度惊人！',
+        highlights: [{ text: '咖啡是把明天的清醒借给今晚', wowType: 'ANALOGY' }],
+        createdAt: '2026-04-10T10:00:00.000Z',
+      },
+      victory: false,
+    });
+
+    useMetaStore.setState({ leaderboards: {}, hydrated: false });
+    useMetaStore.getState().hydrate();
+    const saved = useMetaStore.getState().leaderboards.endless?.[0];
+    expect(saved).toBeDefined();
+    expect(saved?.seedWord).toBe('冰美式');
+    expect(saved?.adhdRoute).toEqual(['冰美式', '咖啡因', '熬夜', '宇宙热寂']);
+    expect(saved?.adhdMaxDrift).toBe(92);
+    expect(saved?.adhdDomainsCount).toBe(4);
+    expect(saved?.highlights?.[0]).toEqual({
+      text: '咖啡是把明天的清醒借给今晚',
+      wowType: 'ANALOGY',
+    });
+  });
 });

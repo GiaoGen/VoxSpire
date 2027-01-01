@@ -458,7 +458,7 @@ export default function BattleHUD({
                 type="button"
                 onClick={onOpenSettings}
                 className="cursor-pointer border border-[#5A3D30] bg-[#141A16]/88 px-1.5 py-1 text-[11px] leading-none text-[#FFD166] hover:border-[#FFD166]"
-                title="音频、BYOK 与镜头设置"
+                title="音频、自动化与镜头设置"
                 aria-label="打开设置"
               >
                 ⚙

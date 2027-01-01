@@ -3,6 +3,7 @@ import { WOW_REWARD_MAP } from '@/config/cards';
 import { computeMetaCoinsReward } from '@/config/progression';
 import { getStarterWeaponId, getWeaponDef } from '@/config/weapons';
 import type {
+  LeaderboardHighlight,
   RunResultPayload,
   SummaryApiResponse,
   WeaponId,
@@ -16,6 +17,13 @@ export interface PosterExportOptions {
   playerName?: string;
   boardLabel?: string;
   metaCoinsAwarded?: number;
+  /** V1.4 lean leaderboard fields compatibility */
+  highlights?: ReadonlyArray<LeaderboardHighlight>;
+  adhdRoute?: ReadonlyArray<string>;
+  aiComment?: string;
+  topicTitle?: string;
+  seedWord?: string;
+  adhdMaxDrift?: number;
 }
 
 const LOGICAL_WIDTH = 360;
@@ -120,7 +128,6 @@ function wrapPixelText(
       continue;
     }
 
-    // Attempt clean word-boundary break for ASCII words
     let pushed = current;
     let carry = ch;
     const lastSpace = current.lastIndexOf(' ');
@@ -135,7 +142,6 @@ function wrapPixelText(
 
     lines.push(pushed.trimEnd());
     if (lines.length === maxLines) {
-      // Fit ellipsis cleanly onto the final line
       const lastIdx = maxLines - 1;
       const base = lines[lastIdx];
       const ellipsis = '…';
@@ -222,7 +228,8 @@ function formatDateStamp(iso: string): string {
 
 function pickFeaturedQuote(
   result: RunResultPayload,
-  summary: SummaryApiResponse
+  summary: SummaryApiResponse,
+  opts?: PosterExportOptions
 ): { badge: string; quote: string; isWow: boolean } {
   const isZh = result.locale !== 'en-US';
 
@@ -272,6 +279,23 @@ function pickFeaturedQuote(
     };
   }
 
+  // 3. Fallback to V1.4 lean highlights array if provided
+  const leanFirst = opts?.highlights?.[0];
+  if (leanFirst?.text?.trim()) {
+    const spec = leanFirst.wowType ? WOW_REWARD_MAP[leanFirst.wowType] : null;
+    return {
+      badge: spec
+        ? isZh
+          ? spec.badge
+          : spec.badgeEn
+        : isZh
+          ? '✦ 本局高光言灵'
+          : '✦ FEATURED LINE',
+      quote: `「${leanFirst.text.trim()}」`,
+      isWow: Boolean(spec),
+    };
+  }
+
   return {
     badge: isZh ? '✦ 森林言灵志' : '✦ FOREST CHRONICLE',
     quote: isZh
@@ -317,7 +341,10 @@ export async function renderPosterCanvas(
   ctx.textBaseline = 'top';
 
   const heroCfg = HERO_CONFIGS[result.heroId] ?? HERO_CONFIGS.acorn_knight;
-  const weaponLevel = Math.max(1, Math.min(5, Math.floor(result.weaponLevel || 1)));
+  const weaponLevel = Math.max(
+    1,
+    Math.min(5, Math.floor(result.weaponLevel || 1))
+  );
   const weaponTier = getWeaponTierForLevel(weaponLevel);
   const heroLevel = Math.max(1, Math.floor(result.heroLevel ?? 1));
   const finalWeaponDef =
@@ -326,7 +353,8 @@ export async function renderPosterCanvas(
       : undefined) ?? getWeaponDef(getStarterWeaponId(heroCfg.id));
   const weaponRefine = Math.max(0, Math.floor(result.weaponRefine ?? 0));
   const weaponImgPath =
-    finalWeaponDef?.iconPath ?? `/assets/${heroCfg.weaponTextures[weaponTier]}.png`;
+    finalWeaponDef?.iconPath ??
+    `/assets/${heroCfg.weaponTextures[weaponTier]}.png`;
   const isZh = result.locale !== 'en-US';
 
   const realtimeScore = Math.max(0, Math.floor(result.realtimeScore ?? 0));
@@ -339,6 +367,17 @@ export async function renderPosterCanvas(
     typeof opts?.metaCoinsAwarded === 'number' && opts.metaCoinsAwarded > 0
       ? opts.metaCoinsAwarded
       : computeMetaCoinsReward(finalScore, result.victory);
+
+  const effectiveTopicTitle = (opts?.topicTitle ?? result.topicTitle ?? '').trim();
+  const effectiveSeedWord = (opts?.seedWord ?? result.adhdSeedWord ?? '').trim();
+  const effectiveDrift = opts?.adhdMaxDrift ?? result.adhdMaxDrift;
+  const effectiveAdhdRoute =
+    result.mode === 'free'
+      ? (opts?.adhdRoute && opts.adhdRoute.length > 0
+          ? opts.adhdRoute
+          : (result.adhdChain ?? []))
+      : [];
+  const effectiveComment = (opts?.aiComment ?? summary.comment ?? '').trim();
 
   const layerKey = KNOWN_BG_LAYERS.has(result.maxLayerId)
     ? result.maxLayerId
@@ -401,11 +440,15 @@ export async function renderPosterCanvas(
   const modeLabel =
     result.mode === 'topic'
       ? isZh
-        ? `议题闯关 · ${result.topicTitle || '自由论题'}`
-        : `Topic · ${result.topicTitle || 'Debate'}`
+        ? `议题辩论 · ${effectiveTopicTitle || '精选辩题'}`
+        : `Topic Debate · ${effectiveTopicTitle || 'Debate'}`
       : isZh
-        ? '无尽生存 · 森林言灵战报'
-        : 'Endless · Forest Report';
+        ? effectiveSeedWord
+          ? `ADHD 漫游 · 起点「${effectiveSeedWord}」${typeof effectiveDrift === 'number' ? ` (${effectiveDrift}%)` : ''}`
+          : 'ADHD 漫游 · 森林言灵战报'
+        : effectiveSeedWord
+          ? `ADHD Drift · ${effectiveSeedWord}`
+          : 'ADHD Drift · Forest Report';
   ctx.font = FONT_12;
   drawShadowedText(
     ctx,
@@ -415,7 +458,7 @@ export async function renderPosterCanvas(
     PALETTE.parchmentSoft
   );
 
-  // V1.1 Final Score + Rank Badge
+  // Final Score + Rank Badge
   const rankBadge =
     opts?.rank && opts.rank > 0
       ? opts.isNewRecord
@@ -442,7 +485,7 @@ export async function renderPosterCanvas(
   ctx.fillStyle = opts?.isNewRecord ? PALETTE.gold : PALETTE.leafBright;
   ctx.fillText(scoreTrunc, 27, 60);
 
-  // Grade Seal (top right 54×56)
+  // Grade Seal (top right 54×57)
   const gradeColor = getGradeColor(summary.grade);
   drawPixelRect(ctx, 286, 19, 54, 57, PALETTE.shadeMid, PALETTE.outline, 2);
   drawPixelRect(ctx, 289, 22, 48, 51, PALETTE.umberDark, gradeColor, 1);
@@ -458,11 +501,9 @@ export async function renderPosterCanvas(
   drawPixelRect(ctx, 20, 84, 320, 90, PALETTE.shadeMid, PALETTE.umberLight, 2);
   drawPixelRect(ctx, 22, 86, 316, 86, PALETTE.shadeMid, PALETTE.outline, 1);
 
-  // Parchment-framed portrait medallion on left
   drawPixelRect(ctx, 30, 92, 126, 74, PALETTE.umberDark, PALETTE.parchmentMid, 1);
 
   if (heroImg && heroImg.naturalWidth > 0) {
-    // 32×32 -> exact 2× = 64×64 nearest
     const hw = heroImg.naturalWidth * 2;
     const hh = heroImg.naturalHeight * 2;
     const hx = 34 + Math.floor((68 - hw) / 2);
@@ -479,7 +520,6 @@ export async function renderPosterCanvas(
     ctx.drawImage(weaponImg, wx, wy, ww, wh);
   }
 
-  // Hero text info on right side of banner
   const heroDisplayName = isZh ? heroCfg.name : heroCfg.nameEn;
   const nameLine = opts?.playerName
     ? `${opts.playerName} · Lv.${heroLevel}`
@@ -540,10 +580,28 @@ export async function renderPosterCanvas(
   );
 
   // 4. Heroic Golden Quote Card (#F4E6CC parchment + #3B2621 2px pixel border)
-  drawPixelRect(ctx, 20, 184, 320, 122, PALETTE.parchmentLight, PALETTE.outline, 2);
-  drawPixelRect(ctx, 22, 186, 316, 118, PALETTE.parchmentLight, PALETTE.creamLight, 1);
+  drawPixelRect(
+    ctx,
+    20,
+    184,
+    320,
+    122,
+    PALETTE.parchmentLight,
+    PALETTE.outline,
+    2
+  );
+  drawPixelRect(
+    ctx,
+    22,
+    186,
+    316,
+    118,
+    PALETTE.parchmentLight,
+    PALETTE.creamLight,
+    1
+  );
 
-  const featured = pickFeaturedQuote(result, summary);
+  const featured = pickFeaturedQuote(result, summary, opts);
   ctx.font = FONT_12;
   const badgeText = truncateToWidth(ctx, featured.badge, 280);
   const badgeW = Math.min(296, Math.ceil(ctx.measureText(badgeText).width) + 14);
@@ -560,13 +618,36 @@ export async function renderPosterCanvas(
   ctx.fillStyle = featured.isWow ? PALETTE.gold : PALETTE.creamLight;
   ctx.fillText(badgeText, 37, 198);
 
-  // Quote body wrapped cleanly (zero clipping)
+  const hasRouteLine = effectiveAdhdRoute.length >= 2;
   ctx.font = FONT_12;
   ctx.fillStyle = PALETTE.outline;
-  const quoteLines = wrapPixelText(ctx, featured.quote, 296, 3);
+  const quoteLines = wrapPixelText(
+    ctx,
+    featured.quote,
+    296,
+    hasRouteLine ? 2 : 3
+  );
   quoteLines.forEach((line, idx) => {
-    ctx.fillText(line, 32, 224 + idx * 19);
+    ctx.fillText(line, 32, 222 + idx * 19);
   });
+
+  if (hasRouteLine) {
+    // Crisp 1-line ADHD route strip inside the quote card
+    const routePreview = `⚡ ${effectiveAdhdRoute.slice(0, 6).join(' → ')}`;
+    drawPixelRect(
+      ctx,
+      30,
+      264,
+      300,
+      16,
+      PALETTE.umberDark,
+      PALETTE.parchmentDark,
+      1
+    );
+    ctx.font = FONT_8;
+    ctx.fillStyle = PALETTE.leafBright;
+    ctx.fillText(truncateToWidth(ctx, routePreview, 290), 35, 268);
+  }
 
   // Attribution line inside bottom-right of quote card
   ctx.font = FONT_12;
@@ -576,7 +657,9 @@ export async function renderPosterCanvas(
   ctx.textAlign = 'left';
 
   // 5. Stats Strip (5 equal 60px cells, 5px gap -> total 320px)
-  const noveltyPct = Math.round(Math.max(0, Math.min(1, result.avgNoveltyRatio)) * 100);
+  const noveltyPct = Math.round(
+    Math.max(0, Math.min(1, result.avgNoveltyRatio)) * 100
+  );
   const stats = [
     {
       label: isZh ? '击杀' : 'KILLS',
@@ -617,7 +700,7 @@ export async function renderPosterCanvas(
   });
   ctx.textAlign = 'left';
 
-  // AI / Local short comment box (<= 60 chars wrapped cleanly)
+  // AI / Local short comment box (wrapped cleanly to 2 lines)
   drawPixelRect(ctx, 20, 366, 320, 70, PALETTE.shadeMid, PALETTE.outline, 2);
   drawPixelRect(ctx, 22, 368, 316, 66, PALETTE.shadeMid, PALETTE.umberLight, 1);
 
@@ -627,12 +710,7 @@ export async function renderPosterCanvas(
 
   ctx.font = FONT_12;
   ctx.fillStyle = PALETTE.parchmentLight;
-  const commentLines = wrapPixelText(
-    ctx,
-    summary.comment || '',
-    300,
-    2
-  );
+  const commentLines = wrapPixelText(ctx, effectiveComment, 300, 2);
   commentLines.forEach((line, idx) => {
     ctx.fillText(line, 30, 394 + idx * 18);
   });

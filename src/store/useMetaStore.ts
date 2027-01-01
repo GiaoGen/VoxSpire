@@ -4,6 +4,7 @@ import {
   MAX_LEADERBOARD_ENTRIES,
   computeRankInEntries,
   mergeLeaderboardEntries,
+  sanitizeLeaderboardDetail,
   sanitizePlayerName,
   sanitizeTopQuote,
   sortLeaderboardEntries,
@@ -295,12 +296,15 @@ function sanitizeLeaderboardEntry(
       ? (obj.grade as LeaderboardEntry['grade'])
       : 'C';
 
+  const boardKey =
+    typeof obj.boardKey === 'string' && obj.boardKey.trim()
+      ? obj.boardKey.trim()
+      : fallbackBoardKey;
+  const detail = sanitizeLeaderboardDetail(obj, boardKey);
+
   return {
     id,
-    boardKey:
-      typeof obj.boardKey === 'string' && obj.boardKey.trim()
-        ? obj.boardKey.trim()
-        : fallbackBoardKey,
+    boardKey,
     guestId:
       typeof obj.guestId === 'string' && obj.guestId.trim()
         ? obj.guestId.trim()
@@ -321,6 +325,7 @@ function sanitizeLeaderboardEntry(
     maxFloor: Math.max(1, Math.floor(Number(obj.maxFloor) || 1)),
     durationSec: Math.max(0, Math.floor(Number(obj.durationSec) || 0)),
     topQuote: sanitizeTopQuote(obj.topQuote),
+    ...detail,
     createdAt:
       typeof obj.createdAt === 'string' && obj.createdAt
         ? obj.createdAt
@@ -720,14 +725,26 @@ export const useMetaStore = create<MetaStoreState>((set, get) => ({
 
   submitLeaderboardEntry: ({ entry, victory }) => {
     const state = get();
+    const detail = sanitizeLeaderboardDetail(entry, entry.boardKey);
     const normalizedEntry: LeaderboardEntry = {
-      ...entry,
+      id: entry.id,
+      boardKey: entry.boardKey,
       guestId: entry.guestId || state.guestId,
+      userId: entry.userId ?? null,
       playerName: sanitizePlayerName(entry.playerName || state.playerName),
-      topQuote: sanitizeTopQuote(entry.topQuote),
+      heroId: sanitizeHeroId(entry.heroId),
+      finalWeaponId: entry.finalWeaponId || 'knight_acorn_blade',
+      heroLevel: Math.max(1, Math.floor(entry.heroLevel || 1)),
       finalScore: Math.max(0, Math.floor(entry.finalScore)),
       realtimeScore: Math.max(0, Math.floor(entry.realtimeScore)),
       settlementBonus: Math.max(0, Math.floor(entry.settlementBonus)),
+      grade: VALID_GRADES.has(entry.grade) ? entry.grade : 'C',
+      kills: Math.max(0, Math.floor(entry.kills || 0)),
+      maxFloor: Math.max(1, Math.floor(entry.maxFloor || 1)),
+      durationSec: Math.max(0, Math.floor(entry.durationSec || 0)),
+      topQuote: sanitizeTopQuote(entry.topQuote),
+      ...detail,
+      createdAt: entry.createdAt || new Date().toISOString(),
     };
 
     const boardKey = normalizedEntry.boardKey;

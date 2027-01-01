@@ -3,7 +3,7 @@
 
 import React, { useEffect, useState } from 'react';
 import type { CameraMotionMode } from '@/game/core/types';
-import { DEFAULT_BYOK_CONFIG, useGameStore } from '@/store/useGameStore';
+import { useGameStore } from '@/store/useGameStore';
 import { useMetaStore } from '@/store/useMetaStore';
 
 export interface SettingsModalProps {
@@ -58,27 +58,6 @@ function SettingsModalDialog({
     () => settings.cameraMotion ?? 'standard'
   );
 
-  const [apiKey, setApiKey] = useState(() => settings.byok.apiKey ?? '');
-  const [showKey, setShowKey] = useState(false);
-  const [baseUrl, setBaseUrl] = useState(
-    () => settings.byok.baseUrl || DEFAULT_BYOK_CONFIG.baseUrl
-  );
-  const [sttModel, setSttModel] = useState(
-    () => settings.byok.sttModel || DEFAULT_BYOK_CONFIG.sttModel
-  );
-  const [llmModelFast, setLlmModelFast] = useState(
-    () =>
-      settings.byok.llmModelFast ||
-      DEFAULT_BYOK_CONFIG.llmModelFast ||
-      'Qwen/Qwen2.5-14B-Instruct'
-  );
-  const [llmModelSmart, setLlmModelSmart] = useState(
-    () =>
-      settings.byok.llmModelSmart ||
-      DEFAULT_BYOK_CONFIG.llmModelSmart ||
-      'deepseek-ai/DeepSeek-V3'
-  );
-
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetDoneNotice, setResetDoneNotice] = useState(false);
 
@@ -94,20 +73,6 @@ function SettingsModalDialog({
   }, [onClose]);
 
   const handleSaveAndClose = () => {
-    const nextByok = {
-      apiKey: apiKey.trim(),
-      baseUrl: baseUrl.trim() || DEFAULT_BYOK_CONFIG.baseUrl,
-      sttModel: sttModel.trim() || DEFAULT_BYOK_CONFIG.sttModel,
-      llmModelFast:
-        llmModelFast.trim() ||
-        DEFAULT_BYOK_CONFIG.llmModelFast ||
-        'Qwen/Qwen2.5-14B-Instruct',
-      llmModelSmart:
-        llmModelSmart.trim() ||
-        DEFAULT_BYOK_CONFIG.llmModelSmart ||
-        'deepseek-ai/DeepSeek-V3',
-    };
-
     updateSettings({
       bgmVolume: Math.max(0, Math.min(1, bgmPercent / 100)),
       sfxVolume: Math.max(0, Math.min(1, sfxPercent / 100)),
@@ -115,26 +80,13 @@ function SettingsModalDialog({
       autoBuyEquipment,
       showDebugBar,
       cameraMotion,
-      byok: nextByok,
     });
 
     // Keep live runtime game store in sync
     const gameStore = useGameStore.getState();
-    gameStore.setByok(nextByok);
     gameStore.setDebugBarOpen(showDebugBar);
 
     onClose();
-  };
-
-  const handleResetByokDefaults = () => {
-    setBaseUrl(DEFAULT_BYOK_CONFIG.baseUrl);
-    setSttModel(DEFAULT_BYOK_CONFIG.sttModel);
-    setLlmModelFast(
-      DEFAULT_BYOK_CONFIG.llmModelFast || 'Qwen/Qwen2.5-14B-Instruct'
-    );
-    setLlmModelSmart(
-      DEFAULT_BYOK_CONFIG.llmModelSmart || 'deepseek-ai/DeepSeek-V3'
-    );
   };
 
   const handleReplayTutorial = () => {
@@ -152,20 +104,6 @@ function SettingsModalDialog({
     setAutoBuyEquipment(fresh.autoBuyEquipment);
     setShowDebugBar(fresh.showDebugBar);
     setCameraMotion(fresh.cameraMotion);
-    setApiKey(fresh.byok.apiKey);
-    setBaseUrl(fresh.byok.baseUrl || DEFAULT_BYOK_CONFIG.baseUrl);
-    setSttModel(fresh.byok.sttModel || DEFAULT_BYOK_CONFIG.sttModel);
-    setLlmModelFast(
-      fresh.byok.llmModelFast ||
-        DEFAULT_BYOK_CONFIG.llmModelFast ||
-        'Qwen/Qwen2.5-14B-Instruct'
-    );
-    setLlmModelSmart(
-      fresh.byok.llmModelSmart ||
-        DEFAULT_BYOK_CONFIG.llmModelSmart ||
-        'deepseek-ai/DeepSeek-V3'
-    );
-    useGameStore.getState().setByok(fresh.byok);
     setConfirmReset(false);
     setResetDoneNotice(true);
   };
@@ -390,114 +328,7 @@ function SettingsModalDialog({
             </div>
           </section>
 
-          {/* Section 2: BYOK Model Config */}
-          <section className="flex flex-col gap-2.5 border-2 border-[#3B2621] bg-[#141A16]/80 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-pixel-8 text-[10px] tracking-wider text-[#FFD166]">
-                BYOK 模型配置 · BRING YOUR OWN KEY
-              </span>
-              <button
-                type="button"
-                onClick={handleResetByokDefaults}
-                className="cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
-              >
-                恢复默认模型
-              </button>
-            </div>
-
-            <p className="border border-[#3B2621] bg-[#1F2A22] px-2.5 py-1.5 font-pixel-8 text-[10px] leading-relaxed text-[#DFC9A4]">
-              🔒 隐私说明：您的 API Key 仅保存在当前浏览器的{' '}
-              <span className="text-[#FFD166]">localStorage</span>{' '}
-              本地存储中，仅在您发起语音识别或 AI 评判请求时作为临时请求头转发，绝不落库留存。
-            </p>
-
-            {/* API Key */}
-            <div className="flex flex-col gap-1">
-              <label htmlFor="settings-api-key" className="text-[#DFC9A4]">
-                API Key
-              </label>
-              <div className="flex gap-1.5">
-                <input
-                  id="settings-api-key"
-                  type={showKey ? 'text' : 'password'}
-                  autoComplete="off"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="sk-...（留空则使用服务端默认 Key 或本地兜底）"
-                  className="flex-1 border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowKey((v) => !v)}
-                  className="cursor-pointer border-2 border-[#5A3D30] bg-[#2A1A14] px-2.5 py-1 text-xs text-[#DFC9A4] hover:border-[#FFD166]"
-                >
-                  {showKey ? '隐藏' : '显示'}
-                </button>
-              </div>
-            </div>
-
-            {/* Base URL */}
-            <div className="flex flex-col gap-1">
-              <label htmlFor="settings-base-url" className="text-[#DFC9A4]">
-                Base URL
-              </label>
-              <input
-                id="settings-base-url"
-                type="url"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.siliconflow.cn/v1"
-                className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
-              />
-            </div>
-
-            {/* Models */}
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="settings-stt-model" className="text-[#DFC9A4]">
-                  STT Model
-                </label>
-                <input
-                  id="settings-stt-model"
-                  type="text"
-                  value={sttModel}
-                  onChange={(e) => setSttModel(e.target.value)}
-                  placeholder="FunAudioLLM/SenseVoiceSmall"
-                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor="settings-llm-fast" className="text-[#DFC9A4]">
-                  LLM Fast Model
-                </label>
-                <input
-                  id="settings-llm-fast"
-                  type="text"
-                  value={llmModelFast}
-                  onChange={(e) => setLlmModelFast(e.target.value)}
-                  placeholder="Qwen/Qwen2.5-14B-Instruct"
-                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor="settings-llm-smart" className="text-[#DFC9A4]">
-                  LLM Smart Model
-                </label>
-                <input
-                  id="settings-llm-smart"
-                  type="text"
-                  value={llmModelSmart}
-                  onChange={(e) => setLlmModelSmart(e.target.value)}
-                  placeholder="deepseek-ai/DeepSeek-V3"
-                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
-                />
-              </div>
-            </div>
-          </section>
-
-          {/* Section 3: Tutorial & Save Data */}
+          {/* Section 2: Tutorial & Save Data */}
           <section className="flex flex-col gap-2.5 border-2 border-[#3B2621] bg-[#141A16]/80 p-3">
             <div className="font-pixel-8 text-[10px] tracking-wider text-[#F08A6E]">
               引导与存档 · TUTORIAL &amp; SAVE DATA

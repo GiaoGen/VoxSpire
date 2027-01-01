@@ -175,15 +175,15 @@ function formatSttNotice(err: VoiceError): string {
   }
   switch (err.code) {
     case 'STT_RATE_LIMITED':
-      return 'STT 请求过于频繁，请稍候或配置 BYOK Key';
+      return '语音识别请求过于频繁，请稍候重试';
     case 'STT_TIMEOUT':
-      return 'STT 识别超时，已保留 0ms 声波弹攻击';
+      return '语音识别超时，已保留 0ms 声波弹攻击';
     case 'STT_REPEATED_FAILURE':
-      return 'STT 连续失败，建议切换到文本模拟模式或填写 BYOK Key';
+      return '语音识别连续失败，建议稍后重试或切换文本模拟模式';
     case 'STT_NETWORK_ERROR':
-      return 'STT 网络连接异常，请检查网络或切换文本模拟';
+      return '语音识别网络连接异常，请检查网络或切换文本模拟';
     default:
-      return 'STT 暂不可用，可继续使用声波弹或切换文本模拟';
+      return '语音识别暂不可用，可继续使用声波弹或切换文本模拟';
   }
 }
 

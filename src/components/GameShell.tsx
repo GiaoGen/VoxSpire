@@ -6,14 +6,33 @@ import BattleCanvas from '@/components/BattleCanvas';
 import LobbyView from '@/components/LobbyView';
 import SettingsModal from '@/components/SettingsModal';
 import SummaryView from '@/components/SummaryView';
+import { ADHD_SEED_WORDS, pickRandomAdhdSeed } from '@/config/adhdSeeds';
+import { DEBATE_TOPICS, getTopicById } from '@/config/topics';
 import type {
   AppViewStage,
   HeroId,
+  LeaderboardChallengeTarget,
   RunResultPayload,
   RunStartOptions,
 } from '@/game/core/types';
 import { useGameStore } from '@/store/useGameStore';
 import { getWeaponTierForLevel, useMetaStore } from '@/store/useMetaStore';
+
+function resolveAdhdSeedEmoji(
+  seedWord: string,
+  explicitEmoji?: string
+): string {
+  if (explicitEmoji && explicitEmoji.trim().length > 0) {
+    return explicitEmoji.trim();
+  }
+  const normalized = seedWord.trim().toLowerCase();
+  const matched = ADHD_SEED_WORDS.find(
+    (item) =>
+      item.wordZh.toLowerCase() === normalized ||
+      item.wordEn.toLowerCase() === normalized
+  );
+  return matched?.emoji ?? '⚡';
+}
 
 export default function GameShell() {
   const hydrated = useMetaStore((s) => s.hydrated);
@@ -107,6 +126,71 @@ export default function GameShell() {
     setStage('run');
   }, []);
 
+  const handleChallengeFromLeaderboard = useCallback(
+    (target: LeaderboardChallengeTarget) => {
+      const meta = useMetaStore.getState();
+      const isEn = meta.settings.locale === 'en-US';
+
+      if (target.mode === 'topic') {
+        const candidateId =
+          target.topicId ??
+          (target.boardKey.startsWith('topic:')
+            ? target.boardKey.slice('topic:'.length)
+            : undefined);
+        const resolvedTopic =
+          (candidateId ? getTopicById(candidateId) : undefined) ??
+          DEBATE_TOPICS[0];
+
+        handleStartRun({
+          mode: 'topic',
+          topicId: resolvedTopic?.id ?? DEBATE_TOPICS[0].id,
+          heroId: meta.selectedHeroId,
+          difficulty: meta.selectedDifficulty,
+          mapId: meta.selectedMapId,
+          weaponLevel: 1,
+          weaponTier: 1,
+          locale: meta.settings.locale,
+        });
+        return;
+      }
+
+      const trimmedSeed = target.adhdSeedWord?.trim();
+      if (trimmedSeed) {
+        handleStartRun({
+          mode: 'free',
+          freeDurationSec: 0,
+          adhdSeedWord: trimmedSeed,
+          adhdSeedEmoji: resolveAdhdSeedEmoji(
+            trimmedSeed,
+            target.adhdSeedEmoji
+          ),
+          heroId: meta.selectedHeroId,
+          difficulty: meta.selectedDifficulty,
+          mapId: meta.selectedMapId,
+          weaponLevel: 1,
+          weaponTier: 1,
+          locale: meta.settings.locale,
+        });
+        return;
+      }
+
+      const fallbackSeed = pickRandomAdhdSeed();
+      handleStartRun({
+        mode: 'free',
+        freeDurationSec: 0,
+        adhdSeedWord: isEn ? fallbackSeed.wordEn : fallbackSeed.wordZh,
+        adhdSeedEmoji: fallbackSeed.emoji,
+        heroId: meta.selectedHeroId,
+        difficulty: meta.selectedDifficulty,
+        mapId: meta.selectedMapId,
+        weaponLevel: 1,
+        weaponTier: 1,
+        locale: meta.settings.locale,
+      });
+    },
+    [handleStartRun]
+  );
+
   const handleRunComplete = useCallback((result: RunResultPayload) => {
     if (lastRecordedRunIdRef.current !== result.id) {
       lastRecordedRunIdRef.current = result.id;
@@ -128,7 +212,6 @@ export default function GameShell() {
     const nextOpts: RunStartOptions = {
       mode: activeRunOpts?.mode ?? lastResult?.mode ?? 'free',
       topicId: activeRunOpts?.topicId ?? lastResult?.topicId,
-      customTopicTitle: activeRunOpts?.customTopicTitle,
       freeDurationSec: activeRunOpts?.freeDurationSec ?? 0,
       adhdSeedWord: undefined, // Roll a fresh random ADHD seed word on replay!
       adhdSeedEmoji: undefined,
@@ -217,6 +300,7 @@ export default function GameShell() {
       {stage === 'lobby' && (
         <LobbyView
           onStartRun={handleStartRun}
+          onChallenge={handleChallengeFromLeaderboard}
           onReplayTutorial={handleReplayTutorial}
           onOpenSettings={handleOpenSettings}
         />
@@ -279,6 +363,7 @@ export default function GameShell() {
           result={lastResult}
           onClimbAgain={handleClimbAgain}
           onReturnLobby={handleReturnLobby}
+          onChallenge={handleChallengeFromLeaderboard}
         />
       )}
 

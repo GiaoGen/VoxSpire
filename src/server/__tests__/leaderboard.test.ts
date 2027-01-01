@@ -1,13 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST as submitLeaderboardPost } from '@/app/api/leaderboard/route';
 import {
   CUSTOM_TOPIC_BOARD_KEY,
   ENDLESS_BOARD_KEY,
+  LEADERBOARD_BOARDS,
+  LEADERBOARD_LIMITS,
   MAX_LEADERBOARD_ENTRIES,
+  buildChallengeTargetFromEntry,
+  buildLeaderboardMetadataJson,
   getBoardKeyForRun,
   isValidBoardKey,
   mergeLeaderboardEntries,
+  sanitizeAdhdRoute,
+  sanitizeHighlights,
+  sanitizeLeaderboardDetail,
   sanitizePlayerName,
+  utf8ByteLength,
 } from '@/config/leaderboard';
+import { DEBATE_TOPICS, getTopicById, pickRandomTopic } from '@/config/topics';
 import type { LeaderboardEntry } from '@/game/core/types';
 import {
   NoopLocalLeaderboardRepo,
@@ -46,10 +56,11 @@ function createMemoryStorage(): Storage {
 
 function makeEntry(overrides: Partial<LeaderboardEntry> = {}): LeaderboardEntry {
   return {
+    ...overrides,
     id: overrides.id ?? 'run-test-1',
     boardKey: overrides.boardKey ?? ENDLESS_BOARD_KEY,
     guestId: overrides.guestId ?? 'guest-abc-123',
-    userId: null,
+    userId: overrides.userId ?? null,
     playerName: overrides.playerName ?? '林间旅人',
     heroId: overrides.heroId ?? 'acorn_knight',
     finalWeaponId: overrides.finalWeaponId ?? 'knight_thunder_halberd',
@@ -272,5 +283,217 @@ describe('V1.1 Leaderboard Config, Repo & MetaStore V2', () => {
     );
     expect(merged).toHaveLength(20);
     expect(merged[0].playerName).toBe('云端同步版');
+  });
+
+  it('expands DEBATE_TOPICS to 12 neutral official topics with pickRandomTopic & curated boards', () => {
+    expect(DEBATE_TOPICS).toHaveLength(12);
+    // All 6 legacy topic IDs preserved
+    for (const legacyId of [
+      'sweet_vs_salty_tofu',
+      'ai_replaces_creativity',
+      'work_from_home',
+      'cats_vs_dogs',
+      'early_bird_vs_night_owl',
+      'pineapple_on_pizza',
+    ]) {
+      expect(getTopicById(legacyId)).toBeDefined();
+    }
+    for (const topic of DEBATE_TOPICS) {
+      expect('sideZh' in topic).toBe(false);
+      expect('sideEn' in topic).toBe(false);
+      expect(topic.emoji.length).toBeGreaterThan(0);
+      expect(topic.categoryZh.length).toBeGreaterThan(0);
+      expect(topic.promptHintZh.length).toBeGreaterThan(0);
+    }
+
+    // pickRandomTopic never returns the excluded topic
+    for (let i = 0; i < 20; i++) {
+      const picked = pickRandomTopic('sweet_vs_salty_tofu');
+      expect(picked.id).not.toBe('sweet_vs_salty_tofu');
+    }
+
+    // Default board list has Endless + 12 official topics (no custom tab)
+    expect(LEADERBOARD_BOARDS).toHaveLength(13);
+    expect(
+      LEADERBOARD_BOARDS.some((b) => b.key === CUSTOM_TOPIC_BOARD_KEY)
+    ).toBe(false);
+  });
+
+  it('strictly bounds V1.4 detail metadata below 1024 bytes and strips cross-mode fields', () => {
+    const longZh = '这是一段极其冗长的中文金句测试文本用来验证绝对不会发生数据库字段膨胀或者突破字节上限的情况';
+    const highlights = sanitizeHighlights([
+      { text: longZh, wowType: 'ANALOGY' },
+      { text: `2:${longZh}`, wowType: 'REBUTTAL' },
+      { text: `3:${longZh}`, wowType: 'HUMOR' },
+      { text: `4:${longZh}`, wowType: 'INSIGHT' },
+    ]);
+    expect(highlights).toHaveLength(3);
+    for (const h of highlights) {
+      expect(Array.from(h.text).length).toBeLessThanOrEqual(
+        LEADERBOARD_LIMITS.MAX_HIGHLIGHT_TEXT_CHARS
+      );
+    }
+
+    // ADHD route with 16 nodes gets uniformly sampled to 10 while preserving head & tail
+    const longRoute = Array.from({ length: 16 }, (_, i) => `点${i + 1}超长思维节点测试`);
+    const sampled = sanitizeAdhdRoute(longRoute);
+    expect(sampled).toHaveLength(10);
+    expect(sampled[0]).toContain('点1');
+    expect(sampled[9]).toContain('点16');
+    for (const node of sampled) {
+      expect(utf8ByteLength(node)).toBeLessThanOrEqual(
+        LEADERBOARD_LIMITS.MAX_ADHD_NODE_BYTES
+      );
+    }
+
+    // Worst-case ADHD metadata stays <= 1024 bytes & strips topicTitle
+    const adhdDetail = sanitizeLeaderboardDetail(
+      {
+        highlights,
+        adhdRoute: longRoute,
+        aiComment: longZh + longZh,
+        topicTitle: '不应出现在ADHD榜',
+        seedWord: '冰美式超级无敌加浓双倍浓缩咖啡拿铁',
+        adhdMaxDrift: 145,
+        adhdDomainsCount: 99,
+      },
+      ENDLESS_BOARD_KEY
+    );
+    expect(adhdDetail.topicTitle).toBeUndefined();
+    expect(adhdDetail.adhdMaxDrift).toBe(100);
+    expect(adhdDetail.adhdDomainsCount).toBe(50);
+    expect(utf8ByteLength(JSON.stringify(adhdDetail))).toBeLessThanOrEqual(
+      LEADERBOARD_LIMITS.MAX_METADATA_BYTES
+    );
+
+    // Topic metadata strips ADHD fields & stays <= 1024 bytes
+    const topicDetail = sanitizeLeaderboardDetail(
+      {
+        highlights,
+        adhdRoute: ['冰美式', '熬夜'],
+        seedWord: '冰美式',
+        adhdMaxDrift: 88,
+        aiComment: longZh,
+        topicTitle: '短视频是在开阔眼界，还是在偷走专注力？',
+      },
+      'topic:short_video'
+    );
+    expect(topicDetail.adhdRoute).toBeUndefined();
+    expect(topicDetail.seedWord).toBeUndefined();
+    expect(topicDetail.adhdMaxDrift).toBeUndefined();
+    expect(topicDetail.topicTitle).toBeTruthy();
+    expect(utf8ByteLength(JSON.stringify(topicDetail))).toBeLessThanOrEqual(
+      LEADERBOARD_LIMITS.MAX_METADATA_BYTES
+    );
+  });
+
+  it('round-trips V1.4 metadata JSONB in SupabaseRestLeaderboardRepo and builds accurate challenge targets', async () => {
+    const postedRows: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const row = JSON.parse(String(init.body)) as Record<string, unknown>;
+        postedRows.push(row);
+        return new Response(JSON.stringify([row]), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (init?.method === 'HEAD') {
+        return new Response(null, {
+          status: 200,
+          headers: { 'content-range': '0-0/0' },
+        });
+      }
+      return new Response('[]', { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const repo = new SupabaseRestLeaderboardRepo(
+      'https://example.supabase.co',
+      'srv-secret'
+    );
+    const adhdEntry = makeEntry({
+      id: 'run-adhd-v14',
+      boardKey: ENDLESS_BOARD_KEY,
+      seedWord: '冰美式',
+      adhdRoute: ['冰美式', '咖啡因', '熬夜', '黑洞'],
+      adhdMaxDrift: 84,
+      adhdDomainsCount: 4,
+      aiComment: '脑洞从咖啡杯一路跃迁到天体物理！',
+      highlights: [{ text: '冰美式是打工人的时间折叠器', wowType: 'ANALOGY' }],
+    });
+
+    const submitted = await repo.submitEntry(adhdEntry);
+    expect(postedRows).toHaveLength(1);
+    expect(postedRows[0]?.metadata).toEqual(
+      buildLeaderboardMetadataJson(adhdEntry)
+    );
+    expect(submitted.entry.seedWord).toBe('冰美式');
+    expect(submitted.entry.adhdRoute).toEqual(['冰美式', '咖啡因', '熬夜', '黑洞']);
+    expect(submitted.entry.adhdMaxDrift).toBe(84);
+    expect(submitted.entry.highlights?.[0]?.wowType).toBe('ANALOGY');
+
+    // Challenge target builder for ADHD resolves emoji from seed bank
+    const adhdChallenge = buildChallengeTargetFromEntry(submitted.entry);
+    expect(adhdChallenge).toMatchObject({
+      mode: 'free',
+      boardKey: ENDLESS_BOARD_KEY,
+      adhdSeedWord: '冰美式',
+      adhdSeedEmoji: '☕',
+      targetScore: adhdEntry.finalScore,
+      sourceEntryId: 'run-adhd-v14',
+    });
+
+    // Challenge target builder for Topic resolves official topicId
+    const topicChallenge = buildChallengeTargetFromEntry(
+      makeEntry({
+        id: 'run-topic-v14',
+        boardKey: 'topic:short_video',
+        topicTitle: '短视频是在开阔眼界，还是在偷走专注力？',
+      })
+    );
+    expect(topicChallenge).toMatchObject({
+      mode: 'topic',
+      boardKey: 'topic:short_video',
+      topicId: 'short_video',
+    });
+  });
+
+  it('rejects oversized POST /api/leaderboard bodies (413) and strips raw utterance logs', async () => {
+    const hugeReq = new Request('http://localhost/api/leaderboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.0.1' },
+      body: JSON.stringify({
+        ...makeEntry(),
+        utterances: Array.from({ length: 100 }, (_, i) => ({
+          id: `u-${i}`,
+          text: '超长原始对话日志绝对不能进入排行榜表'.repeat(5),
+        })),
+      }),
+    });
+    const hugeRes = await submitLeaderboardPost(hugeReq);
+    expect(hugeRes.status).toBe(413);
+
+    const normalReq = new Request('http://localhost/api/leaderboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.0.2' },
+      body: JSON.stringify({
+        ...makeEntry({
+          id: 'run-api-v14',
+          boardKey: 'topic:immortality',
+          topicTitle: '如果人类能永生，这是祝福还是诅咒？',
+          highlights: [{ text: '有限的生命才让每一次相遇发光', wowType: 'INSIGHT' }],
+          aiComment: '立意深刻，收放自如。',
+        }),
+        utterances: [{ id: 'u1', text: '不应该被保留的原始记录' }],
+      }),
+    });
+    const okRes = await submitLeaderboardPost(normalReq);
+    expect(okRes.status).toBe(200);
+    const json = (await okRes.json()) as { ok: boolean; entry: Record<string, unknown> };
+    expect(json.ok).toBe(true);
+    expect('utterances' in json.entry).toBe(false);
+    expect(json.entry.topicTitle).toBe('如果人类能永生，这是祝福还是诅咒？');
+    expect(json.entry.aiComment).toBe('立意深刻，收放自如。');
   });
 });

@@ -184,7 +184,7 @@ export default function DebugVoiceBar({ engineRef }: DebugVoiceBarProps) {
       aria-label="Stage 4 Debug Voice, Climb & Combat Bar"
       className="w-full max-w-[1280px] border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#F4E6CC] shadow-[4px_4px_0_#2A1A14]"
     >
-      {/* Row 1: Text Input + Hold-V Voice Indicator + Stage 4 Quick-Climb Controls + Mic/BYOK + Hide */}
+      {/* Row 1: Text Input + Hold-V Voice Indicator + Stage 4 Quick-Climb Controls + Mic Guide + Hide */}
       <div className="flex flex-wrap items-center gap-1.5">
         <form
           onSubmit={handleFormSubmit}
@@ -317,14 +317,14 @@ export default function DebugVoiceBar({ engineRef }: DebugVoiceBarProps) {
           </button>
         </div>
 
-        {/* Mic / BYOK Setup Modal Button */}
+        {/* Mic Permission Guide Modal Button */}
         <button
           type="button"
           onClick={() => setMicGuideOpen(true)}
           className="h-7 cursor-pointer border-2 border-[#5F94B8] bg-[#34506A] px-2 text-[11px] text-[#E4F6FA] hover:border-[#FFD166] hover:text-[#FFF1B8]"
-          title="打开麦克风权限指南与 BYOK STT 配置"
+          title="打开麦克风权限与语音接入指引"
         >
-          🎙 麦/BYOK
+          🎙 麦克风
         </button>
 
         {/* Hide bar button */}

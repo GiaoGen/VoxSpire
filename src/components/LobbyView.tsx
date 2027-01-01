@@ -3,8 +3,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import LeaderboardPanel from '@/components/LeaderboardPanel';
+import { LeaderboardModal } from '@/components/LeaderboardPanel';
 import {
+  ADHD_SEED_WORDS,
   pickRandomAdhdSeed,
   type AdhdSeedWord,
 } from '@/config/adhdSeeds';
@@ -16,14 +17,25 @@ import {
 import { SELECTABLE_MAPS } from '@/config/layers';
 import { ENDLESS_BOARD_KEY } from '@/config/leaderboard';
 import { FREE_DURATION_OPTIONS } from '@/config/run';
-import { DEBATE_TOPICS } from '@/config/topics';
-import { WEAPON_RARITY_META, getWeaponsForHero } from '@/config/weapons';
+import {
+  DEBATE_TOPICS,
+  getTopicById,
+  pickRandomTopic,
+  type TopicDef,
+} from '@/config/topics';
+import {
+  WEAPON_RARITY_META,
+  getWeaponsForHero,
+  type WeaponDef,
+} from '@/config/weapons';
 import type {
   DifficultyId,
   FreeDurationOption,
   GameMode,
   HeroId,
+  LeaderboardChallengeTarget,
   RunStartOptions,
+  WeaponId,
   WeaponTier,
 } from '@/game/core/types';
 import type { LocaleCode } from '@/locales/types';
@@ -32,6 +44,7 @@ import { MicMeter, type MicMeterError } from '@/voice/MicMeter';
 
 export interface LobbyViewProps {
   onStartRun: (opts: RunStartOptions) => void;
+  onChallenge?: (target: LeaderboardChallengeTarget) => void;
   onReplayTutorial: () => void;
   onOpenSettings: () => void;
 }
@@ -100,16 +113,276 @@ interface StarburstRing {
 function getMicErrorNotice(code: string): string {
   switch (code) {
     case 'MIC_PERMISSION_DENIED':
-      return '麦克风权限被拒绝：请在浏览器地址栏允许麦克风，或直接开局使用内置「模拟发言」体验全部战斗！';
+      return '麦克风权限被拒绝：请在地址栏允许麦克风，或直接开局用「模拟发言」！';
     case 'MIC_NOT_FOUND':
-      return '未检测到麦克风设备：请检查耳机/麦连接，或直接开局切换「模拟发言」模式。';
+      return '未检测到麦克风设备：请检查耳机/麦连接，或直接开局切换「模拟发言」。';
     default:
-      return '当前环境暂不支持麦克风采集：可直接开局使用「模拟发言」模式完整游玩。';
+      return '当前环境暂不支持麦克风采集：可直接开局使用「模拟发言」完整游玩。';
   }
+}
+
+interface WeaponDetailModalProps {
+  weapons: readonly WeaponDef[];
+  activeWeaponId: WeaponId;
+  heroName: string;
+  heroAccentHex: string;
+  isEn: boolean;
+  onSelectWeapon: (weaponId: WeaponId) => void;
+  onClose: () => void;
+  onPreviewAttack: () => void;
+}
+
+function WeaponDetailModal({
+  weapons,
+  activeWeaponId,
+  heroName,
+  heroAccentHex,
+  isEn,
+  onSelectWeapon,
+  onClose,
+  onPreviewAttack,
+}: WeaponDetailModalProps) {
+  const activeIdx = Math.max(
+    0,
+    weapons.findIndex((w) => w.id === activeWeaponId)
+  );
+  const weapon = weapons[activeIdx] ?? weapons[0];
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === 'ArrowLeft' && weapons.length > 1) {
+        e.preventDefault();
+        const prev = weapons[(activeIdx - 1 + weapons.length) % weapons.length];
+        if (prev) onSelectWeapon(prev.id);
+      } else if (e.key === 'ArrowRight' && weapons.length > 1) {
+        e.preventDefault();
+        const next = weapons[(activeIdx + 1) % weapons.length];
+        if (next) onSelectWeapon(next.id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeIdx, weapons, onSelectWeapon, onClose]);
+
+  if (!weapon) return null;
+
+  const rm = WEAPON_RARITY_META[weapon.rarity];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? weapon.nameEn : weapon.nameZh}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#141A16]/82 p-4 text-[#F4E6CC]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="w-full max-w-[440px] border-2 bg-[#1F2A22]"
+        style={{
+          borderColor: rm.borderHex,
+          boxShadow: 'inset 0 0 0 1px #3B2621, 6px 6px 0 #141A16',
+        }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b-2 border-[#3B2621] bg-[#2A1A14] px-3.5 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="shrink-0 border px-1.5 py-0.5 font-pixel-8 text-[9px]"
+              style={{
+                borderColor: rm.borderHex,
+                backgroundColor: rm.bgHex,
+                color: rm.textHex,
+              }}
+            >
+              {isEn ? rm.labelEn : rm.labelZh}
+            </span>
+            <h3
+              className="truncate text-sm font-bold tracking-wide"
+              style={{ color: rm.textHex }}
+            >
+              {isEn ? weapon.nameEn : weapon.nameZh}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭武器介绍"
+            className="cursor-pointer border border-[#5A3D30] bg-[#141A16] px-2 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="space-y-3 p-4">
+          <div className="flex items-center gap-3.5">
+            {/* Pixel Icon Pedestal */}
+            <div
+              className="relative flex h-20 w-20 shrink-0 items-center justify-center border-2 bg-[#141A16]"
+              style={{
+                borderColor: rm.borderHex,
+                boxShadow: `inset 0 0 14px ${rm.borderHex}33`,
+              }}
+            >
+              <img
+                src={weapon.iconPath}
+                alt={isEn ? weapon.nameEn : weapon.nameZh}
+                width={56}
+                height={56}
+                className="pixel-art h-14 w-14 object-contain"
+              />
+              <span
+                className="absolute right-1 bottom-1 block h-2 w-2"
+                style={{ backgroundColor: rm.borderHex }}
+              />
+            </div>
+
+            {/* Key Attributes */}
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs">
+              <div className="flex items-center justify-between border-b border-[#3B2621] pb-1">
+                <span className="font-pixel-8 text-[10px] text-[#B8946A]">
+                  {isEn ? 'CLASS' : '专属职业'}
+                </span>
+                <span style={{ color: heroAccentHex }}>{heroName}</span>
+              </div>
+              <div className="flex items-center justify-between border-b border-[#3B2621] pb-1">
+                <span className="font-pixel-8 text-[10px] text-[#B8946A]">
+                  {isEn ? 'SIGNATURE VFX' : '攻击特效'}
+                </span>
+                <span className="text-[#FFF1B8]">
+                  {isEn ? weapon.vfxTagEn : weapon.vfxTagZh}
+                </span>
+              </div>
+              <div className="flex items-center justify-between border-b border-[#3B2621] pb-1">
+                <span className="font-pixel-8 text-[10px] text-[#B8946A]">
+                  {isEn ? 'DMG MULT' : '伤害倍率'}
+                </span>
+                <span className="font-pixel-8 text-[11px] text-[#FFD166]">
+                  ×{weapon.damageMult.toFixed(2)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="font-pixel-8 text-[10px] text-[#B8946A]">
+                  {isEn ? 'ACQUIRE' : '局内获取'}
+                </span>
+                <span className="text-[#B5CF6A]">
+                  {weapon.shopPrice === 0
+                    ? isEn
+                      ? 'Starter Gear'
+                      : '初始默认装备'
+                    : isEn
+                      ? `Chest / ${weapon.shopPrice}G`
+                      : `波间宝箱 / 商店 ${weapon.shopPrice} 金`}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Description Parchment */}
+          <div className="border-2 border-[#3B2621] bg-[#141A16]/95 p-3">
+            <div className="font-pixel-8 text-[9px] tracking-wider text-[#B8946A]">
+              {isEn ? 'ARSENAL CHRONICLE' : '武器图鉴说明'}
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#FFF8E7]">
+              {isEn ? weapon.descriptionEn : weapon.descriptionZh}
+            </p>
+          </div>
+
+          {/* Mini 6-Icon Switcher Strip */}
+          <div className="grid grid-cols-6 gap-1.5">
+            {weapons.map((item) => {
+              const itemRm = WEAPON_RARITY_META[item.rarity];
+              const isCurrent = item.id === weapon.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectWeapon(item.id)}
+                  title={isEn ? item.nameEn : item.nameZh}
+                  className={`flex h-11 cursor-pointer items-center justify-center border-2 transition-transform ${
+                    isCurrent
+                      ? 'scale-105 bg-[#2A1A14]'
+                      : 'bg-[#141A16]/85 opacity-70 hover:opacity-100'
+                  }`}
+                  style={{
+                    borderColor: isCurrent ? '#FFF1B8' : itemRm.borderHex,
+                  }}
+                >
+                  <img
+                    src={item.iconPath}
+                    alt={isEn ? item.nameEn : item.nameZh}
+                    width={24}
+                    height={24}
+                    className="pixel-art h-6 w-6 object-contain"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Footer Controls */}
+        <div className="flex items-center justify-between gap-2 border-t-2 border-[#3B2621] bg-[#2A1A14] px-3.5 py-2.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const prev =
+                  weapons[(activeIdx - 1 + weapons.length) % weapons.length];
+                if (prev) onSelectWeapon(prev.id);
+              }}
+              className="cursor-pointer border border-[#5A3D30] bg-[#141A16] px-2 py-1 font-pixel-8 text-[10px] text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
+            >
+              ◀
+            </button>
+            <span className="font-pixel-8 text-[10px] text-[#B8946A]">
+              {activeIdx + 1} / {weapons.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = weapons[(activeIdx + 1) % weapons.length];
+                if (next) onSelectWeapon(next.id);
+              }}
+              className="cursor-pointer border border-[#5A3D30] bg-[#141A16] px-2 py-1 font-pixel-8 text-[10px] text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
+            >
+              ▶
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onPreviewAttack();
+              }}
+              className="cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-3 py-1 text-xs text-[#FFF1B8] hover:bg-[#563A2B] active:translate-y-px"
+            >
+              ⚔ 演武预览
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="cursor-pointer border-2 border-[#5A3D30] bg-[#141A16] px-3 py-1 text-xs text-[#DFC9A4] hover:border-[#B8946A] hover:text-[#FFF8E7]"
+            >
+              关闭
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function LobbyView({
   onStartRun,
+  onChallenge,
   onReplayTutorial,
   onOpenSettings,
 }: LobbyViewProps) {
@@ -127,19 +400,20 @@ export default function LobbyView({
   const setPlayerName = useMetaStore((s) => s.setPlayerName);
   const updateSettings = useMetaStore((s) => s.updateSettings);
 
-  const [activeTab, setActiveTab] = useState<'camp' | 'leaderboard'>('camp');
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [leaderboardBoardKey, setLeaderboardBoardKey] =
     useState<string>(ENDLESS_BOARD_KEY);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [mode, setMode] = useState<GameMode>('topic');
-  const [topicId, setTopicId] = useState<string>(DEBATE_TOPICS[0].id);
-  const [customTopicTitle, setCustomTopicTitle] = useState('');
+  const [activeTopic, setActiveTopic] = useState<TopicDef>(
+    () => DEBATE_TOPICS[0]
+  );
   const [freeDurationSec, setFreeDurationSec] =
     useState<FreeDurationOption>(0);
   const [adhdSeed, setAdhdSeed] = useState<AdhdSeedWord>(() =>
     pickRandomAdhdSeed()
   );
-  const [customAdhdWord, setCustomAdhdWord] = useState('');
+  const [inspectWeaponId, setInspectWeaponId] = useState<WeaponId | null>(null);
 
   // Showcase attack preview trigger (starts at 0 so initial mount idles calmly)
   const [previewTrigger, setPreviewTrigger] = useState<{
@@ -160,10 +434,9 @@ export default function LobbyView({
   const heroConfig = HERO_CONFIGS[selectedHeroId] ?? HERO_CONFIGS.acorn_knight;
   const currentWeaponTier = 1 as WeaponTier;
   const activeDifficultyPreset = getDifficultyPreset(selectedDifficulty);
+  const activeMapSpec =
+    SELECTABLE_MAPS.find((m) => m.id === selectedMapId) ?? SELECTABLE_MAPS[0];
 
-  const hasByokKey = Boolean(
-    settings.byok?.apiKey && settings.byok.apiKey.trim().length > 0
-  );
   const isEn = settings.locale === 'en-US';
   const lastRun = runHistory.length > 0 ? runHistory[0] : null;
   const heroArsenal = getWeaponsForHero(selectedHeroId);
@@ -235,6 +508,7 @@ export default function LobbyView({
 
   const handleSelectHero = (heroId: HeroId) => {
     setSelectedHero(heroId);
+    setInspectWeaponId(null);
     setPreviewTrigger((prev) => ({
       nonce: prev.nonce + 1,
       fromUpgrade: false,
@@ -245,24 +519,20 @@ export default function LobbyView({
     updateSettings({ locale });
   };
 
+  const openLeaderboard = useCallback((boardKey: string) => {
+    setLeaderboardBoardKey(boardKey);
+    setLeaderboardOpen(true);
+  }, []);
+
   const handleStartRun = () => {
     stopMicTest();
-    const trimmedCustom = customTopicTitle.trim();
-    const trimmedAdhd = customAdhdWord.trim();
     onStartRun({
       mode,
-      topicId: mode === 'topic' ? topicId : undefined,
-      customTopicTitle:
-        mode === 'topic' && hasByokKey && trimmedCustom
-          ? trimmedCustom
-          : undefined,
+      topicId: mode === 'topic' ? activeTopic.id : undefined,
       freeDurationSec: mode === 'free' ? freeDurationSec : undefined,
       adhdSeedWord:
-        mode === 'free'
-          ? trimmedAdhd || (isEn ? adhdSeed.wordEn : adhdSeed.wordZh)
-          : undefined,
-      adhdSeedEmoji:
-        mode === 'free' ? (trimmedAdhd ? '⚡' : adhdSeed.emoji) : undefined,
+        mode === 'free' ? (isEn ? adhdSeed.wordEn : adhdSeed.wordZh) : undefined,
+      adhdSeedEmoji: mode === 'free' ? adhdSeed.emoji : undefined,
       heroId: selectedHeroId,
       difficulty: selectedDifficulty,
       mapId: selectedMapId,
@@ -272,7 +542,85 @@ export default function LobbyView({
     });
   };
 
-  // Campfire Hero Showcase Canvas 2D Loop (240x140 logical -> 2x nearest)
+  const handleChallengeFromModal = useCallback(
+    (target: LeaderboardChallengeTarget) => {
+      stopMicTest();
+      setLeaderboardOpen(false);
+      setMode(target.mode);
+
+      if (target.mode === 'topic') {
+        const candidateId =
+          target.topicId ??
+          (target.boardKey.startsWith('topic:')
+            ? target.boardKey.slice('topic:'.length)
+            : undefined);
+        const matchedTopic =
+          (candidateId ? getTopicById(candidateId) : undefined) ??
+          DEBATE_TOPICS[0];
+        if (matchedTopic) {
+          setActiveTopic(matchedTopic);
+        }
+      } else if (target.adhdSeedWord?.trim()) {
+        const normalized = target.adhdSeedWord.trim().toLowerCase();
+        const matchedSeed = ADHD_SEED_WORDS.find(
+          (item) =>
+            item.wordZh.toLowerCase() === normalized ||
+            item.wordEn.toLowerCase() === normalized
+        );
+        if (matchedSeed) {
+          setAdhdSeed(matchedSeed);
+        }
+      }
+
+      if (onChallenge) {
+        onChallenge(target);
+        return;
+      }
+
+      // Direct fallback if LobbyView is mounted standalone without GameShell's onChallenge
+      if (target.mode === 'topic') {
+        onStartRun({
+          mode: 'topic',
+          topicId: target.topicId ?? activeTopic.id,
+          heroId: selectedHeroId,
+          difficulty: selectedDifficulty,
+          mapId: selectedMapId,
+          weaponLevel: 1,
+          weaponTier: 1,
+          locale: settings.locale,
+        });
+      } else {
+        const fallbackSeed = pickRandomAdhdSeed();
+        onStartRun({
+          mode: 'free',
+          freeDurationSec: 0,
+          adhdSeedWord:
+            target.adhdSeedWord?.trim() ||
+            (isEn ? fallbackSeed.wordEn : fallbackSeed.wordZh),
+          adhdSeedEmoji: target.adhdSeedEmoji || fallbackSeed.emoji,
+          heroId: selectedHeroId,
+          difficulty: selectedDifficulty,
+          mapId: selectedMapId,
+          weaponLevel: 1,
+          weaponTier: 1,
+          locale: settings.locale,
+        });
+      }
+    },
+    [
+      stopMicTest,
+      onChallenge,
+      onStartRun,
+      activeTopic.id,
+      selectedHeroId,
+      selectedDifficulty,
+      selectedMapId,
+      settings.locale,
+      isEn,
+    ]
+  );
+
+  // Campfire Hero Showcase Canvas 2D Loop (240x140 logical -> nearest neighbor)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -462,7 +810,6 @@ export default function LobbyView({
             burstDone: false,
           });
         }
-        // Feather burst on bow release
         spawnSparks(
           HERO_X + 16,
           HERO_Y - 15,
@@ -472,7 +819,6 @@ export default function LobbyView({
       }
     };
 
-    // If triggered by hero switch / upgrade / click, play a crisp 2-beat signature attack preview
     const shouldPreviewAttack = previewTrigger.nonce > 0;
     let shotsFired = 0;
     let lastShotAt = -1;
@@ -498,7 +844,6 @@ export default function LobbyView({
       const t = ts / 1000;
       previewElapsed += dt;
 
-      // Schedule 2 rapid signature swings/shots during attack preview
       if (shouldPreviewAttack && shotsFired < 2) {
         const triggerTime = shotsFired === 0 ? 0.04 : 0.34;
         if (previewElapsed >= triggerTime) {
@@ -514,7 +859,6 @@ export default function LobbyView({
 
       ctx.clearRect(0, 0, SHOWCASE_WIDTH, SHOWCASE_HEIGHT);
 
-      // 1. Cropped Campfire Backdrop from l0_camp.png
       if (imgs.bg) {
         ctx.drawImage(
           imgs.bg,
@@ -532,7 +876,6 @@ export default function LobbyView({
         ctx.fillRect(0, 0, SHOWCASE_WIDTH, SHOWCASE_HEIGHT);
       }
 
-      // 2. Warm Flickering Campfire Glow (stepped forest-palette rings)
       const flicker = Math.sin(t * 9.5) * 0.5 + Math.cos(t * 14.3) * 0.5;
       ctx.save();
       ctx.globalAlpha = 0.14 + flicker * 0.03;
@@ -548,7 +891,6 @@ export default function LobbyView({
       ctx.fill();
       ctx.restore();
 
-      // 3. Animated Rising Campfire Embers
       for (const e of embers) {
         e.life += dt;
         if (e.life >= e.maxLife) {
@@ -568,7 +910,6 @@ export default function LobbyView({
       }
       ctx.globalAlpha = 1;
 
-      // Subtle drifting forest fireflies near tree roots
       for (let f = 0; f < 4; f += 1) {
         const fx = Math.round(
           26 + f * 62 + Math.sin(t * 1.3 + f * 2.1) * 10
@@ -587,7 +928,6 @@ export default function LobbyView({
       }
       ctx.globalAlpha = 1;
 
-      // 4. Ground Shadow
       if (imgs.shadow) {
         ctx.drawImage(
           imgs.shadow,
@@ -596,7 +936,6 @@ export default function LobbyView({
         );
       }
 
-      // 5. Hero 2-Frame Breathing Idle + Attack Pose
       const breathFrame = Math.sin(t * 3.2) > 0.2 ? 1 : 0;
       const heroSprite = breathFrame === 1 ? imgs.h1 ?? imgs.h0 : imgs.h0;
       let hx = HERO_X;
@@ -641,7 +980,6 @@ export default function LobbyView({
         ctx.restore();
       }
 
-      // 6. Hero Blacksmith-Evolved Weapon Sprite
       if (imgs.weapon) {
         ctx.save();
         ctx.translate(hx + weaponOffX, hy + weaponOffY);
@@ -654,7 +992,6 @@ export default function LobbyView({
         ctx.restore();
       }
 
-      // 7. Signature Attack Projectiles
       for (let i = projectiles.length - 1; i >= 0; i -= 1) {
         const pr = projectiles[i];
         pr.age += dt;
@@ -698,7 +1035,6 @@ export default function LobbyView({
             ctx.restore();
           }
         } else if (pr.kind === 'orb') {
-          // Quadratic Bezier homing curve
           const ctrlX = (pr.startX + pr.targetX) * 0.5;
           const ctrlY = (pr.startY + pr.targetY) * 0.5 + pr.arcSign * 26;
           const inv = 1 - progress;
@@ -722,7 +1058,6 @@ export default function LobbyView({
             );
           }
         } else {
-          // Ranger arrow
           pr.x += pr.vx * dt;
           pr.y += pr.vy * dt;
           const img = pr.golden
@@ -742,7 +1077,6 @@ export default function LobbyView({
         }
       }
 
-      // 8. Starburst Impact Rings (Firefly Weaver)
       for (let i = bursts.length - 1; i >= 0; i -= 1) {
         const b = bursts[i];
         b.age += dt;
@@ -763,7 +1097,6 @@ export default function LobbyView({
         }
       }
 
-      // 9. Hit / Forge / Feather Sparks
       for (let i = sparks.length - 1; i >= 0; i -= 1) {
         const sp = sparks[i];
         sp.life += dt;
@@ -788,14 +1121,14 @@ export default function LobbyView({
       cancelled = true;
       cancelAnimationFrame(rafId);
     };
-  }, [activeTab, selectedHeroId, currentWeaponTier, heroConfig, previewTrigger]);
+  }, [selectedHeroId, currentWeaponTier, heroConfig, previewTrigger]);
 
   const litMicSegments = micTesting
     ? Math.round(Math.max(0, Math.min(1, micLevel)) * MIC_SEGMENTS)
     : 0;
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden bg-[#141A16] text-[#F4E6CC]">
+    <div className="relative min-h-screen w-full overflow-x-hidden bg-[#141A16] text-[#F4E6CC] lg:flex lg:h-screen lg:items-center lg:justify-center lg:overflow-hidden">
       {/* Integer-crisp L0 Campfire pixel backdrop behind forest veil */}
       <div
         aria-hidden="true"
@@ -814,28 +1147,27 @@ export default function LobbyView({
         }}
       />
 
-      <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1160px] flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
-        {/* Top Header Bar */}
+      {/* Zero-scroll desktop shell: fits 720px–900px strictly within h-screen, centered on 1080p+ */}
+      <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1260px] flex-col gap-2 px-3 py-2 sm:px-4 lg:h-full lg:min-h-0 lg:max-h-[860px]">
+        {/* Row 1: Compact Single-Line Top Header Bar (~44px) */}
         <header
-          className="flex flex-wrap items-center justify-between gap-2 border-2 border-[#5A3D30] bg-[#1F2A22]/95 px-3.5 py-2.5"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-2 border-[#5A3D30] bg-[#1F2A22]/95 px-3 py-1.5"
           style={{
-            boxShadow: 'inset 0 0 0 1px #3B2621, 4px 4px 0 #2A1A14',
+            boxShadow: 'inset 0 0 0 1px #3B2621, 3px 3px 0 #2A1A14',
           }}
         >
-          <div className="flex items-center gap-3">
-            <div>
-              <h1 className="text-base tracking-wide text-[#FFF1B8] sm:text-lg">
-                言灵之树 · VoxSpire
-              </h1>
-              <p className="font-pixel-8 text-[10px] text-[#B5CF6A]">
-                L0 树下营地 · 暮林篝火休整区
-              </p>
-            </div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-sm tracking-wide text-[#FFF1B8] sm:text-base">
+              言灵之树 · VoxSpire
+            </h1>
+            <span className="hidden border border-[#3F6E3A] bg-[#1E3A2A] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#B5CF6A] sm:inline-block">
+              L0 树下营地
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* Editable Player Nickname */}
-            <div className="flex items-center gap-1.5 border-2 border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-xs">
+            <div className="flex items-center gap-1 border-2 border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-xs">
               <label
                 htmlFor="lobby-player-name"
                 className="font-pixel-8 text-[9px] text-[#B8946A]"
@@ -854,48 +1186,26 @@ export default function LobbyView({
                     e.currentTarget.blur();
                   }
                 }}
-                className="w-24 bg-transparent text-xs text-[#FFF1B8] focus:outline-none"
+                className="w-20 bg-transparent text-xs text-[#FFF1B8] focus:outline-none sm:w-24"
                 title="点击修改你的排行榜玩家代号"
               />
             </div>
 
-            {/* Camp vs Leaderboard Switcher */}
-            <button
-              type="button"
-              onClick={() => {
-                if (activeTab === 'leaderboard') {
-                  setActiveTab('camp');
-                } else {
-                  setLeaderboardBoardKey(
-                    mode === 'topic' ? `topic:${topicId}` : ENDLESS_BOARD_KEY
-                  );
-                  setActiveTab('leaderboard');
-                }
-              }}
-              className={`cursor-pointer border-2 px-2.5 py-1 text-xs transition-colors active:translate-y-px ${
-                activeTab === 'leaderboard'
-                  ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFD166]'
-                  : 'border-[#B5CF6A] bg-[#1E3A2A] text-[#FFF8E7] hover:bg-[#2C5234]'
-              }`}
-            >
-              {activeTab === 'leaderboard' ? '🏕 返回营地' : '🏆 排行榜'}
-            </button>
-
             {/* Coin Balance */}
-            <div className="flex items-center gap-1.5 border-2 border-[#8A6244] bg-[#2A1A14] px-2.5 py-1 text-xs text-[#FFD166]">
+            <div className="flex items-center gap-1 border-2 border-[#8A6244] bg-[#2A1A14] px-2 py-0.5 text-xs text-[#FFD166]">
               <img
                 src="/assets/ui/icon_coin.png"
                 alt="松果币"
-                width={16}
-                height={16}
+                width={14}
+                height={14}
                 className="pixel-art shrink-0"
               />
               <span>{coins}</span>
             </div>
 
             {/* Personal Best Score */}
-            <div className="border-2 border-[#3F6E3A] bg-[#1E3A2A] px-2.5 py-1 text-xs text-[#FFF8E7]">
-              最高得分{' '}
+            <div className="border-2 border-[#3F6E3A] bg-[#1E3A2A] px-2 py-0.5 text-xs text-[#FFF8E7]">
+              最高{' '}
               <strong className="text-[#FFD166]">
                 {bestScore.toLocaleString()}
               </strong>
@@ -905,7 +1215,7 @@ export default function LobbyView({
             <button
               type="button"
               onClick={onReplayTutorial}
-              className="cursor-pointer border-2 border-[#5A3D30] bg-[#2A1A14] px-2.5 py-1 text-xs text-[#DFC9A4] transition-colors hover:border-[#B5CF6A] hover:text-[#FFF8E7] active:translate-y-px"
+              className="cursor-pointer border-2 border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-xs text-[#DFC9A4] transition-colors hover:border-[#B5CF6A] hover:text-[#FFF8E7] active:translate-y-px"
             >
               重玩教学
             </button>
@@ -914,98 +1224,128 @@ export default function LobbyView({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="flex cursor-pointer items-center gap-1.5 border-2 border-[#5A3D30] bg-[#2A1A14] px-2.5 py-1 text-xs text-[#DFC9A4] transition-colors hover:border-[#FFD166] hover:text-[#FFF1B8] active:translate-y-px"
+              className="flex cursor-pointer items-center gap-1 border-2 border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-xs text-[#DFC9A4] transition-colors hover:border-[#FFD166] hover:text-[#FFF1B8] active:translate-y-px"
             >
               <img
                 src="/assets/ui/icon_settings.png"
                 alt=""
-                width={14}
-                height={14}
+                width={12}
+                height={12}
                 className="pixel-art shrink-0"
               />
-              <span>⚙ 设置</span>
+              <span>设置</span>
             </button>
 
             {/* Style Gallery */}
             <Link
               href="/dev/style"
-              className="border-2 border-[#5A3D30] bg-[#141A16] px-2.5 py-1 text-xs text-[#A9D8EC] transition-colors hover:border-[#A9D8EC] hover:text-[#E4F6FA]"
+              className="border-2 border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-xs text-[#A9D8EC] transition-colors hover:border-[#A9D8EC] hover:text-[#E4F6FA]"
             >
-              美术画廊
+              画廊
             </Link>
           </div>
         </header>
 
-        {/* Main Workspace: Campfire Setup OR Full Leaderboard Panel */}
-        {activeTab === 'leaderboard' ? (
-          <main className="flex flex-1 flex-col gap-3">
-            <LeaderboardPanel
-              initialBoardKey={leaderboardBoardKey}
-              isEn={isEn}
-              onSelectTopicToPlay={(pickedTopicId) => {
-                setMode('topic');
-                setTopicId(pickedTopicId);
-                setCustomTopicTitle('');
-                setActiveTab('camp');
-              }}
-            />
-          </main>
-        ) : (
-        <main className="grid flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
-          {/* Left Column: Campfire Showcase + Hero Selection + Blacksmith */}
-          <section className="flex flex-col gap-3 lg:col-span-7">
-            {/* Live Pixel Campfire Hero Showcase Canvas (240x140 logical scaled 2x nearest) */}
+        {/* Row 2: Main 12-Column Workspace (fills remaining desktop viewport with zero scroll) */}
+        <main className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12">
+          {/* LEFT COLUMN (7 cols): Campfire Showcase + Right 6-Weapon Icon Dock + 3 Hero Cards + 1-Line Last Run */}
+          <section className="flex min-h-0 flex-col gap-2 lg:col-span-7">
+            {/* Zone L1: Full-Bleed Campfire Hero Showcase with 6 Weapon Icons Floating Directly on Right */}
             <div
-              className="flex flex-col items-center border-2 border-[#8A6244] bg-[#1F2A22]/95 p-3"
+              className="relative min-h-[210px] flex-1 overflow-hidden border-2 border-[#8A6244] bg-[#141A16]"
               style={{
-                boxShadow: 'inset 0 0 0 1px #3B2621, 4px 4px 0 #2A1A14',
+                boxShadow: 'inset 0 0 0 1px #3B2621, 3px 3px 0 #2A1A14',
               }}
             >
-              <div className="relative w-full max-w-[480px] overflow-hidden border-2 border-[#3B2621] bg-[#141A16]">
-                <canvas
-                  ref={canvasRef}
-                  width={SHOWCASE_WIDTH}
-                  height={SHOWCASE_HEIGHT}
-                  onClick={() =>
-                    setPreviewTrigger((prev) => ({
-                      nonce: prev.nonce + 1,
-                      fromUpgrade: false,
-                    }))
-                  }
-                  title="点击播放招牌攻击演武"
-                  className="block aspect-[240/140] w-full cursor-pointer"
-                  style={{ imageRendering: 'pixelated' }}
-                />
+              {/* Full-bleed Campfire Showcase Canvas filling 100% of the container */}
+              <canvas
+                ref={canvasRef}
+                width={SHOWCASE_WIDTH}
+                height={SHOWCASE_HEIGHT}
+                onClick={() =>
+                  setPreviewTrigger((prev) => ({
+                    nonce: prev.nonce + 1,
+                    fromUpgrade: false,
+                  }))
+                }
+                title="点击播放招牌攻击演武"
+                className="block h-full w-full cursor-pointer object-cover"
+                style={{ imageRendering: 'pixelated' }}
+              />
 
-                {/* Showcase Top-Left Hero Tag */}
-                <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5 border border-[#5A3D30] bg-[#141A16]/85 px-2 py-0.5 text-[11px]">
-                  <span style={{ color: heroConfig.accentHex }}>
-                    {heroConfig.name}
-                  </span>
-                  <span className="text-[#B8946A]">·</span>
-                  <span className="text-[#FFD166]">
-                    {heroConfig.title} · 局内开箱获取 6 把专属武器
-                  </span>
-                </div>
+              {/* Top-Left Hero Tag */}
+              <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5 border border-[#5A3D30] bg-[#141A16]/82 px-2 py-0.5 text-[11px]">
+                <span style={{ color: heroConfig.accentHex }}>
+                  {isEn ? heroConfig.nameEn : heroConfig.name}
+                </span>
+                <span className="text-[#B8946A]">·</span>
+                <span className="text-[#FFD166]">{heroConfig.title}</span>
+              </div>
 
-                {/* Showcase Bottom-Right Preview Trigger */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPreviewTrigger((prev) => ({
-                      nonce: prev.nonce + 1,
-                      fromUpgrade: false,
-                    }))
-                  }
-                  className="absolute right-2 bottom-2 cursor-pointer border border-[#8A6244] bg-[#2A1A14]/90 px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#3E2A20]"
-                >
-                  ⚔ 演武预览
-                </button>
+              {/* Bottom-Left Preview Trigger (stays completely clear of the right weapon icons) */}
+              <button
+                type="button"
+                onClick={() =>
+                  setPreviewTrigger((prev) => ({
+                    nonce: prev.nonce + 1,
+                    fromUpgrade: false,
+                  }))
+                }
+                className="absolute bottom-2.5 left-2.5 z-10 cursor-pointer border border-[#8A6244] bg-[#2A1A14]/88 px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#3E2A20]"
+              >
+                ⚔ 演武预览
+              </button>
+
+              {/* 6 Class Weapon Pixel Icons Floating Directly Over the Right Side of the Campfire Scene */}
+              <div
+                aria-label="当前英雄专属武器（点击查看详情）"
+                className="absolute top-1/2 right-3 z-10 grid -translate-y-1/2 grid-cols-2 gap-2"
+              >
+                {heroArsenal.map((w) => {
+                  const rm = WEAPON_RARITY_META[w.rarity];
+                  const isLegendary = w.rarity === 'legendary';
+                  const isEpic = w.rarity === 'epic';
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInspectWeaponId(w.id);
+                      }}
+                      aria-label={`${isEn ? w.nameEn : w.nameZh}（点击查看武器详情）`}
+                      title={`${isEn ? w.nameEn : w.nameZh} · 点击查看详情`}
+                      className="group relative flex h-12 w-12 cursor-pointer items-center justify-center border-2 bg-[#141A16]/68 p-1.5 backdrop-blur-[1px] transition-all hover:-translate-y-0.5 hover:bg-[#1F2A22]/90 sm:h-[52px] sm:w-[52px]"
+                      style={{
+                        borderColor: rm.borderHex,
+                        boxShadow: isLegendary
+                          ? 'inset 0 0 10px rgba(255, 209, 102, 0.3), 2px 2px 0 rgba(20, 26, 22, 0.85)'
+                          : isEpic
+                            ? 'inset 0 0 8px rgba(201, 162, 224, 0.24), 2px 2px 0 rgba(20, 26, 22, 0.85)'
+                            : '2px 2px 0 rgba(20, 26, 22, 0.85)',
+                      }}
+                    >
+                      <img
+                        src={w.iconPath}
+                        alt={isEn ? w.nameEn : w.nameZh}
+                        width={36}
+                        height={36}
+                        className="pixel-art h-8 w-8 object-contain transition-transform group-hover:scale-110 sm:h-9 sm:w-9"
+                      />
+                      {/* Subtle rarity corner gem pip */}
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-1 bottom-1 block h-1.5 w-1.5"
+                        style={{ backgroundColor: rm.borderHex }}
+                      />
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Hero Selection Cards */}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            {/* Zone L2: 3 Hero Selection Cards (compact equal-height) */}
+            <div className="grid shrink-0 grid-cols-1 gap-2 sm:grid-cols-3">
               {HERO_LIST.map((hero) => {
                 const isSelected = hero.id === selectedHeroId;
                 const starterWeapon = getWeaponsForHero(hero.id)[0];
@@ -1015,7 +1355,7 @@ export default function LobbyView({
                     key={hero.id}
                     type="button"
                     onClick={() => handleSelectHero(hero.id)}
-                    className={`flex cursor-pointer flex-col justify-between border-2 p-2.5 text-left transition-colors ${
+                    className={`flex cursor-pointer flex-col justify-between border-2 p-2 text-left transition-colors ${
                       isSelected
                         ? 'border-[#FFD166] bg-[#2A1A14]/95'
                         : 'border-[#5A3D30] bg-[#1F2A22]/90 hover:border-[#B8946A]'
@@ -1030,39 +1370,37 @@ export default function LobbyView({
                     }
                   >
                     <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <div className="flex h-12 w-12 shrink-0 items-center justify-center border border-[#5A3D30] bg-[#141A16]">
-                            <img
-                              src={`/assets/heroes/${hero.id}_idle0.png`}
-                              alt={hero.name}
-                              width={40}
-                              height={40}
-                              className="pixel-art"
-                            />
+                      <div className="flex items-center gap-2">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#5A3D30] bg-[#141A16]">
+                          <img
+                            src={`/assets/heroes/${hero.id}_idle0.png`}
+                            alt={hero.name}
+                            width={34}
+                            height={34}
+                            className="pixel-art"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div
+                            className="truncate text-sm leading-tight"
+                            style={{ color: hero.accentHex }}
+                          >
+                            {isEn ? hero.nameEn : hero.name}
                           </div>
-                          <div>
-                            <div
-                              className="text-sm font-normal"
-                              style={{ color: hero.accentHex }}
-                            >
-                              {hero.name}
-                            </div>
-                            <div className="font-pixel-8 text-[10px] text-[#DFC9A4]">
-                              {hero.title}
-                            </div>
+                          <div className="mt-0.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
+                            {hero.title}
                           </div>
                         </div>
                       </div>
 
                       {/* Stats row */}
-                      <div className="mt-2 flex items-center gap-3 border-y border-[#3B2621] py-1 text-[11px]">
+                      <div className="mt-1.5 flex items-center gap-3 border-y border-[#3B2621] py-1 text-[11px]">
                         <span className="flex items-center gap-1 text-[#F08A6E]">
                           <img
                             src="/assets/ui/icon_heart.png"
                             alt="HP"
-                            width={12}
-                            height={12}
+                            width={11}
+                            height={11}
                             className="pixel-art"
                           />
                           HP {hero.maxHp}
@@ -1073,7 +1411,7 @@ export default function LobbyView({
                       </div>
 
                       {/* Passive */}
-                      <p className="mt-1.5 text-[11px] leading-snug text-[#DFC9A4]">
+                      <p className="mt-1.5 line-clamp-2 text-[10px] leading-snug text-[#DFC9A4]">
                         <span className="text-[#B5CF6A]">
                           【{hero.passiveName}】
                         </span>
@@ -1081,16 +1419,16 @@ export default function LobbyView({
                       </p>
                     </div>
 
-                    {/* Starter weapon footer */}
+                    {/* Starter weapon mini strip */}
                     {starterWeapon && (
-                      <div className="mt-2 flex items-center justify-between gap-1.5 border border-[#3B2621] bg-[#141A16]/85 px-2 py-1">
-                        <span className="truncate font-pixel-8 text-[10px] text-[#FFF1B8]">
-                          初始：{starterWeapon.nameZh}
+                      <div className="mt-1.5 flex items-center justify-between gap-1 border border-[#3B2621] bg-[#141A16]/85 px-1.5 py-0.5">
+                        <span className="truncate font-pixel-8 text-[9px] text-[#FFF1B8]">
+                          初始：{isEn ? starterWeapon.nameEn : starterWeapon.nameZh}
                         </span>
                         <img
                           src={starterWeapon.iconPath}
                           alt={starterWeapon.nameZh}
-                          className="pixel-art h-4 w-auto shrink-0"
+                          className="pixel-art h-3.5 w-auto shrink-0"
                         />
                       </div>
                     )}
@@ -1099,596 +1437,484 @@ export default function LobbyView({
               })}
             </div>
 
-            {/* V1.2 Hero 6-Weapon Arsenal Showcase (Replaces Blacksmith — fair roguelite chest drops) */}
-            <div
-              className="border-2 border-[#8A6244] bg-[#2A1A14]/95 p-3"
-              style={{
-                boxShadow: 'inset 0 0 0 1px #5A3D30, 4px 4px 0 #141A16',
-              }}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5A3D30] pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-8 text-[10px] text-[#FFD166]">
-                    武器图鉴
+            {/* Zone L3: Compact 1-Line Recent Run Strip (only when history exists) */}
+            {lastRun && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-2 border-[#3B2621] bg-[#141A16]/92 px-3 py-1.5 text-[11px]">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="font-pixel-8 text-[9px] text-[#B5CF6A]">
+                    上次攀登
                   </span>
-                  <span className="text-sm text-[#FFF1B8]">
-                    {heroConfig.name} · 局内宝箱可获得 6 把专属武器
+                  <span
+                    className={`font-pixel-8 text-[9px] ${
+                      lastRun.victory ? 'text-[#FFD166]' : 'text-[#F08A6E]'
+                    }`}
+                  >
+                    {lastRun.victory ? '✓ 凯旋' : '✦ 败退'}
+                  </span>
+                  <span className="truncate text-[#F4E6CC]">
+                    {lastRun.mode === 'topic'
+                      ? `L${lastRun.maxFloor}`
+                      : `Wave ${lastRun.waveReached ?? lastRun.maxFloor}`}{' '}
+                    · Lv.{lastRun.heroLevel ?? 1} ·{' '}
+                    <strong className="text-[#FFD166]">
+                      {(lastRun.realtimeScore ?? 0).toLocaleString()} 分
+                    </strong>{' '}
+                    · 击杀 {lastRun.kills}
                   </span>
                 </div>
-                <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
-                  每波休整自动开箱成长
-                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openLeaderboard(
+                      lastRun.mode === 'topic' && lastRun.topicId
+                        ? `topic:${lastRun.topicId}`
+                        : ENDLESS_BOARD_KEY
+                    )
+                  }
+                  className="shrink-0 cursor-pointer font-pixel-8 text-[10px] text-[#FFD166] hover:underline"
+                >
+                  🏆 查看榜单 →
+                </button>
               </div>
-
-              <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {heroArsenal.map((w) => {
-                  const rm = WEAPON_RARITY_META[w.rarity];
-                  return (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() =>
-                        setPreviewTrigger((prev) => ({
-                          nonce: prev.nonce + 1,
-                          fromUpgrade: false,
-                        }))
-                      }
-                      className="flex cursor-pointer flex-col justify-between border-2 bg-[#141A16]/92 p-2 text-left transition-colors hover:bg-[#1F2A22]"
-                      style={{ borderColor: rm.borderHex }}
-                    >
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="flex h-9 w-9 shrink-0 items-center justify-center border bg-[#1F2A22]"
-                          style={{ borderColor: rm.borderHex }}
-                        >
-                          <img
-                            src={w.iconPath}
-                            alt={w.nameZh}
-                            width={26}
-                            height={26}
-                            className="pixel-art h-6 w-6 object-contain"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <div
-                            className="truncate text-xs"
-                            style={{ color: rm.textHex }}
-                          >
-                            {isEn ? w.nameEn : w.nameZh}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-1 font-pixel-8 text-[9px]">
-                            <span
-                              className="border px-1"
-                              style={{
-                                borderColor: rm.borderHex,
-                                color: rm.textHex,
-                              }}
-                            >
-                              {isEn ? rm.labelEn : rm.labelZh}
-                            </span>
-                            <span className="truncate text-[#DFC9A4]">
-                              {isEn ? w.vfxTagEn : w.vfxTagZh}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <p className="mt-1.5 line-clamp-2 text-[10px] leading-snug text-[#B8946A]">
-                        {isEn ? w.descriptionEn : w.descriptionZh}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            )}
           </section>
 
-          {/* Right Column: Dual Mode, Topic/Duration, Language & Recent History */}
-          <section className="flex flex-col gap-3 lg:col-span-5">
+          {/* RIGHT COLUMN (5 cols): Mode + Symmetrical Topic/ADHD Card w/ Leaderboard CTA + Intensity/Lang + 3-Col Biome Grid */}
+          <section className="flex min-h-0 flex-col lg:col-span-5">
             <div
-              className="flex flex-1 flex-col justify-between gap-3 border-2 border-[#5A3D30] bg-[#1F2A22]/95 p-3.5"
+              className="flex min-h-0 flex-1 flex-col justify-between gap-2 border-2 border-[#5A3D30] bg-[#1F2A22]/95 p-2.5"
               style={{
-                boxShadow: 'inset 0 0 0 1px #3B2621, 4px 4px 0 #2A1A14',
+                boxShadow: 'inset 0 0 0 1px #3B2621, 3px 3px 0 #2A1A14',
               }}
             >
-              <div className="flex flex-col gap-3">
-                {/* Mode Toggle */}
-                <div>
-                  <div className="mb-1.5 font-pixel-8 text-[10px] tracking-wider text-[#B5CF6A]">
+              {/* R1: Mode Toggle */}
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="font-pixel-8 text-[9px] tracking-wider text-[#B5CF6A]">
                     攀登模式 · MODE
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setMode('topic')}
-                      className={`cursor-pointer border-2 px-3 py-2 text-left transition-colors ${
-                        mode === 'topic'
-                          ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
-                          : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
-                      }`}
-                    >
-                      <div className="text-xs sm:text-sm">⚔ 议题辩论</div>
-                      <div className="mt-0.5 font-pixel-8 text-[10px] text-[#B8946A]">
-                        3 轮肉鸽辩论 · 休整大字反驳
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMode('free')}
-                      className={`cursor-pointer border-2 px-3 py-2 text-left transition-colors ${
-                        mode === 'free'
-                          ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7]'
-                          : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
-                      }`}
-                    >
-                      <div className="text-xs sm:text-sm">⚡ ADHD 模式</div>
-                      <div className="mt-0.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
-                        随机起词 · 逻辑发散越远越爽
-                      </div>
-                    </button>
-                  </div>
+                  </span>
+                  <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                    {mode === 'topic'
+                      ? '官方精选议题 · 3轮论战'
+                      : '逻辑发散越远分越高'}
+                  </span>
                 </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMode('topic')}
+                    className={`cursor-pointer border-2 px-2.5 py-1.5 text-left transition-colors ${
+                      mode === 'topic'
+                        ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
+                        : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">⚔ 议题辩论</div>
+                    <div className="mt-0.5 font-pixel-8 text-[9px] text-[#B8946A]">
+                      自由表达 · 休整大字反驳
+                    </div>
+                  </button>
 
-                {/* Mode-specific Selector */}
-                {mode === 'topic' ? (
-                  <div className="flex flex-col gap-2">
-                    <div className="font-pixel-8 text-[10px] tracking-wider text-[#FFD166]">
-                      精选辩题（6 选 1）
+                  <button
+                    type="button"
+                    onClick={() => setMode('free')}
+                    className={`cursor-pointer border-2 px-2.5 py-1.5 text-left transition-colors ${
+                      mode === 'free'
+                        ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7]'
+                        : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">⚡ ADHD 模式</div>
+                    <div className="mt-0.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
+                      随机起词 · 跨界神级圆场
                     </div>
-                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                      {DEBATE_TOPICS.map((topic) => {
-                        const active =
-                          topicId === topic.id &&
-                          !(hasByokKey && customTopicTitle.trim());
-                        return (
-                          <button
-                            key={topic.id}
-                            type="button"
-                            onClick={() => {
-                              setTopicId(topic.id);
-                              setCustomTopicTitle('');
-                            }}
-                            className={`cursor-pointer border-2 px-2.5 py-1.5 text-left transition-colors ${
-                              active
-                                ? 'border-[#FFD166] bg-[#2A1A14] text-[#FFF1B8]'
-                                : 'border-[#3B2621] bg-[#141A16]/90 text-[#DFC9A4] hover:border-[#8A6244]'
-                            }`}
-                          >
-                            <div className="text-xs">
-                              {isEn ? topic.titleEn : topic.titleZh}
-                            </div>
-                            <div className="font-pixel-8 text-[10px] text-[#B5CF6A]">
-                              立场：{isEn ? topic.sideEn : topic.sideZh}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                  </button>
+                </div>
+              </div>
 
-                    {/* Custom Topic Input (disabled when no BYOK API Key) */}
-                    <div className="mt-1 border-t border-[#3B2621] pt-2">
-                      <div className="mb-1 flex items-center justify-between gap-2">
-                        <label
-                          htmlFor="lobby-custom-topic"
-                          className="font-pixel-8 text-[10px] text-[#DFC9A4]"
-                        >
-                          自定义议题（可选）
-                        </label>
-                        {!hasByokKey && (
-                          <button
-                            type="button"
-                            onClick={onOpenSettings}
-                            title="需配置 BYOK API Key"
-                            className="cursor-pointer font-pixel-8 text-[10px] text-[#F5A84A] underline hover:text-[#FFD166]"
-                          >
-                            需配置 BYOK API Key
-                          </button>
-                        )}
-                      </div>
-                      <input
-                        id="lobby-custom-topic"
-                        type="text"
-                        maxLength={48}
-                        value={customTopicTitle}
-                        disabled={!hasByokKey}
-                        title={
-                          hasByokKey
-                            ? '输入任意辩题，进入论战攀登'
-                            : '需配置 BYOK API Key'
-                        }
-                        onChange={(e) => setCustomTopicTitle(e.target.value)}
-                        placeholder={
-                          hasByokKey
-                            ? '输入你想辩论的自定义议题...'
-                            : '需配置 BYOK API Key 才可启用自定义议题'
-                        }
-                        className={`w-full border-2 px-2.5 py-1.5 text-xs focus:outline-none ${
-                          hasByokKey
-                            ? 'border-[#5A3D30] bg-[#141A16] text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166]'
-                            : 'cursor-not-allowed border-[#3B2621] bg-[#141A16]/60 text-[#7A5638] placeholder-[#7A5638]'
-                        }`}
-                      />
+              {/* R2: Unified Official Topic Card OR ADHD Seed Word Card + Prominent Leaderboard Button */}
+              {mode === 'topic' ? (
+                <div className="flex flex-col gap-2 border-2 border-[#FFD166]/90 bg-[#141A16]/95 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-pixel-8 text-[9px] tracking-wider text-[#FFD166]">
+                        ⚔ 官方推荐议题
+                      </span>
+                      <span className="border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 font-pixel-8 text-[8px] text-[#DFC9A4]">
+                        {isEn ? activeTopic.categoryEn : activeTopic.categoryZh}
+                      </span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveTopic((prev) => pickRandomTopic(prev.id))
+                      }
+                      className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                    >
+                      🎲 换一题
+                    </button>
                   </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {/* ADHD Random Seed Word Card + Reroll Button */}
-                    <div className="border-2 border-[#B5CF6A] bg-[#141A16]/95 p-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-pixel-8 text-[10px] tracking-wider text-[#B5CF6A]">
-                          ⚡ 本局随机起点词 · SEED WORD
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAdhdSeed((prev) => pickRandomAdhdSeed(prev.id));
-                            setCustomAdhdWord('');
-                          }}
-                          className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
-                        >
-                          🎲 换一词
-                        </button>
-                      </div>
 
-                      <div className="mt-2 flex items-center gap-2">
-                        <span className="text-xl leading-none">
-                          {customAdhdWord.trim() ? '⚡' : adhdSeed.emoji}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-base text-[#FFF1B8]">
-                            {customAdhdWord.trim() ||
-                              (isEn ? adhdSeed.wordEn : adhdSeed.wordZh)}
-                          </div>
-                          {!customAdhdWord.trim() && (
-                            <div className="mt-0.5 font-pixel-8 text-[9px] text-[#B8946A]">
-                              联想方向提示：{adhdSeed.starterHintZh}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <input
-                        type="text"
-                        maxLength={20}
-                        value={customAdhdWord}
-                        onChange={(e) => setCustomAdhdWord(e.target.value)}
-                        placeholder="或输入任意自定义起点词（留空用上方随机词）..."
-                        className="mt-2 w-full border border-[#5A3D30] bg-[#1F2A22] px-2 py-1 text-[11px] text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
-                      />
-                    </div>
-
-                    {/* Optional Session Duration */}
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {FREE_DURATION_OPTIONS.map((opt) => {
-                        const active = freeDurationSec === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => setFreeDurationSec(opt.value)}
-                            className={`cursor-pointer border px-2 py-1.5 text-center transition-colors ${
-                              active
-                                ? 'border-[#FFD166] bg-[#2C5234] text-[#FFF1B8]'
-                                : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
-                            }`}
-                          >
-                            <div className="text-[11px]">
-                              {isEn ? opt.labelEn : opt.labelZh}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <p className="border border-[#3B2621] bg-[#141A16]/80 p-2 text-[11px] leading-relaxed text-[#DFC9A4]">
-                      ⚡ 从起点词出发，用<strong className="text-[#FFD166]">说得通的逻辑</strong>越聊越远，跨界越远分越高！生硬硬跳会触发<strong className="text-[#F08A6E]">逻辑断层激怒怪群</strong>；下一句巧妙圆回来直接拿<strong className="text-[#F7B3BE]">神级圆场双倍分 + 技能卡</strong>！
-                    </p>
-                  </div>
-                )}
-
-                {/* Difficulty / Intensity Selector */}
-                <div className="border-t border-[#3B2621] pt-2.5">
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="font-pixel-8 text-[10px] tracking-wider text-[#FFD166]">
-                      战斗强度 · INTENSITY
+                  <div className="flex items-center gap-2.5">
+                    <span className="shrink-0 text-xl leading-none">
+                      {activeTopic.emoji}
                     </span>
-                    <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
-                      得分 ×{activeDifficultyPreset.scoreMult.toFixed(2)}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-bold text-[#FFF1B8] sm:text-base">
+                        {isEn ? activeTopic.titleEn : activeTopic.titleZh}
+                      </div>
+                      <div className="mt-0.5 truncate font-pixel-8 text-[9px] text-[#B8946A]">
+                        思考切入：{activeTopic.promptHintZh}
+                      </div>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {DIFFICULTY_LIST.map((preset) => {
-                      const active = selectedDifficulty === preset.id;
+
+                  <button
+                    type="button"
+                    onClick={() => openLeaderboard(`topic:${activeTopic.id}`)}
+                    className="flex w-full cursor-pointer items-center justify-center gap-2 border-2 border-[#FFD166] bg-[#3E2A20] px-3 py-1.5 text-xs font-bold text-[#FFF1B8] transition-colors hover:bg-[#563A2B] active:translate-y-px"
+                    style={{ boxShadow: '2px 2px 0 #2A1A14' }}
+                  >
+                    <span>🏆 排行榜</span>
+                    <span className="font-pixel-8 text-[9px] font-normal text-[#FFD166]">
+                      查看金句详情 &amp; ⚔ 挑战高分
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2 border-2 border-[#B5CF6A]/90 bg-[#141A16]/95 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-pixel-8 text-[9px] tracking-wider text-[#B5CF6A]">
+                        ⚡ 本局随机起点词
+                      </span>
+                      <span className="border border-[#3F6E3A] bg-[#1E3A2A] px-1.5 py-0.5 font-pixel-8 text-[8px] text-[#E8F5B8]">
+                        {isEn ? adhdSeed.domainEn : adhdSeed.domainZh}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAdhdSeed((prev) => pickRandomAdhdSeed(prev.id))
+                      }
+                      className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                    >
+                      🎲 换一词
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className="shrink-0 text-xl leading-none">
+                      {adhdSeed.emoji}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-bold text-[#FFF1B8] sm:text-base">
+                        {isEn ? adhdSeed.wordEn : adhdSeed.wordZh}
+                      </div>
+                      <div className="mt-0.5 truncate font-pixel-8 text-[9px] text-[#B8946A]">
+                        联想提示：{adhdSeed.starterHintZh}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Compact Duration Pills */}
+                  <div className="grid grid-cols-4 gap-1">
+                    {FREE_DURATION_OPTIONS.map((opt) => {
+                      const active = freeDurationSec === opt.value;
                       return (
                         <button
-                          key={preset.id}
+                          key={opt.value}
                           type="button"
-                          onClick={() =>
-                            setSelectedDifficulty(preset.id as DifficultyId)
-                          }
-                          className={`cursor-pointer border-2 px-2 py-1.5 text-left transition-colors ${
+                          onClick={() => setFreeDurationSec(opt.value)}
+                          className={`cursor-pointer border px-1.5 py-1 text-center text-[10px] transition-colors ${
                             active
-                              ? 'text-[#FFF8E7]'
-                              : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
+                              ? 'border-[#FFD166] bg-[#2C5234] text-[#FFF1B8]'
+                              : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4] hover:border-[#8A6244]'
                           }`}
-                          style={
-                            active
-                              ? {
-                                  borderColor: preset.accentHex,
-                                  backgroundColor: preset.bgHex,
-                                }
-                              : undefined
-                          }
                         >
-                          <div className="text-[11px] leading-tight">
-                            {isEn ? preset.labelEn : preset.labelZh}
-                          </div>
-                          <div
-                            className="mt-0.5 font-pixel-8 text-[9px]"
-                            style={{ color: preset.accentHex }}
-                          >
-                            {preset.badgeZh} · 休整 {preset.restDurationSec}s
-                          </div>
+                          {isEn ? opt.labelEn : opt.labelZh}
                         </button>
                       );
                     })}
                   </div>
-                  <p className="mt-1.5 text-[11px] leading-snug text-[#DFC9A4]">
-                    {isEn
-                      ? activeDifficultyPreset.descEn
-                      : activeDifficultyPreset.descZh}
-                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => openLeaderboard(ENDLESS_BOARD_KEY)}
+                    className="flex w-full cursor-pointer items-center justify-center gap-2 border-2 border-[#B5CF6A] bg-[#2C5234] px-3 py-1.5 text-xs font-bold text-[#FFF8E7] transition-colors hover:bg-[#3F6E3A] active:translate-y-px"
+                    style={{ boxShadow: '2px 2px 0 #141A16' }}
+                  >
+                    <span>🏆 排行榜</span>
+                    <span className="font-pixel-8 text-[9px] font-normal text-[#E8F5B8]">
+                      查看思维路线 &amp; ⚔ 挑战起点词
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {/* R3: Intensity (3-Col) + Single-Row Language Toggle */}
+              <div className="flex flex-col gap-1.5 border-t border-[#3B2621] pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-pixel-8 text-[9px] tracking-wider text-[#FFD166]">
+                    战斗强度 · INTENSITY
+                  </span>
+                  <span className="truncate font-pixel-8 text-[9px] text-[#B5CF6A]">
+                    得分 ×{activeDifficultyPreset.scoreMult.toFixed(2)} · 休整{' '}
+                    {activeDifficultyPreset.restDurationSec}s
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {DIFFICULTY_LIST.map((preset) => {
+                    const active = selectedDifficulty === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedDifficulty(preset.id as DifficultyId)
+                        }
+                        title={isEn ? preset.descEn : preset.descZh}
+                        className={`cursor-pointer border-2 px-2 py-1 text-left transition-colors ${
+                          active
+                            ? 'text-[#FFF8E7]'
+                            : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
+                        }`}
+                        style={
+                          active
+                            ? {
+                                borderColor: preset.accentHex,
+                                backgroundColor: preset.bgHex,
+                              }
+                            : undefined
+                        }
+                      >
+                        <div className="truncate text-[11px] leading-tight">
+                          {isEn ? preset.labelEn : preset.labelZh}
+                        </div>
+                        <div
+                          className="mt-0.5 font-pixel-8 text-[8px]"
+                          style={{ color: preset.accentHex }}
+                        >
+                          {preset.badgeZh} · ×{preset.scoreMult.toFixed(2)}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Language Toggle */}
-                <div className="border-t border-[#3B2621] pt-2.5">
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="font-pixel-8 text-[10px] tracking-wider text-[#A9D8EC]">
-                      识别与发言语言 · LANGUAGE
-                    </span>
-                    <span className="font-pixel-8 text-[10px] text-[#B8946A]">
-                      {settings.locale}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
+                {/* Inline Language Row */}
+                <div className="flex items-center justify-between gap-2 border border-[#3B2621] bg-[#141A16]/90 px-2 py-1">
+                  <span className="font-pixel-8 text-[9px] text-[#A9D8EC]">
+                    🌐 识别语言
+                  </span>
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => handleLocaleChange('zh-CN')}
-                      className={`cursor-pointer border-2 px-3 py-1.5 text-xs transition-colors ${
+                      className={`cursor-pointer border px-2.5 py-0.5 text-[11px] transition-colors ${
                         settings.locale === 'zh-CN'
                           ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
-                          : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
+                          : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4] hover:border-[#8A6244]'
                       }`}
                     >
-                      简体中文 (zh-CN)
+                      简体中文
                     </button>
                     <button
                       type="button"
                       onClick={() => handleLocaleChange('en-US')}
-                      className={`cursor-pointer border-2 px-3 py-1.5 text-xs transition-colors ${
+                      className={`cursor-pointer border px-2.5 py-0.5 text-[11px] transition-colors ${
                         settings.locale === 'en-US'
                           ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
-                          : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
+                          : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4] hover:border-[#8A6244]'
                       }`}
                     >
-                      English (en-US)
+                      English
                     </button>
-                  </div>
-                </div>
-
-                {/* V1.3 3 Large Biome Ecology Map Cards (Below Language Toggle) */}
-                <div className="border-t border-[#3B2621] pt-2.5">
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <span className="font-pixel-8 text-[10px] tracking-wider text-[#B5CF6A]">
-                      生态对战地图 · BIOME ARENA（3 大生态）
-                    </span>
-                    <span className="font-pixel-8 text-[10px] text-[#DFC9A4]">
-                      专属怪群 · 专属首领
-                    </span>
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {SELECTABLE_MAPS.map((map) => {
-                      const active = selectedMapId === map.id;
-                      return (
-                        <button
-                          key={map.id}
-                          type="button"
-                          onClick={() => setSelectedMap(map.id)}
-                          className={`group flex cursor-pointer items-stretch gap-2.5 overflow-hidden border-2 p-1.5 text-left transition-colors ${
-                            active
-                              ? 'border-[#FFD166] bg-[#3E2A20]/95'
-                              : 'border-[#3B2621] bg-[#141A16]/95 hover:border-[#8A6244]'
-                          }`}
-                          style={
-                            active
-                              ? {
-                                  boxShadow:
-                                    'inset 0 0 0 1px #8A6244, 3px 3px 0 #2A1A14',
-                                }
-                              : undefined
-                          }
-                        >
-                          <div className="relative h-16 w-24 shrink-0 overflow-hidden border border-[#5A3D30] bg-[#141A16]">
-                            <img
-                              src={map.thumbPath}
-                              alt={map.nameZh}
-                              className="pixel-art h-full w-full object-cover opacity-85 group-hover:opacity-100"
-                            />
-                            {active && (
-                              <span className="absolute top-0.5 left-0.5 border border-[#FFD166] bg-[#3E2A20]/95 px-1 font-pixel-8 text-[8px] leading-none text-[#FFD166]">
-                                ★ 已选
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
-                            <div className="flex flex-wrap items-center justify-between gap-1">
-                              <span
-                                className={`text-xs font-bold leading-none ${
-                                  active ? 'text-[#FFF1B8]' : 'text-[#F4E6CC]'
-                                }`}
-                              >
-                                {isEn ? map.nameEn : map.nameZh}
-                              </span>
-                              <span
-                                className={`border px-1.5 py-0.5 font-pixel-8 text-[9px] leading-none ${
-                                  active
-                                    ? 'border-[#FFD166] bg-[#2A1A14] text-[#FFD166]'
-                                    : 'border-[#5A3D30] bg-[#1F2A22] text-[#B5CF6A]'
-                                }`}
-                              >
-                                {map.tagZh}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-[10px] leading-snug text-[#DFC9A4]">
-                              {map.ecologyDescZh}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
                   </div>
                 </div>
               </div>
 
-              {/* Compact Recent History Badge */}
-              {lastRun && (
-                <div className="border-2 border-[#3B2621] bg-[#141A16]/90 px-3 py-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
-                      上次攀登记录（共 {runHistory.length} 局）
-                    </span>
-                    <span
-                      className={`font-pixel-8 text-[10px] ${
-                        lastRun.victory ? 'text-[#FFD166]' : 'text-[#F08A6E]'
-                      }`}
-                    >
-                      {lastRun.victory ? '✓ 凯旋/结算' : '✦ 败退'}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[#F4E6CC]">
-                    <span>
-                      {lastRun.mode === 'topic'
-                        ? `L${lastRun.maxFloor}`
-                        : `Wave ${lastRun.waveReached ?? lastRun.maxFloor}`}{' '}
-                      · Lv.{lastRun.heroLevel ?? 1} ·{' '}
-                      <strong className="text-[#FFD166]">
-                        {(lastRun.realtimeScore ?? 0).toLocaleString()} 分
-                      </strong>{' '}
-                      · 击杀 {lastRun.kills}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLeaderboardBoardKey(
-                          lastRun.mode === 'topic'
-                            ? `topic:${lastRun.topicId}`
-                            : ENDLESS_BOARD_KEY
-                        );
-                        setActiveTab('leaderboard');
-                      }}
-                      className="cursor-pointer font-pixel-8 text-[10px] text-[#B5CF6A] underline hover:text-[#FFD166]"
-                    >
-                      查看榜单 →
-                    </button>
-                  </div>
+              {/* R4: 3-Column Biome Arena Visual Cards + Selected Biome 1-Line Ecology Summary */}
+              <div className="flex flex-col gap-1.5 border-t border-[#3B2621] pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-pixel-8 text-[9px] tracking-wider text-[#B5CF6A]">
+                    生态对战地图 · BIOME ARENA
+                  </span>
+                  <span className="font-pixel-8 text-[9px] text-[#DFC9A4]">
+                    专属怪群 · 专属首领
+                  </span>
                 </div>
-              )}
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {SELECTABLE_MAPS.map((map) => {
+                    const active = selectedMapId === map.id;
+                    return (
+                      <button
+                        key={map.id}
+                        type="button"
+                        onClick={() => setSelectedMap(map.id)}
+                        title={map.ecologyDescZh}
+                        className={`group flex cursor-pointer flex-col overflow-hidden border-2 text-left transition-colors ${
+                          active
+                            ? 'border-[#FFD166] bg-[#3E2A20]/95'
+                            : 'border-[#3B2621] bg-[#141A16]/95 hover:border-[#8A6244]'
+                        }`}
+                      >
+                        <div className="relative h-14 w-full overflow-hidden border-b border-[#5A3D30] bg-[#141A16]">
+                          <img
+                            src={map.thumbPath}
+                            alt={map.nameZh}
+                            className="pixel-art h-full w-full object-cover opacity-85 group-hover:opacity-100"
+                          />
+                          {active && (
+                            <span className="absolute top-0.5 left-0.5 border border-[#FFD166] bg-[#3E2A20]/95 px-1 font-pixel-8 text-[8px] leading-none text-[#FFD166]">
+                              ★
+                            </span>
+                          )}
+                          <span className="absolute right-0.5 bottom-0.5 border border-[#3B2621] bg-[#141A16]/88 px-1 font-pixel-8 text-[8px] leading-tight text-[#B5CF6A]">
+                            {map.tagZh.split('·')[1]?.trim() ?? map.tagZh}
+                          </span>
+                        </div>
+                        <div className="px-1.5 py-1">
+                          <div
+                            className={`truncate text-[11px] font-bold leading-tight ${
+                              active ? 'text-[#FFF1B8]' : 'text-[#F4E6CC]'
+                            }`}
+                          >
+                            {isEn ? map.nameEn : map.nameZh}
+                          </div>
+                          <div className="mt-0.5 truncate font-pixel-8 text-[8px] text-[#DFC9A4]">
+                            {map.tagZh.split('·')[0]?.trim()}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Selected Biome Ecology Summary (compact 2-line max) */}
+                {activeMapSpec && (
+                  <p className="line-clamp-2 border border-[#3B2621] bg-[#141A16]/85 px-2 py-1 text-[10px] leading-snug text-[#DFC9A4]">
+                    <span className="text-[#FFD166]">
+                      {isEn ? activeMapSpec.nameEn : activeMapSpec.nameZh}：
+                    </span>
+                    {activeMapSpec.ecologyDescZh}
+                  </p>
+                )}
+              </div>
             </div>
           </section>
         </main>
-        )}
 
-        {/* Bottom Launch Bar: Live MicMeter Strip + Headphone Tip + Launch CTA */}
+        {/* Row 3: Compact Bottom Launch Bar (~52px) */}
         <footer
-          className="flex flex-col gap-2.5 border-2 border-[#8A6244] bg-[#1F2A22]/95 px-3.5 py-3 md:flex-row md:items-center md:justify-between"
+          className="flex shrink-0 flex-col gap-2 border-2 border-[#8A6244] bg-[#1F2A22]/95 px-3 py-2 md:flex-row md:items-center md:justify-between"
           style={{
-            boxShadow: 'inset 0 0 0 1px #3B2621, 4px 4px 0 #2A1A14',
+            boxShadow: 'inset 0 0 0 1px #3B2621, 3px 3px 0 #2A1A14',
           }}
         >
-          {/* Live MicMeter Test Strip */}
-          <div className="flex flex-1 flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                disabled={micBusy}
-                onClick={handleToggleMicTest}
-                className={`flex cursor-pointer items-center gap-1.5 border-2 px-3 py-1.5 text-xs transition-colors ${
-                  micTesting
-                    ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7] hover:bg-[#3F6E3A]'
-                    : 'border-[#5A3D30] bg-[#2A1A14] text-[#FFF1B8] hover:border-[#FFD166]'
-                }`}
-              >
-                <img
-                  src="/assets/ui/icon_mic.png"
-                  alt=""
-                  width={14}
-                  height={14}
-                  className="pixel-art shrink-0"
-                />
-                <span>
-                  {micBusy ? '连接中...' : micTesting ? '停止测麦' : '测麦'}
-                </span>
-              </button>
+          {/* Live MicMeter Test Strip + Headphone Hint */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={micBusy}
+              onClick={handleToggleMicTest}
+              className={`flex shrink-0 cursor-pointer items-center gap-1.5 border-2 px-2.5 py-1 text-xs transition-colors ${
+                micTesting
+                  ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7] hover:bg-[#3F6E3A]'
+                  : 'border-[#5A3D30] bg-[#2A1A14] text-[#FFF1B8] hover:border-[#FFD166]'
+              }`}
+            >
+              <img
+                src="/assets/ui/icon_mic.png"
+                alt=""
+                width={13}
+                height={13}
+                className="pixel-art shrink-0"
+              />
+              <span>
+                {micBusy ? '连接中...' : micTesting ? '停止测麦' : '测麦'}
+              </span>
+            </button>
 
-              {/* 12-Segment Pixel Volume Meter */}
-              <div
-                aria-label="麦克风实时音量条"
-                className="flex items-center gap-1 border-2 border-[#3B2621] bg-[#141A16] px-2 py-1.5"
-              >
-                {Array.from({ length: MIC_SEGMENTS }, (_, idx) => {
-                  const lit = idx < litMicSegments;
-                  let segBg = '#1F2A22';
-                  if (lit) {
-                    segBg =
-                      idx >= 10
-                        ? '#F08A6E'
-                        : idx >= 7
-                          ? '#FFD166'
-                          : '#86AE4C';
-                  }
-                  return (
-                    <span
-                      key={idx}
-                      className="block h-3.5 w-2 border border-[#3B2621]"
-                      style={{ backgroundColor: segBg }}
-                    />
-                  );
-                })}
-              </div>
+            {/* 12-Segment Pixel Volume Meter */}
+            <div
+              aria-label="麦克风实时音量条"
+              className="flex shrink-0 items-center gap-1 border-2 border-[#3B2621] bg-[#141A16] px-2 py-1"
+            >
+              {Array.from({ length: MIC_SEGMENTS }, (_, idx) => {
+                const lit = idx < litMicSegments;
+                let segBg = '#1F2A22';
+                if (lit) {
+                  segBg =
+                    idx >= 10 ? '#F08A6E' : idx >= 7 ? '#FFD166' : '#86AE4C';
+                }
+                return (
+                  <span
+                    key={idx}
+                    className="block h-3 w-1.5 border border-[#3B2621]"
+                    style={{ backgroundColor: segBg }}
+                  />
+                );
+              })}
+            </div>
 
-              <span className="text-xs text-[#DFC9A4]">
+            {micErrorCode ? (
+              <span className="min-w-0 flex-1 truncate border border-[#F08A6E] bg-[#6A2430]/80 px-2 py-0.5 text-[11px] text-[#FFF8E7]">
+                {getMicErrorNotice(micErrorCode)}
+              </span>
+            ) : (
+              <span className="truncate text-[11px] text-[#DFC9A4]">
                 {micTesting
                   ? litMicSegments >= 2
                     ? '✓ 收音清晰，开口即可开火！'
                     : '请对着麦克风说句话测试音量...'
-                  : '点击「测麦」检测实时音量'}
+                  : '🎧 建议佩戴耳机，防止外放回声干扰识别'}
               </span>
-            </div>
-
-            {micErrorCode && (
-              <div className="border border-[#F08A6E] bg-[#6A2430]/75 px-2.5 py-1 text-xs text-[#FFF8E7]">
-                {getMicErrorNotice(micErrorCode)}
-              </div>
             )}
-
-            <div className="font-pixel-8 text-[10px] text-[#A9D8EC]">
-              🎧 建议佩戴耳机，防止扬声器回声干扰语音识别
-            </div>
           </div>
 
           {/* Prominent Golden Pixel Launch CTA */}
           <button
             type="button"
             onClick={handleStartRun}
-            className="shrink-0 cursor-pointer border-2 border-[#FFD166] bg-[#E07A3A] px-7 py-3 text-base tracking-wider text-[#FFF8E7] transition-colors hover:bg-[#F5A84A] hover:text-[#2A1A14] active:translate-y-px"
+            className="shrink-0 cursor-pointer border-2 border-[#FFD166] bg-[#E07A3A] px-7 py-2 text-sm font-bold tracking-wider text-[#FFF8E7] transition-colors hover:bg-[#F5A84A] hover:text-[#2A1A14] active:translate-y-px sm:text-base"
             style={{
-              boxShadow: 'inset 0 0 0 1px #FFF1B8, 4px 4px 0 #2A1A14',
+              boxShadow: 'inset 0 0 0 1px #FFF1B8, 3px 3px 0 #2A1A14',
             }}
           >
             🌿 开始攀登
           </button>
         </footer>
       </div>
+
+      {/* Pixel Weapon Detail Popup Modal */}
+      {inspectWeaponId && (
+        <WeaponDetailModal
+          weapons={heroArsenal}
+          activeWeaponId={inspectWeaponId}
+          heroName={isEn ? heroConfig.nameEn : heroConfig.name}
+          heroAccentHex={heroConfig.accentHex}
+          isEn={isEn}
+          onSelectWeapon={setInspectWeaponId}
+          onClose={() => setInspectWeaponId(null)}
+          onPreviewAttack={() =>
+            setPreviewTrigger((prev) => ({
+              nonce: prev.nonce + 1,
+              fromUpgrade: false,
+            }))
+          }
+        />
+      )}
+
+      {/* Unified Leaderboard Modal with Entry Details & Direct Challenge */}
+      <LeaderboardModal
+        open={leaderboardOpen}
+        onClose={() => setLeaderboardOpen(false)}
+        initialBoardKey={leaderboardBoardKey}
+        isEn={isEn}
+        onChallenge={handleChallengeFromModal}
+      />
     </div>
   );
 }

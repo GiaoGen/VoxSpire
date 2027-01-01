@@ -947,6 +947,23 @@ export interface GameEngineHandle {
 
 export type LeaderboardStorageMode = 'postgres' | 'local';
 
+export interface LeaderboardHighlight {
+  text: string;
+  wowType?: WowType;
+}
+
+export interface LeaderboardChallengeTarget {
+  mode: GameMode;
+  boardKey: string;
+  topicId?: string;
+  topicTitle?: string;
+  adhdSeedWord?: string;
+  adhdSeedEmoji?: string;
+  targetScore?: number;
+  targetPlayerName?: string;
+  sourceEntryId?: string;
+}
+
 export interface LeaderboardEntry {
   id: string; // runId (UUID)
   boardKey: string; // 'endless' | 'topic:sweet_vs_salty_tofu' | ...
@@ -964,5 +981,13 @@ export interface LeaderboardEntry {
   maxFloor: number; // endless records waveReached; topic records floor 1..4
   durationSec: number;
   topQuote: string; // best quote (<=36 chars)
+  /** V1.4 compact detail fields (persisted in Postgres `metadata` JSONB, hard-capped <1.2KB/row) */
+  highlights?: LeaderboardHighlight[]; // <= 3 items, each text <= 36 chars
+  adhdRoute?: string[]; // ADHD mode only: <= 10 nodes
+  aiComment?: string; // <= 50 chars
+  topicTitle?: string; // Topic mode only: <= 28 chars
+  seedWord?: string; // ADHD mode only: <= 24 chars & <= 48 UTF-8 bytes
+  adhdMaxDrift?: number; // ADHD mode only: int 0..100
+  adhdDomainsCount?: number; // ADHD mode only: int 0..50
   createdAt: string;
 }

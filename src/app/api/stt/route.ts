@@ -54,7 +54,7 @@ export async function POST(req: Request): Promise<Response> {
       {
         ok: false,
         error: 'STT_UNAVAILABLE',
-        message: '未配置 STT API Key，可使用文本模拟或填写 BYOK',
+        message: '语音识别服务暂未就绪，可使用浏览器自带识别或文本模拟模式',
       },
       { status: 200 }
     );

@@ -73,7 +73,7 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
               onClick={() => setMicGuideOpen(true)}
               className="cursor-pointer border border-[#FFD166] bg-[#141A16]/75 px-1.5 py-0.5 text-[10px] text-[#FFD166]"
             >
-              麦/BYOK
+              麦克风指引
             </button>
             {isMicMode && (
               <button

@@ -1,14 +1,16 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { evaluateRunContentSummary } from '@/combat-math/contentValue';
-import LeaderboardPanel from '@/components/LeaderboardPanel';
+import { LeaderboardModal } from '@/components/LeaderboardPanel';
 import { WOW_REWARD_MAP } from '@/config/cards';
 import { HERO_CONFIGS } from '@/config/characters';
 import {
   getBoardKeyForRun,
   getBoardSpec,
+  sanitizeAdhdRoute,
+  sanitizeLeaderboardDetail,
   sanitizeTopQuote,
 } from '@/config/leaderboard';
 import {
@@ -21,7 +23,9 @@ import {
   getWeaponDef,
 } from '@/config/weapons';
 import type {
+  LeaderboardChallengeTarget,
   LeaderboardEntry,
+  LeaderboardHighlight,
   LeaderboardStorageMode,
   RunResultPayload,
   SummaryApiResponse,
@@ -35,6 +39,7 @@ export interface SummaryViewProps {
   result: RunResultPayload;
   onClimbAgain: () => void;
   onReturnLobby: () => void;
+  onChallenge?: (target: LeaderboardChallengeTarget) => void;
 }
 
 interface SummaryApiEnvelope {
@@ -244,7 +249,6 @@ function selectQuoteCards(
   const picked: QuoteDisplayItem[] = [];
   const seen = new Set<string>();
 
-  // 1. Prioritize summary.highlightIds matched against wowHighlights
   for (const id of summary.highlightIds) {
     if (picked.length >= 3) break;
     const wow = wowById.get(id);
@@ -260,7 +264,6 @@ function selectQuoteCards(
     }
   }
 
-  // 2. Fill remaining slots with top-scoring wowHighlights
   if (picked.length < 3 && result.wowHighlights.length > 0) {
     const sortedWows = [...result.wowHighlights].sort(
       (a, b) => b.score - a.score
@@ -279,7 +282,6 @@ function selectQuoteCards(
     }
   }
 
-  // 3. Fallback when no Wow triggered: highlightIds in utterances, then longest utterances
   if (picked.length === 0 && result.utterances.length > 0) {
     for (const id of summary.highlightIds) {
       if (picked.length >= 3) break;
@@ -315,6 +317,7 @@ export default function SummaryView({
   result,
   onClimbAgain,
   onReturnLobby,
+  onChallenge,
 }: SummaryViewProps) {
   const localFallback = useMemo(
     () => computeLocalFallbackSummary(result),
@@ -328,6 +331,8 @@ export default function SummaryView({
   const [posterState, setPosterState] = useState<
     'idle' | 'exporting' | 'done' | 'error'
   >('idle');
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [dimsPopoverOpen, setDimsPopoverOpen] = useState(false);
 
   const storedPlayerName = useMetaStore((s) => s.playerName);
   const guestId = useMetaStore((s) => s.guestId);
@@ -350,23 +355,6 @@ export default function SummaryView({
       setApiSummary(null);
 
       try {
-        const byok = useMetaStore.getState().settings.byok;
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-        };
-        if (byok?.apiKey?.trim()) {
-          headers['x-ai-api-key'] = byok.apiKey.trim();
-        }
-        if (byok?.baseUrl?.trim()) {
-          headers['x-ai-base-url'] = byok.baseUrl.trim();
-        }
-        if (byok?.llmModelSmart?.trim()) {
-          headers['x-llm-model-smart'] = byok.llmModelSmart.trim();
-        }
-        if (byok?.llmModelFast?.trim()) {
-          headers['x-llm-model-fast'] = byok.llmModelFast.trim();
-        }
-
         const payload = {
           mode: result.mode,
           locale: result.locale,
@@ -400,7 +388,7 @@ export default function SummaryView({
 
         const resp = await fetch('/api/summary', {
           method: 'POST',
-          headers,
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
           signal: controller.signal,
         });
@@ -471,40 +459,95 @@ export default function SummaryView({
     [result, effectiveSummary]
   );
 
-  // Record settled finalScore to local v2 leaderboard + award metaCoins (deduped) + POST /api/leaderboard
+  const leanDetail = useMemo(
+    () =>
+      sanitizeLeaderboardDetail(
+        {
+          highlights: quoteCards.slice(0, 3).map(
+            (card): LeaderboardHighlight =>
+              card.isWow && card.wowType
+                ? { text: card.quoteText, wowType: card.wowType }
+                : { text: card.quoteText }
+          ),
+          aiComment: effectiveSummary.comment,
+          topicTitle: result.mode === 'topic' ? result.topicTitle : undefined,
+          seedWord: result.mode === 'free' ? result.adhdSeedWord : undefined,
+          adhdRoute: result.mode === 'free' ? result.adhdChain : undefined,
+          adhdMaxDrift:
+            result.mode === 'free' ? result.adhdMaxDrift : undefined,
+          adhdDomainsCount:
+            result.mode === 'free' ? result.adhdDomainsCount : undefined,
+        },
+        boardKey
+      ),
+    [quoteCards, effectiveSummary.comment, result, boardKey]
+  );
+
+  const leanAdhdRoute = useMemo(
+    () =>
+      result.mode === 'free'
+        ? (leanDetail.adhdRoute ?? sanitizeAdhdRoute(result.adhdChain))
+        : [],
+    [result.mode, result.adhdChain, leanDetail.adhdRoute]
+  );
+
+  const buildLeaderboardEntry = useCallback(
+    (playerName: string): LeaderboardEntry => {
+      const isAdhd = result.mode === 'free';
+      return {
+        id: result.id,
+        boardKey,
+        guestId,
+        userId: null,
+        playerName,
+        heroId: result.heroId,
+        finalWeaponId: finalWeaponDef.id,
+        heroLevel,
+        finalScore,
+        realtimeScore,
+        settlementBonus: settlementBonusPts,
+        grade: effectiveSummary.grade,
+        kills: Math.max(0, Math.floor(result.kills || 0)),
+        maxFloor:
+          result.mode === 'topic'
+            ? Math.max(1, Math.floor(result.maxFloor || 1))
+            : Math.max(
+                1,
+                Math.floor(result.waveReached ?? result.maxFloor ?? 1)
+              ),
+        durationSec: Math.max(0, Math.floor(result.durationSec || 0)),
+        topQuote: sanitizeTopQuote(
+          isAdhd && result.adhdRouteSummary
+            ? result.adhdRouteSummary
+            : (quoteCards[0]?.quoteText ?? '')
+        ),
+        createdAt: result.finishedAt || new Date().toISOString(),
+        ...leanDetail,
+      };
+    },
+    [
+      result,
+      boardKey,
+      guestId,
+      finalWeaponDef.id,
+      heroLevel,
+      finalScore,
+      realtimeScore,
+      settlementBonusPts,
+      effectiveSummary.grade,
+      quoteCards,
+      leanDetail,
+    ]
+  );
+
+  // Record settled finalScore to local leaderboard + award metaCoins (deduped) + POST /api/leaderboard
   useEffect(() => {
     if (summarySource === 'loading') return;
     const submitKey = `${result.id}:${finalScore}:${effectiveSummary.grade}`;
     if (submittedRunKeyRef.current === submitKey) return;
     submittedRunKeyRef.current = submitKey;
 
-    const entry: LeaderboardEntry = {
-      id: result.id,
-      boardKey,
-      guestId,
-      userId: null,
-      playerName: useMetaStore.getState().playerName,
-      heroId: result.heroId,
-      finalWeaponId: finalWeaponDef.id,
-      heroLevel,
-      finalScore,
-      realtimeScore,
-      settlementBonus: settlementBonusPts,
-      grade: effectiveSummary.grade,
-      kills: Math.max(0, Math.floor(result.kills || 0)),
-      maxFloor:
-        result.mode === 'topic'
-          ? Math.max(1, Math.floor(result.maxFloor || 1))
-          : Math.max(1, Math.floor(result.waveReached ?? result.maxFloor ?? 1)),
-      durationSec: Math.max(0, Math.floor(result.durationSec || 0)),
-      topQuote: sanitizeTopQuote(
-        result.mode === 'free' && result.adhdRouteSummary
-          ? result.adhdRouteSummary
-          : (quoteCards[0]?.quoteText ?? '')
-      ),
-      createdAt: result.finishedAt || new Date().toISOString(),
-    };
-
+    const entry = buildLeaderboardEntry(useMetaStore.getState().playerName);
     const localOutcome = useMetaStore.getState().submitLeaderboardEntry({
       entry,
       victory: result.victory,
@@ -560,16 +603,11 @@ export default function SummaryView({
     };
   }, [
     summarySource,
-    result,
-    boardKey,
-    guestId,
-    finalWeaponDef.id,
-    heroLevel,
+    result.id,
+    result.victory,
     finalScore,
-    realtimeScore,
-    settlementBonusPts,
     effectiveSummary.grade,
-    quoteCards,
+    buildLeaderboardEntry,
   ]);
 
   const handleCommitPlayerName = () => {
@@ -577,35 +615,11 @@ export default function SummaryView({
     const clean = setPlayerName(nameDraft);
     setNameDraft(null);
     if (summarySource !== 'loading') {
-      const updatedEntry: LeaderboardEntry = {
-        id: result.id,
-        boardKey,
-        guestId,
-        userId: null,
-        playerName: clean,
-        heroId: result.heroId,
-        finalWeaponId: finalWeaponDef.id,
-        heroLevel,
-        finalScore,
-        realtimeScore,
-        settlementBonus: settlementBonusPts,
-        grade: effectiveSummary.grade,
-        kills: Math.max(0, Math.floor(result.kills || 0)),
-        maxFloor:
-          result.mode === 'topic'
-            ? Math.max(1, Math.floor(result.maxFloor || 1))
-            : Math.max(
-                1,
-                Math.floor(result.waveReached ?? result.maxFloor ?? 1)
-              ),
-        durationSec: Math.max(0, Math.floor(result.durationSec || 0)),
-        topQuote: sanitizeTopQuote(
-        result.mode === 'free' && result.adhdRouteSummary
-          ? result.adhdRouteSummary
-          : (quoteCards[0]?.quoteText ?? '')
-      ),
-        createdAt: result.finishedAt || new Date().toISOString(),
-      };
+      const updatedEntry = buildLeaderboardEntry(clean);
+      useMetaStore.getState().submitLeaderboardEntry({
+        entry: updatedEntry,
+        victory: result.victory,
+      });
       void fetch('/api/leaderboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -627,18 +641,6 @@ export default function SummaryView({
         ? '🍂 VOICE RESTED'
         : '🍂 言灵暂歇';
 
-  const subline = isTopicVictory
-    ? isEn
-      ? `${hero.nameEn} conquered the Crown Owl King at ${result.maxLayerName}!`
-      : `${hero.name} 已折服云顶枭王，声震 ${result.maxLayerName}！`
-    : result.settledEarly || result.victory
-      ? isEn
-        ? `${hero.nameEn} returned safely from ${result.maxLayerName}`
-        : `${hero.name} 满载金句从 ${result.maxLayerName} 平安下树`
-      : isEn
-        ? `${hero.nameEn} paused at ${result.maxLayerName}`
-        : `${hero.name} 止步于 ${result.maxLayerName}`;
-
   const noveltyPct = Math.round(
     Math.max(0, Math.min(1, result.avgNoveltyRatio)) * 100
   );
@@ -653,6 +655,12 @@ export default function SummaryView({
         playerName: storedPlayerName,
         boardLabel: isEn ? boardSpec.shortEn : boardSpec.shortZh,
         metaCoinsAwarded: displayedMetaCoins,
+        highlights: leanDetail.highlights,
+        adhdRoute: leanAdhdRoute,
+        aiComment: effectiveSummary.comment,
+        topicTitle: result.topicTitle,
+        seedWord: result.adhdSeedWord,
+        adhdMaxDrift: result.adhdMaxDrift,
       });
       setPosterState('done');
     } catch (err) {
@@ -662,10 +670,12 @@ export default function SummaryView({
   };
 
   const bgPath = `/assets/bg/${result.maxLayerId || 'l3_canopy'}.png`;
+  const dims = effectiveSummary.dimensions;
+  const hasAdhdRoute = result.mode === 'free' && leanAdhdRoute.length > 0;
 
   return (
-    <main className="relative flex min-h-screen w-full items-center justify-center overflow-y-auto bg-[#141A16] px-3 py-5 text-[#F4E6CC]">
-      {/* Subtle atmospheric pixel backdrop from the highest layer reached */}
+    <main className="relative flex min-h-screen w-full items-center justify-center overflow-y-auto bg-[#141A16] px-3 py-3 text-[#F4E6CC] lg:h-screen lg:overflow-hidden lg:py-2.5">
+      {/* Atmospheric pixel backdrop from the highest layer reached */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 opacity-20"
@@ -679,16 +689,16 @@ export default function SummaryView({
 
       <section
         aria-label="攀登金句战报"
-        className="relative z-10 w-full max-w-[760px] border-2 border-[#FFD166] bg-[#1F2A22]/96 p-1.5"
+        className="relative z-10 w-full max-w-[1040px] border-2 border-[#FFD166] bg-[#1F2A22]/96 p-1"
         style={{ boxShadow: '6px 6px 0 #2A1A14' }}
       >
-        <div className="border border-[#5A3D30] bg-[#1F2A22] px-4 py-4 sm:px-6 sm:py-5">
-          {/* 1. Heroic Header + Giant Pixel Grade Seal */}
-          <div className="flex flex-col gap-4 border-b-2 border-[#3B2621] pb-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              {/* Hero Pixel Medallion */}
+        <div className="border border-[#5A3D30] bg-[#1F2A22] px-4 py-3 sm:px-5 sm:py-3.5">
+          {/* ZONE A: Heroic Banner + Giant Score & Pixel Grade Seal (~104px) */}
+          <div className="flex flex-col gap-3 border-b-2 border-[#3B2621] pb-3 lg:flex-row lg:items-center lg:justify-between">
+            {/* Left: Hero Medallion + Title + Build Strip */}
+            <div className="flex min-w-0 items-center gap-3">
               <div
-                className="flex h-16 w-16 shrink-0 flex-col items-center justify-center border-2 bg-[#141A16]"
+                className="flex h-14 w-14 shrink-0 items-center justify-center border-2 bg-[#141A16]"
                 style={{
                   borderColor: hero.accentHex,
                   boxShadow: '2px 2px 0 #2A1A14',
@@ -697,41 +707,46 @@ export default function SummaryView({
                 <img
                   src={`/assets/heroes/${result.heroId}_idle0.png`}
                   alt={hero.name}
-                  width={48}
-                  height={48}
+                  width={44}
+                  height={44}
                   className="pixel-art"
                 />
               </div>
 
               <div className="min-w-0">
-                <div className="font-pixel-8 text-[10px] tracking-widest text-[#B5CF6A]">
-                  VOXSPIRE CHRONICLE · 言灵之树战报
-                </div>
-                <h1 className="mt-1 text-xl text-[#FFD166] sm:text-2xl">
-                  {headline}
-                </h1>
-                <p className="mt-0.5 text-xs text-[#DFC9A4]">{subline}</p>
-
-                {/* Mode / Hero / Weapon / Locale / Time Tags */}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="border border-[#C2973F] bg-[#3E2A20] px-2 py-0.5 text-[#FFF1B8]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-pixel-8 text-[9px] tracking-widest text-[#B5CF6A]">
+                    VOXSPIRE CHRONICLE
+                  </span>
+                  <span className="border border-[#C2973F] bg-[#3E2A20] px-1.5 py-0.5 text-[10px] text-[#FFF1B8]">
                     {result.mode === 'topic' ? '⚔ 议题辩论' : '⚡ ADHD 漫游'}
                   </span>
-                  {result.mode === 'free' && result.adhdSeedWord && (
-                    <span className="border border-[#B5CF6A] bg-[#1E3A2A] px-2 py-0.5 text-[#B5CF6A]">
-                      起点：{result.adhdSeedWord} · 最远跨度 {result.adhdMaxDrift ?? 0}%
-                    </span>
-                  )}
+                  <span className="border border-[#3B2621] bg-[#141A16] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
+                    ⏱ {formatDuration(result.durationSec)}
+                  </span>
+                </div>
+
+                <h1 className="mt-0.5 truncate text-xl text-[#FFD166] sm:text-2xl">
+                  {headline}
+                </h1>
+
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                   {result.mode === 'topic' && result.topicTitle && (
-                    <span className="max-w-[220px] truncate border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-[#FFD166]">
+                    <span className="max-w-[260px] truncate border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-[#FFD166]">
                       {result.topicTitle}
                     </span>
                   )}
-                  <span className="border border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-[#F4E6CC]">
-                    {hero.name} · Lv.{heroLevel}
+                  {result.mode === 'free' && result.adhdSeedWord && (
+                    <span className="border border-[#B5CF6A] bg-[#1E3A2A] px-2 py-0.5 text-[#B5CF6A]">
+                      起点：{result.adhdSeedWord} · 跨度{' '}
+                      {result.adhdMaxDrift ?? 0}%
+                    </span>
+                  )}
+                  <span className="border border-[#5A3D30] bg-[#141A16] px-1.5 py-0.5 text-[#F4E6CC]">
+                    {isEn ? hero.nameEn : hero.name} · Lv.{heroLevel}
                   </span>
                   <span
-                    className="inline-flex items-center gap-1 border bg-[#141A16] px-2 py-0.5"
+                    className="inline-flex items-center gap-1 border bg-[#141A16] px-1.5 py-0.5"
                     style={{
                       borderColor: weaponRarity.borderHex,
                       color: weaponRarity.textHex,
@@ -740,27 +755,103 @@ export default function SummaryView({
                     <img
                       src={finalWeaponDef.iconPath}
                       alt={isEn ? finalWeaponDef.nameEn : finalWeaponDef.nameZh}
-                      width={14}
-                      height={14}
+                      width={13}
+                      height={13}
                       className="pixel-art shrink-0"
                     />
-                    <span>
+                    <span className="truncate">
                       {isEn ? finalWeaponDef.nameEn : finalWeaponDef.nameZh}
                       {weaponRefine > 0 ? ` +${weaponRefine}` : ''}
                     </span>
-                  </span>
-                  <span className="border border-[#3B2621] bg-[#141A16] px-2 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
-                    ⏱ {formatDuration(result.durationSec)}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Giant Pixel Grade Seal */}
-            <div className="flex shrink-0 items-center justify-center sm:justify-end">
+            {/* Right: Giant Final Score + Clickable Rank + Inline Handle + Grade Seal */}
+            <div className="flex shrink-0 items-center justify-between gap-3.5 lg:justify-end">
+              <div className="flex flex-col items-start lg:items-end">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="font-pixel-8 text-[9px] text-[#DFC9A4]">
+                    FINAL SCORE
+                  </span>
+                  <strong className="font-pixel-12 text-2xl leading-none text-[#FFD166] sm:text-3xl">
+                    {finalScore.toLocaleString()}
+                  </strong>
+                  <span className="inline-flex items-center gap-1 border border-[#C2973F] bg-[#2A1A14] px-1.5 py-0.5 text-xs text-[#FFD166]">
+                    <img
+                      src="/assets/ui/icon_coin.png"
+                      alt=""
+                      width={13}
+                      height={13}
+                      className="pixel-art shrink-0"
+                    />
+                    <span>+{displayedMetaCoins}</span>
+                  </span>
+                </div>
+
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[#DFC9A4]">
+                  <span>
+                    战功 <strong className="text-[#FFF8E7]">{realtimeScore.toLocaleString()}</strong>
+                  </span>
+                  <span className="text-[#86AE4C]">+</span>
+                  <span>
+                    内容加分{' '}
+                    <strong className="text-[#B5CF6A]">
+                      +{settlementBonusPts.toLocaleString()}
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLeaderboardOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-1 border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                    title={isEn ? 'Open Leaderboard' : '点击查看排行榜与挑战高手'}
+                  >
+                    <span>
+                      🏆 {isEn ? boardSpec.shortEn : boardSpec.shortZh}{' '}
+                      {boardRankInfo && boardRankInfo.rank > 0
+                        ? `#${boardRankInfo.rank}`
+                        : '...'}
+                    </span>
+                    {boardRankInfo?.isNewRecord && (
+                      <span className="bg-[#B25A2E] px-1 text-[9px] text-[#FFF8E7]">
+                        ★NEW
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-1 border border-[#5A3D30] bg-[#141A16] px-1.5 py-0.5">
+                    <label
+                      htmlFor="summary-player-name"
+                      className="font-pixel-8 text-[9px] text-[#B8946A]"
+                    >
+                      代号
+                    </label>
+                    <input
+                      id="summary-player-name"
+                      type="text"
+                      maxLength={16}
+                      value={nameDraft ?? storedPlayerName}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onBlur={handleCommitPlayerName}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className="w-20 bg-transparent text-xs text-[#FFF1B8] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Giant Pixel Grade Seal */}
               <div
                 aria-label={`综合评级 ${effectiveSummary.grade}`}
-                className="flex h-[88px] w-[88px] flex-col items-center justify-center border-2 p-1 text-center"
+                className="flex h-[84px] w-[84px] shrink-0 flex-col items-center justify-center border-2 p-1 text-center"
                 style={{
                   borderColor: gradeStyle.borderHex,
                   backgroundColor: gradeStyle.bgHex,
@@ -777,7 +868,7 @@ export default function SummaryView({
                   {effectiveSummary.grade}
                 </span>
                 <span
-                  className="mt-1 font-pixel-8 text-[9px] leading-none"
+                  className="mt-1 font-pixel-8 text-[8px] leading-none"
                   style={{ color: gradeStyle.innerHex }}
                 >
                   {isEn ? gradeStyle.labelEn : gradeStyle.labelZh}
@@ -786,280 +877,185 @@ export default function SummaryView({
             </div>
           </div>
 
-          {/* AI / Local Short Comment Strip */}
-          <div
-            className="mt-3.5 border-2 border-[#5A3D30] bg-[#141A16]/90 px-3.5 py-2.5"
-            style={{ boxShadow: '2px 2px 0 #2A1A14' }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-pixel-8 text-[10px] text-[#FFD166]">
-                ✦ 树灵点评 · 内容价值结算
-              </span>
-              <span className="border border-[#3B2621] bg-[#1F2A22] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#B5CF6A]">
+          {/* ZONE B: Tree Spirit Comment Strip + 1×5 Compact Micro-Stats Strip */}
+          <div className="mt-2.5 space-y-2">
+            {/* Compact AI Comment Bar with optional Popover for 4D details */}
+            <div className="relative border border-[#5A3D30] bg-[#141A16]/90 px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-pixel-8 text-[10px] text-[#FFD166]">
+                    ✦ 树灵点评
+                  </span>
+                  <span className="border border-[#3B2621] bg-[#1F2A22] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#B5CF6A]">
+                    {summarySource === 'loading'
+                      ? 'AI 评议中...'
+                      : summarySource === 'llm'
+                        ? 'AI 精评'
+                        : '林间评议'}
+                  </span>
+                </div>
+
+                {dims && (
+                  <button
+                    type="button"
+                    onClick={() => setDimsPopoverOpen((v) => !v)}
+                    onMouseEnter={() => setDimsPopoverOpen(true)}
+                    onMouseLeave={() => setDimsPopoverOpen(false)}
+                    className="cursor-pointer border border-[#5A3D30] bg-[#1F2A22] px-2 py-0.5 font-pixel-8 text-[9px] text-[#9BE0D8] hover:border-[#FFD166] hover:text-[#FFD166]"
+                  >
+                    📊 内容价值 {effectiveSummary.contentValuationScore}/100 ▾
+                  </button>
+                )}
+              </div>
+
+              <p className="mt-1 line-clamp-2 text-xs leading-snug text-[#FFF1B8] sm:text-[13px]">
                 {summarySource === 'loading'
-                  ? 'AI 正在深度品评本局发言...'
-                  : summarySource === 'llm'
-                    ? 'AI 精评'
-                    : '林间评议'}
-              </span>
-            </div>
-            <p className="mt-1.5 text-sm leading-relaxed text-[#FFF1B8]">
-              {summarySource === 'loading'
-                ? '正在聆听本局言灵回响，计算内容价值额外加分...'
-                : effectiveSummary.comment}
-            </p>
+                  ? '正在聆听本局言灵回响，计算内容价值额外加分...'
+                  : effectiveSummary.comment}
+              </p>
 
-            {/* V1.1 Final Score Breakdown + 4-Dimension Pixel Bars */}
-            {(() => {
-              const rtScore = Math.max(0, Math.floor(result.realtimeScore ?? 0));
-              const bonusPts = Math.max(
-                0,
-                Math.floor(effectiveSummary.settlementBonusPoints ?? 0)
-              );
-              const finalScore = rtScore + bonusPts;
-              const dims = effectiveSummary.dimensions;
-              return (
-                <div className="mt-3 border-t border-[#3B2621] pt-2.5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#DFC9A4]">
-                      <span>
-                        实时战功分{' '}
-                        <strong className="text-[#FFF8E7]">
-                          {rtScore.toLocaleString()}
-                        </strong>
-                      </span>
-                      <span className="text-[#86AE4C]">+</span>
-                      <span>
-                        内容加分（{effectiveSummary.grade} 级 ·{' '}
-                        {effectiveSummary.contentValuationScore}/100）{' '}
-                        <strong className="text-[#B5CF6A]">
-                          +{bonusPts.toLocaleString()}
-                        </strong>
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="mr-1.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
-                        FINAL SCORE
-                      </span>
-                      <strong className="font-pixel-12 text-lg text-[#FFD166] sm:text-xl">
-                        {finalScore.toLocaleString()}
-                      </strong>
-                    </div>
+              {/* Zero-layout-height Popover for 4-Dimension Breakdown */}
+              {dims && dimsPopoverOpen && (
+                <div
+                  className="absolute top-full right-0 z-30 mt-1 w-72 border-2 border-[#FFD166] bg-[#1F2A22] p-2.5 text-xs"
+                  style={{ boxShadow: '4px 4px 0 #141A16' }}
+                  onMouseEnter={() => setDimsPopoverOpen(true)}
+                  onMouseLeave={() => setDimsPopoverOpen(false)}
+                >
+                  <div className="mb-1.5 font-pixel-8 text-[9px] text-[#FFD166]">
+                    ✦ 内容四维评分明细
                   </div>
-                  {/* V1.1 Leaderboard Rank Banner + Editable Player Handle */}
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border border-[#5A3D30] bg-[#1F2A22]/90 px-2.5 py-1.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-8 text-[10px] text-[#FFD166]">
-                        🏆 {isEn ? boardSpec.shortEn : boardSpec.shortZh}{' '}
-                        {boardRankInfo && boardRankInfo.rank > 0
-                          ? `#${boardRankInfo.rank}`
-                          : '统计中...'}
-                      </span>
-                      {boardRankInfo?.isNewRecord && (
-                        <span className="border border-[#FFF1B8] bg-[#B25A2E] px-1.5 py-0.5 font-pixel-8 text-[10px] text-[#FFF8E7]">
-                          ★ NEW RECORD #1!
-                        </span>
-                      )}
-                      <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                        {boardRankInfo?.storage === 'postgres'
-                          ? '☁ 云端已同步'
-                          : '💾 本地已入榜'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <label
-                        htmlFor="summary-player-name"
-                        className="font-pixel-8 text-[9px] text-[#DFC9A4]"
-                      >
-                        代号
-                      </label>
-                      <input
-                        id="summary-player-name"
-                        type="text"
-                        maxLength={16}
-                        value={nameDraft ?? storedPlayerName}
-                        onChange={(e) => setNameDraft(e.target.value)}
-                        onBlur={handleCommitPlayerName}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.currentTarget.blur();
-                          }
-                        }}
-                        className="w-28 border border-[#8A6244] bg-[#141A16] px-1.5 py-0.5 text-xs text-[#FFF1B8] focus:border-[#FFD166] focus:outline-none"
-                      />
-                    </div>
+                  <div className="space-y-1.5">
+                    {(
+                      [
+                        ['信息密度', dims.density, '#9BE0D8'],
+                        ['思维深度', dims.depth, '#FFD166'],
+                        ['连贯论证', dims.coherence, '#B5CF6A'],
+                        ['机智亮点', dims.wit, '#F08A6E'],
+                      ] as const
+                    ).map(([label, val, color]) => (
+                      <div key={label}>
+                        <div className="flex items-center justify-between text-[10px]">
+                          <span className="text-[#DFC9A4]">{label}</span>
+                          <span style={{ color }}>{val}</span>
+                        </div>
+                        <div className="mt-0.5 h-1.5 w-full bg-[#141A16]">
+                          <div
+                            className="h-full"
+                            style={{
+                              width: `${Math.max(0, Math.min(100, val))}%`,
+                              backgroundColor: color,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                   {effectiveSummary.bonusReason && (
-                    <div className="mt-1 text-[11px] text-[#9BE0D8]">
+                    <div className="mt-2 border-t border-[#3B2621] pt-1.5 text-[10px] leading-snug text-[#9BE0D8]">
                       ✦ {effectiveSummary.bonusReason}
                     </div>
                   )}
-                  {result.mode === 'free' &&
-                    result.adhdChain &&
-                    result.adhdChain.length > 0 && (
-                      <div className="mt-2.5 border border-[#B5CF6A] bg-[#1E3A2A]/70 px-2.5 py-2">
-                        <div className="flex flex-wrap items-center justify-between gap-1 font-pixel-8 text-[10px] text-[#B5CF6A]">
-                          <span>⚡ 本局 ADHD 思维漫游路线图</span>
-                          <span className="text-[#FFD166]">
-                            跳跃 {Math.max(0, result.adhdChain.length - 1)} 阶 · 跨度{' '}
-                            {result.adhdMaxDrift ?? 0}% · 跨越{' '}
-                            {result.adhdDomainsCount ?? 1} 领域
-                          </span>
-                        </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-[#FFF1B8]">
-                          {result.adhdChain.map((node, idx) => (
-                            <React.Fragment key={`${node}-${idx}`}>
-                              <span
-                                className={`border px-1.5 py-0.5 ${
-                                  idx === 0
-                                    ? 'border-[#B5CF6A] bg-[#141A16] text-[#B5CF6A]'
-                                    : idx === result.adhdChain!.length - 1
-                                      ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFD166]'
-                                      : 'border-[#5A3D30] bg-[#141A16]/85 text-[#FFF1B8]'
-                                }`}
-                              >
-                                {node}
-                              </span>
-                              {idx < result.adhdChain!.length - 1 && (
-                                <span className="font-pixel-8 text-[10px] text-[#8A6244]">
-                                  →
-                                </span>
-                              )}
-                            </React.Fragment>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  {dims && (
-                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      {(
-                        [
-                          ['信息密度', dims.density, '#9BE0D8'],
-                          ['思维深度', dims.depth, '#FFD166'],
-                          ['连贯论证', dims.coherence, '#B5CF6A'],
-                          ['机智亮点', dims.wit, '#F08A6E'],
-                        ] as const
-                      ).map(([label, val, color]) => (
-                        <div
-                          key={label}
-                          className="border border-[#3B2621] bg-[#1F2A22]/80 px-2 py-1"
-                        >
-                          <div className="flex items-center justify-between text-[10px]">
-                            <span className="text-[#DFC9A4]">{label}</span>
-                            <span style={{ color }}>{val}</span>
-                          </div>
-                          <div className="mt-1 h-1.5 w-full bg-[#141A16]">
-                            <div
-                              className="h-full"
-                              style={{
-                                width: `${Math.max(0, Math.min(100, val))}%`,
-                                backgroundColor: color,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
-              );
-            })()}
-          </div>
-
-          {/* 2. Key Metrics Grid */}
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <div className="border-2 border-[#5A3D30] bg-[#141A16] px-3 py-2">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                {result.mode === 'topic' ? '抵达层级 · 等级' : '最高波次 · 等级'}
-              </div>
-              <div className="mt-1 text-base text-[#FFD166]">
-                {result.mode === 'topic'
-                  ? `L${result.maxFloor}`
-                  : `Wave ${result.waveReached ?? result.maxFloor}`}{' '}
-                · Lv.{result.heroLevel ?? 1}
-              </div>
-              <div className="mt-0.5 truncate text-[10px] text-[#DFC9A4]">
-                {result.maxLayerName}
-              </div>
+              )}
             </div>
 
-            <div className="border-2 border-[#3B2621] bg-[#141A16] px-3 py-2">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                击杀杂兵 / 精英
+            {/* 1×5 Compact Micro-Stats Strip (~38px) */}
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+              <div className="flex items-center justify-between border border-[#5A3D30] bg-[#141A16] px-2.5 py-1.5">
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  {result.mode === 'topic' ? '抵达层级' : '最高波次'}
+                </span>
+                <strong className="text-xs text-[#FFD166] sm:text-sm">
+                  {result.mode === 'topic'
+                    ? `L${result.maxFloor}`
+                    : `W${result.waveReached ?? result.maxFloor}`}
+                </strong>
               </div>
-              <div className="mt-1 text-base text-[#B5CF6A]">
-                {result.kills}
-              </div>
-              <div className="mt-0.5 text-[10px] text-[#8A6244]">
-                Wow 金句 {result.wowCount} 次
-              </div>
-            </div>
 
-            <div className="border-2 border-[#3B2621] bg-[#141A16] px-3 py-2">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                单句最高字弹
+              <div className="flex items-center justify-between border border-[#3B2621] bg-[#141A16] px-2.5 py-1.5">
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  击杀
+                </span>
+                <strong className="text-xs text-[#B5CF6A] sm:text-sm">
+                  {result.kills}
+                </strong>
               </div>
-              <div className="mt-1 text-base text-[#A9D8EC]">
-                {result.maxSingleUtteranceBullets} 颗
-              </div>
-              <div className="mt-0.5 text-[10px] text-[#8A6244]">
-                有效发言 {result.utterances.length} 句
-              </div>
-            </div>
 
-            <div className="border-2 border-[#3B2621] bg-[#141A16] px-3 py-2">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                平均新信息占比
+              <div className="flex items-center justify-between border border-[#3B2621] bg-[#141A16] px-2.5 py-1.5">
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  破防
+                </span>
+                <strong className="text-xs text-[#F5A84A] sm:text-sm">
+                  {result.defenseBreaks}
+                </strong>
               </div>
-              <div className="mt-1 text-base text-[#9BE0D8]">
-                {noveltyPct}%
-              </div>
-              <div className="mt-0.5 text-[10px] text-[#8A6244]">
-                言辞凝练度
-              </div>
-            </div>
 
-            <div className="border-2 border-[#3B2621] bg-[#141A16] px-3 py-2">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                论战破防次数
+              <div className="flex items-center justify-between border border-[#3B2621] bg-[#141A16] px-2.5 py-1.5">
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  Wow 金句
+                </span>
+                <strong className="text-xs text-[#F7B3BE] sm:text-sm">
+                  {result.wowCount}
+                </strong>
               </div>
-              <div className="mt-1 text-base text-[#F5A84A]">
-                {result.defenseBreaks}
-              </div>
-              <div className="mt-0.5 text-[10px] text-[#8A6244]">
-                击碎抬杠防线
-              </div>
-            </div>
 
-            <div className="border-2 border-[#C2973F] bg-[#2A1A14] px-3 py-2">
-              <div className="font-pixel-8 text-[9px] text-[#DFC9A4]">
-                本局局外松果币奖励
-              </div>
-              <div className="mt-1 flex items-center gap-1.5 text-base text-[#FFD166]">
-                <img
-                  src="/assets/ui/icon_coin.png"
-                  alt=""
-                  width={18}
-                  height={18}
-                  className="pixel-art shrink-0"
-                />
-                <span>+{displayedMetaCoins}</span>
-              </div>
-              <div className="mt-0.5 text-[10px] text-[#B8946A]">
-                已存入营地金库
+              <div className="col-span-2 flex items-center justify-between border border-[#3B2621] bg-[#141A16] px-2.5 py-1.5 sm:col-span-1">
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  新意度
+                </span>
+                <strong className="text-xs text-[#9BE0D8] sm:text-sm">
+                  {noveltyPct}%
+                </strong>
               </div>
             </div>
           </div>
 
-          {/* 3. 1-3 Wow Golden Quote Cards */}
-          <div className="mt-4">
-            <div className="mb-2 flex items-center justify-between">
+          {/* ZONE C: Visual Hero — ADHD Route Ribbon + 3-Col Golden Quote Cards */}
+          <div className="mt-2.5">
+            {hasAdhdRoute && (
+              <div className="mb-2 border border-[#B5CF6A] bg-[#1E3A2A]/75 px-3 py-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1 font-pixel-8 text-[9px] text-[#B5CF6A]">
+                  <span>⚡ 本局 ADHD 思维漫游路线图</span>
+                  <span className="text-[#FFD166]">
+                    跳跃 {Math.max(0, (result.adhdChain?.length ?? 1) - 1)} 阶 ·
+                    跨度 {result.adhdMaxDrift ?? 0}% · 跨越{' '}
+                    {result.adhdDomainsCount ?? 1} 领域
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[#FFF1B8]">
+                  {leanAdhdRoute.map((node, idx) => (
+                    <React.Fragment key={`${node}-${idx}`}>
+                      <span
+                        className={`border px-1.5 py-0.5 leading-none ${
+                          idx === 0
+                            ? 'border-[#B5CF6A] bg-[#141A16] text-[#B5CF6A]'
+                            : idx === leanAdhdRoute.length - 1
+                              ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFD166]'
+                              : 'border-[#5A3D30] bg-[#141A16]/85 text-[#FFF1B8]'
+                        }`}
+                      >
+                        {node}
+                      </span>
+                      {idx < leanAdhdRoute.length - 1 && (
+                        <span className="font-pixel-8 text-[9px] text-[#8A6244]">
+                          →
+                        </span>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="mb-1.5 flex items-center justify-between gap-2">
               <h2 className="font-pixel-8 text-[10px] tracking-wider text-[#FFD166]">
                 ✦ 本局精选金句（{quoteCards.length || 1}）
               </h2>
-              <span className="text-[10px] text-[#B8946A]">
-                可印制到 1080×1440 像素锐利战报海报
+              <span className="hidden text-[10px] text-[#B8946A] sm:inline">
+                {boardRankInfo?.storage === 'postgres'
+                  ? '☁ 战绩已同步云端榜 · 点「查看排行榜」可挑战高手'
+                  : '💾 战绩已入榜 · 点「查看排行榜」可赏析高手金句并挑战'}
               </span>
             </div>
 
@@ -1079,22 +1075,22 @@ export default function SummaryView({
                         boxShadow: 'inset 0 0 0 1px #C2973F, 3px 3px 0 #141A16',
                       }}
                     >
-                      <div className="flex items-center justify-between gap-1.5 border-b border-[#B8946A] pb-1.5">
+                      <div className="flex items-center justify-between gap-1.5 border-b border-[#B8946A] pb-1">
                         <div className="flex min-w-0 items-center gap-1.5">
                           {rewardSpec ? (
                             <img
                               src={rewardSpec.iconPath}
                               alt={rewardSpec.name}
-                              width={20}
-                              height={20}
+                              width={18}
+                              height={18}
                               className="pixel-art shrink-0"
                             />
                           ) : (
                             <img
                               src="/assets/ui/icon_mic.png"
                               alt=""
-                              width={16}
-                              height={16}
+                              width={15}
+                              height={15}
                               className="pixel-art shrink-0"
                             />
                           )}
@@ -1109,13 +1105,17 @@ export default function SummaryView({
                           </span>
                         </div>
                         {rewardSpec && (
-                          <span className="shrink-0 border border-[#5A3D30] bg-[#3E2A20] px-1 py-0.5 font-pixel-8 text-[9px] text-[#FFD166]">
+                          <span className="shrink-0 border border-[#5A3D30] bg-[#3E2A20] px-1 py-0.5 font-pixel-8 text-[8px] text-[#FFD166]">
                             {rewardSpec.name}
                           </span>
                         )}
                       </div>
 
-                      <p className="mt-2 break-words text-xs leading-relaxed text-[#2A1A14]">
+                      <p
+                        className={`mt-1.5 break-words text-xs leading-relaxed text-[#2A1A14] ${
+                          hasAdhdRoute ? 'line-clamp-3' : 'line-clamp-4'
+                        }`}
+                      >
                         「{item.quoteText}」
                       </p>
                     </article>
@@ -1132,45 +1132,46 @@ export default function SummaryView({
             )}
           </div>
 
-          {/* 3.5 Current Board Top Rankings Preview */}
-          <div className="mt-4">
-            <LeaderboardPanel
-              initialBoardKey={boardKey}
-              highlightRunId={result.id}
-              compact
-              isEn={isEn}
-            />
-          </div>
+          {/* ZONE D: Primary Action Row (~52px) */}
+          <div className="mt-3 flex flex-col gap-2 border-t-2 border-[#3B2621] pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleDownloadPoster()}
+                disabled={posterState === 'exporting'}
+                className={`cursor-pointer border-2 px-3.5 py-2 text-xs font-bold active:translate-y-px disabled:cursor-wait disabled:opacity-80 sm:text-sm ${
+                  posterState === 'done'
+                    ? 'border-[#B5CF6A] bg-[#1E3A2A] text-[#E8F5B8]'
+                    : posterState === 'error'
+                      ? 'border-[#F08A6E] bg-[#6A2430] text-[#FFF1B8]'
+                      : 'border-[#FFD166] bg-[#3E2A20] text-[#FFD166] hover:bg-[#563A2B]'
+                }`}
+                style={{ boxShadow: '3px 3px 0 #141A16' }}
+              >
+                {posterState === 'exporting'
+                  ? '⏳ 正在绘制海报...'
+                  : posterState === 'done'
+                    ? '✅ 已下载战报海报'
+                    : posterState === 'error'
+                      ? '⚠️ 导出失败 · 重试'
+                      : '📸 下载 1080×1440 海报'}
+              </button>
 
-          {/* 4. Action Row */}
-          <div className="mt-5 flex flex-col gap-2 border-t-2 border-[#3B2621] pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <button
-              type="button"
-              onClick={() => void handleDownloadPoster()}
-              disabled={posterState === 'exporting'}
-              className={`cursor-pointer border-2 px-4 py-2.5 text-sm font-bold active:translate-y-px disabled:cursor-wait disabled:opacity-80 ${
-                posterState === 'done'
-                  ? 'border-[#B5CF6A] bg-[#1E3A2A] text-[#E8F5B8]'
-                  : posterState === 'error'
-                    ? 'border-[#F08A6E] bg-[#6A2430] text-[#FFF1B8]'
-                    : 'border-[#FFD166] bg-[#3E2A20] text-[#FFD166] hover:bg-[#563A2B]'
-              }`}
-              style={{ boxShadow: '3px 3px 0 #141A16' }}
-            >
-              {posterState === 'exporting'
-                ? '⏳ 正在绘制 1080×1440 海报...'
-                : posterState === 'done'
-                  ? '✅ 已下载 1080×1440 战报海报'
-                  : posterState === 'error'
-                    ? '⚠️ 海报导出失败 · 点击重试'
-                    : '📸 下载 1080×1440 战报海报'}
-            </button>
+              <button
+                type="button"
+                onClick={() => setLeaderboardOpen(true)}
+                className="cursor-pointer border-2 border-[#FFD166] bg-[#2A1A14] px-3.5 py-2 text-xs font-bold text-[#FFF1B8] hover:bg-[#3E2A20] active:translate-y-px sm:text-sm"
+                style={{ boxShadow: '3px 3px 0 #141A16' }}
+              >
+                🏆 查看排行榜
+              </button>
+            </div>
 
             <div className="flex flex-wrap items-center gap-2 sm:justify-end">
               <button
                 type="button"
                 onClick={onClimbAgain}
-                className="flex-1 cursor-pointer border-2 border-[#B5CF6A] bg-[#2C5234] px-4 py-2.5 text-sm font-bold text-[#FFF8E7] hover:bg-[#3F6E3A] active:translate-y-px sm:flex-none"
+                className="flex-1 cursor-pointer border-2 border-[#B5CF6A] bg-[#2C5234] px-4 py-2 text-xs font-bold text-[#FFF8E7] hover:bg-[#3F6E3A] active:translate-y-px sm:flex-none sm:text-sm"
                 style={{ boxShadow: '3px 3px 0 #141A16' }}
               >
                 🌿 再爬一次
@@ -1179,15 +1180,32 @@ export default function SummaryView({
               <button
                 type="button"
                 onClick={onReturnLobby}
-                className="flex-1 cursor-pointer border-2 border-[#C2973F] bg-[#3B2621] px-4 py-2.5 text-sm font-bold text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#563A2B] active:translate-y-px sm:flex-none"
+                className="flex-1 cursor-pointer border-2 border-[#C2973F] bg-[#3B2621] px-4 py-2 text-xs font-bold text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#563A2B] active:translate-y-px sm:flex-none sm:text-sm"
                 style={{ boxShadow: '3px 3px 0 #141A16' }}
               >
-                🏕 回营地升级
+                🏕 回营地
               </button>
             </div>
           </div>
         </div>
       </section>
+
+      {/* Unified Leaderboard Modal with Detail View & Challenge Action */}
+      <LeaderboardModal
+        open={leaderboardOpen}
+        onClose={() => setLeaderboardOpen(false)}
+        initialBoardKey={boardKey}
+        highlightRunId={result.id}
+        isEn={isEn}
+        onChallenge={
+          onChallenge
+            ? (target) => {
+                setLeaderboardOpen(false);
+                onChallenge(target);
+              }
+            : undefined
+        }
+      />
     </main>
   );
 }

@@ -1,5 +1,7 @@
 import {
   MAX_LEADERBOARD_ENTRIES,
+  buildLeaderboardMetadataJson,
+  extractLeaderboardDetailFromMetadata,
   sanitizePlayerName,
   sanitizeTopQuote,
 } from '@/config/leaderboard';
@@ -15,16 +17,17 @@ export interface LeaderboardSubmitResponse {
 }
 
 /**
- * Storage-agnostic leaderboard repository contract (V1.1 §3.3).
+ * Storage-agnostic leaderboard repository contract (V1.4).
  *
- * - In V1.1 without cloud DB env vars, `NoopLocalLeaderboardRepo` is used so
- *   the API responds cleanly with `{ storage: 'local', entries: [] }` and zero
- *   errors while clients persist Top-20 boards in `useMetaStore` v2.
+ * - Without cloud DB env vars, `NoopLocalLeaderboardRepo` is used so the API
+ *   responds cleanly with `{ storage: 'local', entries: [] }` and zero errors
+ *   while clients persist Top-20 boards in `useMetaStore` v2.
  * - When `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` are configured,
  *   `SupabaseRestLeaderboardRepo` reads/writes Postgres `leaderboard_entries`
  *   (matching `db/schema.sql`) via native fetch without extra runtime deps.
- * - In V1.2, `claimGuestEntries(guestId, userId)` migrates guest runs onto an
- *   authenticated user account.
+ * - V1.4 compact detail fields (`highlights`, `adhdRoute`, `aiComment`,
+ *   `topicTitle`, `seedWord`, `adhdMaxDrift`, `adhdDomainsCount`) are persisted
+ *   inside the bounded `metadata` JSONB column (<= 1024 B, <1.2 KB per row).
  */
 export interface LeaderboardRepository {
   readonly storageMode: LeaderboardStorageMode;
@@ -58,6 +61,7 @@ interface DbLeaderboardRow {
   max_floor: number;
   duration_sec: number;
   top_quote: string;
+  metadata?: Record<string, unknown> | null;
   created_at: string;
 }
 
@@ -70,10 +74,12 @@ function rowToEntry(row: DbLeaderboardRow): LeaderboardEntry {
   )
     ? (row.grade as LeaderboardEntry['grade'])
     : 'C';
+  const boardKey = String(row.board_key);
+  const detail = extractLeaderboardDetailFromMetadata(row.metadata, boardKey);
 
   return {
     id: String(row.id),
-    boardKey: String(row.board_key),
+    boardKey,
     guestId: String(row.guest_id),
     userId: row.user_id ? String(row.user_id) : null,
     playerName: sanitizePlayerName(row.player_name),
@@ -88,6 +94,7 @@ function rowToEntry(row: DbLeaderboardRow): LeaderboardEntry {
     maxFloor: Math.max(1, Math.floor(Number(row.max_floor) || 1)),
     durationSec: Math.max(0, Math.floor(Number(row.duration_sec) || 0)),
     topQuote: sanitizeTopQuote(row.top_quote),
+    ...detail,
     createdAt:
       typeof row.created_at === 'string' && row.created_at
         ? row.created_at
@@ -113,6 +120,7 @@ function entryToRow(entry: LeaderboardEntry): DbLeaderboardRow {
     max_floor: Math.max(1, Math.floor(entry.maxFloor)),
     duration_sec: Math.max(0, Math.floor(entry.durationSec)),
     top_quote: sanitizeTopQuote(entry.topQuote),
+    metadata: buildLeaderboardMetadataJson(entry),
     created_at: entry.createdAt,
   };
 }

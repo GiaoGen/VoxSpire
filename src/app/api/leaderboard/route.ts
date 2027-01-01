@@ -3,10 +3,13 @@ import { z } from 'zod';
 import { getClientIp } from '@/ai/rateLimit';
 import {
   ENDLESS_BOARD_KEY,
+  LEADERBOARD_LIMITS,
   MAX_LEADERBOARD_ENTRIES,
   isValidBoardKey,
+  sanitizeLeaderboardDetail,
   sanitizePlayerName,
   sanitizeTopQuote,
+  utf8ByteLength,
 } from '@/config/leaderboard';
 import type { LeaderboardEntry } from '@/game/core/types';
 import { getLeaderboardRepository } from '@/server/leaderboardRepo';
@@ -43,6 +46,20 @@ function checkLeaderboardRateLimit(
   return true;
 }
 
+const WowTypeEnum = z.enum([
+  'ANALOGY',
+  'REBUTTAL',
+  'HUMOR',
+  'INSIGHT',
+  'STORY',
+]);
+
+const HighlightSchema = z.object({
+  text: z.string().max(120),
+  wowType: WowTypeEnum.optional(),
+});
+
+// Unknown fields (e.g. raw `utterances`, `fullText`) are stripped automatically by Zod
 const SubmitLeaderboardSchema = z.object({
   id: z.string().trim().min(4).max(96),
   boardKey: z
@@ -54,7 +71,7 @@ const SubmitLeaderboardSchema = z.object({
   heroId: z.enum(['acorn_knight', 'firefly_weaver', 'feather_ranger']),
   finalWeaponId: z.string().trim().min(1).max(64),
   heroLevel: z.number().int().min(1).max(999),
-  finalScore: z.number().int().min(0).max(5_000_000),
+  finalScore: z.number().int().min(0).max(5_500_000),
   realtimeScore: z.number().int().min(0).max(5_000_000),
   settlementBonus: z.number().int().min(0).max(500_000),
   grade: z.enum(['S', 'A', 'B', 'C']),
@@ -62,6 +79,14 @@ const SubmitLeaderboardSchema = z.object({
   maxFloor: z.number().int().min(1).max(999),
   durationSec: z.number().int().min(0).max(86_400),
   topQuote: z.string().max(120).optional().default(''),
+  // V1.4 compact detail fields (strictly bounded & sanitized below)
+  highlights: z.array(HighlightSchema).max(6).optional(),
+  adhdRoute: z.array(z.string().max(48)).max(24).optional(),
+  aiComment: z.string().max(160).optional(),
+  topicTitle: z.string().max(80).optional(),
+  seedWord: z.string().max(64).optional(),
+  adhdMaxDrift: z.number().min(0).max(100).optional(),
+  adhdDomainsCount: z.number().min(0).max(50).optional(),
   createdAt: z.string().trim().min(8).max(64).optional(),
 });
 
@@ -122,9 +147,26 @@ export async function POST(req: Request) {
     );
   }
 
+  let rawText = '';
+  try {
+    rawText = await req.text();
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: 'INVALID_JSON' },
+      { status: 400 }
+    );
+  }
+
+  if (utf8ByteLength(rawText) > LEADERBOARD_LIMITS.MAX_POST_BODY_BYTES) {
+    return NextResponse.json(
+      { ok: false, error: 'PAYLOAD_TOO_LARGE' },
+      { status: 413 }
+    );
+  }
+
   let body: unknown;
   try {
-    body = await req.json();
+    body = JSON.parse(rawText);
   } catch {
     return NextResponse.json(
       { ok: false, error: 'INVALID_JSON' },
@@ -141,11 +183,24 @@ export async function POST(req: Request) {
   }
 
   const data = parsed.data;
+  const detail = sanitizeLeaderboardDetail(
+    {
+      highlights: data.highlights,
+      adhdRoute: data.adhdRoute,
+      aiComment: data.aiComment,
+      topicTitle: data.topicTitle,
+      seedWord: data.seedWord,
+      adhdMaxDrift: data.adhdMaxDrift,
+      adhdDomainsCount: data.adhdDomainsCount,
+    },
+    data.boardKey
+  );
+
   const entry: LeaderboardEntry = {
     id: data.id,
     boardKey: data.boardKey,
     guestId: data.guestId,
-    userId: null, // V1.1 unauthenticated guest mode; V1.2 attaches auth userId
+    userId: null, // Guest mode; auth claim binds userId once Auth lands
     playerName: sanitizePlayerName(data.playerName),
     heroId: data.heroId,
     finalWeaponId: data.finalWeaponId,
@@ -158,6 +213,7 @@ export async function POST(req: Request) {
     maxFloor: data.maxFloor,
     durationSec: data.durationSec,
     topQuote: sanitizeTopQuote(data.topQuote),
+    ...detail,
     createdAt: data.createdAt || new Date().toISOString(),
   };
 
