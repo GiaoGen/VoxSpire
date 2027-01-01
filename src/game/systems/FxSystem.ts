@@ -942,7 +942,30 @@ export class FxSystem {
    * - Vertical slot stagger per monster so rapid hits stack cleanly
    * - Readable hang (~0.45s), then floats up and shatters into 2x2 pixel blocks
    */
+  /**
+   * V1.2: All combat word text moved to the Right-Side CombatFeedRail so the
+   * 640x360 battlefield stays 100% clear; emits crisp accent sparks on impact.
+   */
   spawnImpactWord(
+    x: number,
+    y: number,
+    word: string,
+    golden: boolean,
+    accentHex = '#FFF8E7',
+    monsterId?: string
+  ): void {
+    void word;
+    void monsterId;
+    this.spawnSparks(
+      x,
+      y - 10,
+      golden ? ['#FFD166', '#FFF1B8', accentHex] : [accentHex, '#FFF8E7'],
+      golden ? 6 : 3,
+      golden ? 1.05 : 0.75
+    );
+  }
+
+  private _unusedImpactWordLegacy(
     x: number,
     y: number,
     word: string,
@@ -1048,6 +1071,9 @@ export class FxSystem {
       ENGINE_CONSTANTS.LOGICAL_HEIGHT / 2 - 44
     );
 
+    // V1.2: Keep epic Wow shockwaves & blasts on canvas, route quote/badge text to Right-Side CombatFeedRail
+    quoteSprite.visible = false;
+    badgeSprite.visible = false;
     this.wowOverlayRoot.addChild(quoteSprite);
     this.wowOverlayRoot.addChild(badgeSprite);
 
@@ -1516,6 +1542,22 @@ export class FxSystem {
   }
 
   private spawnTopCinemaBanner(
+    _badge: string,
+    _quote: string,
+    _accentColor: number,
+    _legendary: boolean,
+    _duration: number
+  ): void {
+    // V1.2: Cinema banner text moved to Right-Side CombatFeedRail to keep arena unobstructed
+    void _badge;
+    void _quote;
+    void _accentColor;
+    void _legendary;
+    void _duration;
+    this.clearTopBanner();
+  }
+
+  private _unusedLegacyTopBanner(
     badge: string,
     quote: string,
     accentColor: number,

@@ -1,3 +1,8 @@
+import {
+  computeWaveScaling,
+  getDifficultyPreset,
+  TOPIC_TOTAL_WAVES,
+} from '@/config/difficulty';
 import { getLayerConfigForFloor } from '@/config/layers';
 import {
   computeEndlessScaling,
@@ -12,6 +17,7 @@ import {
 import { isBossFloor } from '@/config/run';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
 import type {
+  DifficultyId,
   FreeDurationOption,
   GameMode,
   HeroId,
@@ -25,6 +31,8 @@ export interface RunDirectorStartOpts {
   topicId: string;
   topicTitle: string;
   freeDurationSec: FreeDurationOption;
+  difficulty?: DifficultyId;
+  mapId?: string;
   startFloor?: number;
   heroId?: HeroId;
 }
@@ -36,6 +44,10 @@ export interface RunDirectorTickResult {
   enteredLayer?: number;
   startBoss?: boolean;
   spawnEndlessBoss?: boolean;
+  startWaveRest?: boolean;
+  completedWave?: number;
+  nextWave?: number;
+  startNextWave?: boolean;
   openShop?: boolean;
   shopReason?: 'wave_supply' | 'mid_floor' | 'next_floor';
   triggerStageClear?: boolean;
@@ -77,6 +89,7 @@ const FLOOR_THEME_COLORS: Readonly<Record<number, string>> = {
  */
 export class RunDirector {
   private _mode: GameMode = 'free';
+  private _difficulty: DifficultyId = 'standard';
   private _topicId = '';
   private _topicTitle = '';
   private _heroId: HeroId = 'acorn_knight';
@@ -85,6 +98,11 @@ export class RunDirector {
   private _freeDurationSec: FreeDurationOption = 0;
   private _remainingTimeSec: number | null = null;
   private _pendingTimeUpAfterBoss = false;
+
+  // V1.2 wave rest intermission timer
+  private restRemainingSec = 0;
+  private restTotalSec = 26;
+  private useWaveIntermissionMode = false;
 
   private phaseTimerSec: number = ENGINE_CONSTANTS.RUN_INTRO_SEC;
   private phaseElapsedSec = 0;
@@ -113,6 +131,26 @@ export class RunDirector {
 
   get mode(): GameMode {
     return this._mode;
+  }
+
+  get difficulty(): DifficultyId {
+    return this._difficulty;
+  }
+
+  get totalWaves(): number | null {
+    return this._mode === 'topic' ? TOPIC_TOTAL_WAVES : null;
+  }
+
+  get waveRestRemainingSec(): number {
+    return this.restRemainingSec;
+  }
+
+  get waveRestTotalSec(): number {
+    return this.restTotalSec;
+  }
+
+  setWaveIntermissionMode(enabled: boolean): void {
+    this.useWaveIntermissionMode = enabled;
   }
 
   get topicId(): string {
@@ -213,13 +251,14 @@ export class RunDirector {
 
   startRun(opts: RunDirectorStartOpts): void {
     this._mode = opts.mode;
+    this._difficulty = opts.difficulty ?? 'standard';
     this._topicId = opts.topicId;
     this._topicTitle = opts.topicTitle;
     if (opts.heroId) {
       this._heroId = opts.heroId;
     }
     this._freeDurationSec = opts.mode === 'free' ? opts.freeDurationSec : 0;
-    // Endless defaults to L3 Canopy (fixed single arena); Topic starts at L1 (or requested startFloor)
+    // Single-arena wave mode defaults to L3 Canopy unless explicit startFloor given
     this._floor =
       opts.startFloor !== undefined
         ? Math.max(1, Math.min(4, Math.floor(opts.startFloor)))
@@ -236,6 +275,8 @@ export class RunDirector {
         : null;
     this._pendingTimeUpAfterBoss = false;
     this.pausedFromPhase = null;
+    this.restRemainingSec = 0;
+    this.restTotalSec = getDifficultyPreset(this._difficulty).restDurationSec;
 
     // Reset endless trackers
     this._wave = 1;
@@ -292,7 +333,11 @@ export class RunDirector {
       this.phaseTimerSec -= safeRawDt;
       if (this.phaseTimerSec <= 0) {
         this.phaseTimerSec = 0;
-        if (isBossFloor(this._mode, this._floor)) {
+        const bossNow = this.useWaveIntermissionMode
+          ? computeWaveScaling(this._wave, this._difficulty, this._mode)
+              .isBossWave
+          : isBossFloor(this._mode, this._floor);
+        if (bossNow) {
           this._phase = 'BOSS';
           return {
             phaseChanged: true,
@@ -307,6 +352,15 @@ export class RunDirector {
           prevPhase,
           phase: 'COMBAT',
         };
+      }
+      return { phaseChanged: false, prevPhase, phase: this._phase };
+    }
+
+    if (this._phase === 'WAVE_REST') {
+      this.phaseElapsedSec += safeRawDt;
+      this.restRemainingSec = Math.max(0, this.restRemainingSec - safeRawDt);
+      if (this.restRemainingSec <= 0) {
+        return this.finishWaveRest();
       }
       return { phaseChanged: false, prevPhase, phase: this._phase };
     }
@@ -378,6 +432,13 @@ export class RunDirector {
             triggerTimeUp: true,
           };
         }
+      }
+
+      // V1.2 Wave-intermission mode: GameEngine signals wave completion via completeCurrentWave()
+      if (this.useWaveIntermissionMode) {
+        this.waveElapsedSec += safeEffectiveDt;
+        this._threatLevel = this._wave;
+        return { phaseChanged: false, prevPhase, phase: this._phase };
       }
 
       if (this._mode === 'free') {
@@ -555,6 +616,127 @@ export class RunDirector {
     }
   }
 
+  /**
+   * V1.2 Roguelite Continuous Wave Advance: seamlessly rolls into the next
+   * mini-wave WITHOUT pausing combat (used for Waves 1->2 and 2->3 in every
+   * 3-wave ~2.5-3 min combat stretch).
+   */
+  advanceContinuousWave(): RunDirectorTickResult {
+    const prevPhase = this._phase;
+    this._wave += 1;
+    this._threatLevel = this._wave;
+    this.waveElapsedSec = 0;
+    this.waveKills = 0;
+    this.phaseElapsedSec = 0;
+
+    const scaling = computeWaveScaling(
+      this._wave,
+      this._difficulty,
+      this._mode
+    );
+    if (scaling.isBossWave) {
+      this._phase = 'BOSS';
+      return {
+        phaseChanged: prevPhase !== 'BOSS',
+        prevPhase,
+        phase: 'BOSS',
+        startNextWave: true,
+        startBoss: true,
+        nextWave: this._wave,
+      };
+    }
+
+    this._phase = 'COMBAT';
+    return {
+      phaseChanged: prevPhase !== 'COMBAT',
+      prevPhase,
+      phase: 'COMBAT',
+      startNextWave: true,
+      nextWave: this._wave,
+    };
+  }
+
+  /**
+   * V1.2: Ends the current 3-wave combat stretch and enters WAVE_REST breather
+   * (random map chest -> zoom-in celebration -> brief status preview -> red center countdown).
+   */
+  completeCurrentWave(): RunDirectorTickResult {
+    const prevPhase = this._phase;
+    const completedWave = this._wave;
+    const nextWave = completedWave + 1;
+    const diff = getDifficultyPreset(this._difficulty);
+    this.restTotalSec = diff.restDurationSec;
+    this.restRemainingSec = diff.restDurationSec;
+    this.phaseElapsedSec = 0;
+    this.waveElapsedSec = 0;
+    this.waveKills = 0;
+    this._phase = 'WAVE_REST';
+    return {
+      phaseChanged: true,
+      prevPhase,
+      phase: 'WAVE_REST',
+      startWaveRest: true,
+      completedWave,
+      nextWave,
+    };
+  }
+
+  /**
+   * V1.3: Counts down the REBUTTAL_PREP timer inside WAVE_REST without automatically
+   * leaving WAVE_REST so GameEngine can transition cleanly into BLACKSMITH_SHOP.
+   */
+  tickWaveRestPrep(rawDt: number): { expired: boolean; remainingSec: number } {
+    if (this._phase !== 'WAVE_REST') {
+      return { expired: false, remainingSec: 0 };
+    }
+    const safeRawDt = Math.max(0, rawDt);
+    this.phaseElapsedSec += safeRawDt;
+    this.restRemainingSec = Math.max(0, this.restRemainingSec - safeRawDt);
+    return {
+      expired: this.restRemainingSec <= 0,
+      remainingSec: this.restRemainingSec,
+    };
+  }
+
+  /**
+   * V1.2: Finishes WAVE_REST (either naturally or when player skips) and starts next wave.
+   */
+  finishWaveRest(): RunDirectorTickResult {
+    const prevPhase = this._phase;
+    this._wave += 1;
+    this._threatLevel = this._wave;
+    this.waveElapsedSec = 0;
+    this.waveKills = 0;
+    this.restRemainingSec = 0;
+    this.phaseElapsedSec = 0;
+
+    const scaling = computeWaveScaling(
+      this._wave,
+      this._difficulty,
+      this._mode
+    );
+    if (scaling.isBossWave) {
+      this._phase = 'BOSS';
+      return {
+        phaseChanged: true,
+        prevPhase,
+        phase: 'BOSS',
+        startNextWave: true,
+        startBoss: true,
+        nextWave: this._wave,
+      };
+    }
+
+    this._phase = 'COMBAT';
+    return {
+      phaseChanged: true,
+      prevPhase,
+      phase: 'COMBAT',
+      startNextWave: true,
+      nextWave: this._wave,
+    };
+  }
+
   notifyBossDefeated(): void {
     if (this._phase !== 'BOSS') return;
     if (this._mode === 'topic') {
@@ -562,7 +744,7 @@ export class RunDirector {
       return;
     }
 
-    // Endless mode Boss Phantom defeated -> either TIME_UP (if deferred) or reward SHOP_OPEN!
+    // Endless mode Boss defeated -> TIME_UP if timer expired, else WAVE_REST (V1.2) or SHOP_OPEN (legacy)
     this.endlessBossActive = false;
     if (
       this._pendingTimeUpAfterBoss ||
@@ -570,6 +752,8 @@ export class RunDirector {
     ) {
       this._pendingTimeUpAfterBoss = false;
       this._phase = 'TIME_UP';
+    } else if (this.useWaveIntermissionMode) {
+      this.completeCurrentWave();
     } else {
       this._wave += 1;
       this.waveElapsedSec = 0;
@@ -678,6 +862,7 @@ export class RunDirector {
     if (
       this._phase === 'COMBAT' ||
       this._phase === 'BOSS' ||
+      this._phase === 'WAVE_REST' ||
       this._phase === 'LAYER_INTRO' ||
       this._phase === 'RUN_INTRO'
     ) {

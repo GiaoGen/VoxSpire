@@ -9,8 +9,10 @@ import {
   sortLeaderboardEntries,
 } from '@/config/leaderboard';
 import { computeMetaCoinsReward } from '@/config/progression';
+import { DEFAULT_MAP_ID } from '@/config/layers';
 import type {
   CameraMotionMode,
+  DifficultyId,
   HeroId,
   LeaderboardEntry,
   RunResultPayload,
@@ -53,6 +55,8 @@ export interface MetaSettings {
   bgmVolume: number;
   sfxVolume: number;
   autoCastCards: boolean;
+  autoBuyEquipment: boolean;
+  preferMic: boolean;
   showDebugBar: boolean;
   cameraMotion: CameraMotionMode;
   byok: ByokConfig;
@@ -70,6 +74,8 @@ export interface PersistedMetaState {
   leaderboards: Record<string, LeaderboardEntry[]>;
   recordedFinalScoreRunIds: string[];
   selectedHeroId: HeroId;
+  selectedMapId: string;
+  selectedDifficulty: DifficultyId;
   settings: MetaSettings;
 }
 
@@ -90,6 +96,8 @@ export interface MetaStoreState extends PersistedMetaState {
   hydrated: boolean;
   hydrate: () => void;
   setSelectedHero: (heroId: HeroId) => void;
+  setSelectedMap: (mapId: string) => void;
+  setSelectedDifficulty: (difficulty: DifficultyId) => void;
   setPlayerName: (name: string) => string;
   upgradeHeroWeapon: (heroId: HeroId) => UpgradeWeaponResult;
   completeTutorial: (bonusCoins?: number) => void;
@@ -141,7 +149,9 @@ export function createDefaultMetaSettings(): MetaSettings {
     locale: 'zh-CN',
     bgmVolume: 0.7,
     sfxVolume: 0.8,
-    autoCastCards: false,
+    autoCastCards: true,
+    autoBuyEquipment: true,
+    preferMic: false,
     showDebugBar: false,
     cameraMotion: 'standard',
     byok: { ...DEFAULT_BYOK },
@@ -167,6 +177,8 @@ export function createDefaultPersistedMeta(
     leaderboards: {},
     recordedFinalScoreRunIds: [],
     selectedHeroId: 'acorn_knight',
+    selectedMapId: DEFAULT_MAP_ID,
+    selectedDifficulty: 'standard',
     settings: createDefaultMetaSettings(),
   };
 }
@@ -231,6 +243,40 @@ function sanitizeLocale(value: unknown): LocaleCode {
 function sanitizeCameraMotion(value: unknown): CameraMotionMode {
   if (value === 'gentle' || value === 'off') return value;
   return 'standard';
+}
+
+function sanitizeDifficulty(value: unknown): DifficultyId {
+  if (value === 'chill' || value === 'hyper') return value;
+  return 'standard';
+}
+
+const VALID_BIOME_MAP_IDS: ReadonlySet<string> = new Set([
+  'thorn_hive',
+  'spore_cavern',
+  'cloudtop_aerie',
+]);
+
+const LEGACY_MAP_ID_REDIRECT: Readonly<Record<string, string>> = {
+  l3_canopy: 'thorn_hive',
+  l2_trunk: 'thorn_hive',
+  l1_roots: 'spore_cavern',
+  l4_cloud: 'cloudtop_aerie',
+  l5_dusk: 'cloudtop_aerie',
+  l5_night: 'cloudtop_aerie',
+  l5_aurora: 'cloudtop_aerie',
+};
+
+function sanitizeMapId(value: unknown): string {
+  if (typeof value === 'string' && value.trim()) {
+    const trimmed = value.trim();
+    if (VALID_BIOME_MAP_IDS.has(trimmed)) {
+      return trimmed;
+    }
+    const mapped = LEGACY_MAP_ID_REDIRECT[trimmed];
+    if (mapped) return mapped;
+    if (trimmed.startsWith('l5_')) return 'cloudtop_aerie';
+  }
+  return DEFAULT_MAP_ID;
 }
 
 function sanitizeLeaderboardEntry(
@@ -350,6 +396,8 @@ function persistMeta(state: PersistedMetaState): void {
         MAX_RECORDED_RUN_IDS
       ),
       selectedHeroId: state.selectedHeroId,
+      selectedMapId: state.selectedMapId,
+      selectedDifficulty: state.selectedDifficulty,
       settings: {
         ...state.settings,
         byok: { ...state.settings.byok },
@@ -476,6 +524,8 @@ function loadPersistedMeta(): PersistedMetaState {
       leaderboards,
       recordedFinalScoreRunIds,
       selectedHeroId: sanitizeHeroId(parsed.selectedHeroId),
+      selectedMapId: sanitizeMapId(parsed.selectedMapId),
+      selectedDifficulty: sanitizeDifficulty(parsed.selectedDifficulty),
       settings: {
         locale: sanitizeLocale(rawSettings.locale),
         bgmVolume: clampVolume(rawSettings.bgmVolume, defaults.settings.bgmVolume),
@@ -484,6 +534,14 @@ function loadPersistedMeta(): PersistedMetaState {
           typeof rawSettings.autoCastCards === 'boolean'
             ? rawSettings.autoCastCards
             : defaults.settings.autoCastCards,
+        autoBuyEquipment:
+          typeof rawSettings.autoBuyEquipment === 'boolean'
+            ? rawSettings.autoBuyEquipment
+            : defaults.settings.autoBuyEquipment,
+        preferMic:
+          typeof rawSettings.preferMic === 'boolean'
+            ? rawSettings.preferMic
+            : defaults.settings.preferMic,
         showDebugBar:
           migratedFromV1
             ? false
@@ -519,6 +577,8 @@ function extractPersisted(state: MetaStoreState): PersistedMetaState {
     leaderboards: state.leaderboards,
     recordedFinalScoreRunIds: state.recordedFinalScoreRunIds,
     selectedHeroId: state.selectedHeroId,
+    selectedMapId: state.selectedMapId,
+    selectedDifficulty: state.selectedDifficulty,
     settings: state.settings,
   };
 }
@@ -543,6 +603,30 @@ export const useMetaStore = create<MetaStoreState>((set, get) => ({
       const next: PersistedMetaState = {
         ...extractPersisted(state),
         selectedHeroId: valid,
+      };
+      persistMeta(next);
+      return next;
+    });
+  },
+
+  setSelectedMap: (mapId) => {
+    const valid = sanitizeMapId(mapId);
+    set((state) => {
+      const next: PersistedMetaState = {
+        ...extractPersisted(state),
+        selectedMapId: valid,
+      };
+      persistMeta(next);
+      return next;
+    });
+  },
+
+  setSelectedDifficulty: (difficulty) => {
+    const valid = sanitizeDifficulty(difficulty);
+    set((state) => {
+      const next: PersistedMetaState = {
+        ...extractPersisted(state),
+        selectedDifficulty: valid,
       };
       persistMeta(next);
       return next;
@@ -721,6 +805,14 @@ export const useMetaStore = create<MetaStoreState>((set, get) => ({
           typeof partial.autoCastCards === 'boolean'
             ? partial.autoCastCards
             : cur.autoCastCards,
+        autoBuyEquipment:
+          typeof partial.autoBuyEquipment === 'boolean'
+            ? partial.autoBuyEquipment
+            : cur.autoBuyEquipment,
+        preferMic:
+          typeof partial.preferMic === 'boolean'
+            ? partial.preferMic
+            : cur.preferMic,
         showDebugBar:
           typeof partial.showDebugBar === 'boolean'
             ? partial.showDebugBar

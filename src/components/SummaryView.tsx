@@ -497,7 +497,11 @@ export default function SummaryView({
           ? Math.max(1, Math.floor(result.maxFloor || 1))
           : Math.max(1, Math.floor(result.waveReached ?? result.maxFloor ?? 1)),
       durationSec: Math.max(0, Math.floor(result.durationSec || 0)),
-      topQuote: sanitizeTopQuote(quoteCards[0]?.quoteText ?? ''),
+      topQuote: sanitizeTopQuote(
+        result.mode === 'free' && result.adhdRouteSummary
+          ? result.adhdRouteSummary
+          : (quoteCards[0]?.quoteText ?? '')
+      ),
       createdAt: result.finishedAt || new Date().toISOString(),
     };
 
@@ -595,7 +599,11 @@ export default function SummaryView({
                 Math.floor(result.waveReached ?? result.maxFloor ?? 1)
               ),
         durationSec: Math.max(0, Math.floor(result.durationSec || 0)),
-        topQuote: sanitizeTopQuote(quoteCards[0]?.quoteText ?? ''),
+        topQuote: sanitizeTopQuote(
+        result.mode === 'free' && result.adhdRouteSummary
+          ? result.adhdRouteSummary
+          : (quoteCards[0]?.quoteText ?? '')
+      ),
         createdAt: result.finishedAt || new Date().toISOString(),
       };
       void fetch('/api/leaderboard', {
@@ -707,8 +715,13 @@ export default function SummaryView({
                 {/* Mode / Hero / Weapon / Locale / Time Tags */}
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className="border border-[#C2973F] bg-[#3E2A20] px-2 py-0.5 text-[#FFF1B8]">
-                    {result.mode === 'topic' ? '⚔ 议题闯关' : '🔥 无尽生存'}
+                    {result.mode === 'topic' ? '⚔ 议题辩论' : '⚡ ADHD 漫游'}
                   </span>
+                  {result.mode === 'free' && result.adhdSeedWord && (
+                    <span className="border border-[#B5CF6A] bg-[#1E3A2A] px-2 py-0.5 text-[#B5CF6A]">
+                      起点：{result.adhdSeedWord} · 最远跨度 {result.adhdMaxDrift ?? 0}%
+                    </span>
+                  )}
                   {result.mode === 'topic' && result.topicTitle && (
                     <span className="max-w-[220px] truncate border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-[#FFD166]">
                       {result.topicTitle}
@@ -882,6 +895,42 @@ export default function SummaryView({
                       ✦ {effectiveSummary.bonusReason}
                     </div>
                   )}
+                  {result.mode === 'free' &&
+                    result.adhdChain &&
+                    result.adhdChain.length > 0 && (
+                      <div className="mt-2.5 border border-[#B5CF6A] bg-[#1E3A2A]/70 px-2.5 py-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1 font-pixel-8 text-[10px] text-[#B5CF6A]">
+                          <span>⚡ 本局 ADHD 思维漫游路线图</span>
+                          <span className="text-[#FFD166]">
+                            跳跃 {Math.max(0, result.adhdChain.length - 1)} 阶 · 跨度{' '}
+                            {result.adhdMaxDrift ?? 0}% · 跨越{' '}
+                            {result.adhdDomainsCount ?? 1} 领域
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-[#FFF1B8]">
+                          {result.adhdChain.map((node, idx) => (
+                            <React.Fragment key={`${node}-${idx}`}>
+                              <span
+                                className={`border px-1.5 py-0.5 ${
+                                  idx === 0
+                                    ? 'border-[#B5CF6A] bg-[#141A16] text-[#B5CF6A]'
+                                    : idx === result.adhdChain!.length - 1
+                                      ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFD166]'
+                                      : 'border-[#5A3D30] bg-[#141A16]/85 text-[#FFF1B8]'
+                                }`}
+                              >
+                                {node}
+                              </span>
+                              {idx < result.adhdChain!.length - 1 && (
+                                <span className="font-pixel-8 text-[10px] text-[#8A6244]">
+                                  →
+                                </span>
+                              )}
+                            </React.Fragment>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   {dims && (
                     <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                       {(

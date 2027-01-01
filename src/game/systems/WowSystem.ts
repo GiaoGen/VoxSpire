@@ -14,6 +14,13 @@ export interface WordStormTornado {
   phase: number;
 }
 
+export interface SmartAutoCastContext {
+  aliveMonsterCount: number;
+  nearbyMonsterCount: number;
+  hasBoss: boolean;
+  hpRatio: number;
+}
+
 export interface GrantWowOptions {
   wowType: WowType;
   score: number;
@@ -47,7 +54,7 @@ const LEGENDARY_BONUS_COINS = 10;
  */
 export class WowSystem {
   readonly cards: UltimateCard[] = [];
-  autoCastCards = false;
+  autoCastCards = true;
   wowCount = 0;
 
   overloadRemainingSec = 0;
@@ -104,16 +111,6 @@ export class WowSystem {
         createdAtSec: opts.elapsedSec,
       };
 
-      if (this.autoCastCards) {
-        return {
-          bannerText,
-          bannerType: opts.wowType,
-          autoCastCard: card,
-          legendary,
-          bonusCoins,
-        };
-      }
-
       this.cards.push(card);
       if (this.cards.length > ENGINE_CONSTANTS.WOW_MAX_CARDS) {
         const oldest = this.cards.shift();
@@ -167,6 +164,45 @@ export class WowSystem {
     if (index < 0 || index >= this.cards.length) return null;
     const [removed] = this.cards.splice(index, 1);
     return removed ?? null;
+  }
+
+  /**
+   * V1.3 Smart Auto-Cast card selector:
+   * - Overflow protection: hand full (3 cards) -> immediately cast oldest when enemies present
+   * - Frost: hpRatio < 0.65 or >= 3 nearby monsters
+   * - Meteor: >= 5 alive monsters or active Boss
+   * - Storm: >= 3 nearby monsters
+   */
+  pickSmartAutoCastIndex(ctx: SmartAutoCastContext): number {
+    if (!this.autoCastCards || this.cards.length === 0) return -1;
+    if (ctx.aliveMonsterCount <= 0 && !ctx.hasBoss) return -1;
+
+    // 1. Tactical priority check first
+    for (let i = 0; i < this.cards.length; i++) {
+      const card = this.cards[i];
+      if (
+        card.kind === 'frost' &&
+        (ctx.hpRatio < 0.65 || ctx.nearbyMonsterCount >= 3)
+      ) {
+        return i;
+      }
+      if (
+        card.kind === 'meteor' &&
+        (ctx.aliveMonsterCount >= 5 || ctx.hasBoss)
+      ) {
+        return i;
+      }
+      if (card.kind === 'storm' && ctx.nearbyMonsterCount >= 3) {
+        return i;
+      }
+    }
+
+    // 2. Full hand (3 cards): immediately cast oldest to prevent overflow
+    if (this.cards.length >= ENGINE_CONSTANTS.WOW_MAX_CARDS) {
+      return 0;
+    }
+
+    return -1;
   }
 
   /** V1.1 Shop: adds a purchased Ultimate Card directly into the 3-slot hand. */

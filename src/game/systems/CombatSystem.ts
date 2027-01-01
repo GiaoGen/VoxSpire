@@ -1,4 +1,4 @@
-import { Sprite, type Container } from 'pixi.js';
+import { Container, Graphics, Sprite } from 'pixi.js';
 import { computeHeroLevelStats } from '@/config/progression';
 import {
   getWeaponDef,
@@ -14,16 +14,27 @@ import type { AssetLoader } from '@/game/core/AssetLoader';
 import type { AudioSynth } from '@/game/core/AudioSynth';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
 import type { GameEventBus } from '@/game/core/events';
+import { hexToNumber } from '@/game/core/palette';
+import type { PixelGlyphCache } from '@/game/core/PixelGlyphCache';
 import type {
   BubbleKind,
   DensityResult,
+  EnemyProjectileReadonly,
+  EquipmentBonuses,
   GameMode,
+  GroundHazardReadonly,
   MonsterBubble,
+  PickupReadonly,
   UltimateCard,
   WeaponTier,
   WowHighlightItem,
 } from '@/game/core/types';
-import type { BossDiveLane, Monster } from '@/game/entities/Monster';
+import type {
+  BossDiveLane,
+  Monster,
+  MonsterHazardSpawn,
+  MonsterProjectileSpawn,
+} from '@/game/entities/Monster';
 import type { Player } from '@/game/entities/Player';
 import { Coin } from '@/game/entities/Coin';
 import { VoiceBolt } from '@/game/entities/VoiceBolt';
@@ -51,15 +62,105 @@ interface QueuedWordShot {
   isGolden: boolean;
 }
 
-interface EnemyPollenProjectile {
+interface EnemyProjectile {
+  id: string;
+  textureKey: string;
   sprite: Sprite;
   x: number;
   y: number;
   vx: number;
   vy: number;
+  radius: number;
   damage: number;
   age: number;
   maxAge: number;
+  grazed: boolean;
+  splitAtAge?: number;
+  splitPattern?: 'plus' | 'cross';
+  onHitSlowSec?: number;
+}
+
+interface GroundHazard {
+  id: string;
+  shape: 'circle' | 'capsule';
+  x1: number;
+  y1: number;
+  x2?: number;
+  y2?: number;
+  radius: number;
+  phase: 'telegraph' | 'active';
+  timeLeft: number;
+  totalDuration: number;
+  activeSec: number;
+  damage: number;
+  tickIntervalSec: number;
+  tickTimer: number;
+  colorHex: string;
+}
+
+interface DewPickup {
+  container: Container;
+  sprite: Sprite;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  z: number;
+  vz: number;
+  age: number;
+  magnetActive: boolean;
+  healAmount: number;
+}
+
+interface GrazeTagFx {
+  sprite: Sprite;
+  x: number;
+  y: number;
+  age: number;
+  maxAge: number;
+}
+
+const DEFAULT_EQUIPMENT_BONUSES: EquipmentBonuses = {
+  armor: 0,
+  damageReduction: 0,
+  maxHpBonus: 0,
+  moveSpeedPct: 0,
+  dodgeAgilityPct: 0,
+  atkPct: 0,
+  fireRatePct: 0,
+  critChance: 0,
+  critDmg: 0,
+  killHealAmount: 0,
+  coinBonusPct: 0,
+  grazeCounterDamage: 0,
+  grazeHealAmount: 0,
+  critChainChance: 0,
+  thornsWaveDamage: 0,
+  speechShieldBonus: 0,
+  feverExtendSec: 0,
+  waveStartShield: 0,
+  magnetRadiusPct: 0,
+  breakDmgBonus: 0,
+  invulnBonusSec: 0,
+};
+
+function distPointToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(
+    0,
+    Math.min(1, ((px - x1) * vx + (py - y1) * vy) / lenSq)
+  );
+  return Math.hypot(px - (x1 + vx * t), py - (y1 + vy * t));
 }
 
 type PendingWeaponEffect =
@@ -116,6 +217,7 @@ export interface CombatCallbacks {
   getStageScoreMult?: () => number;
   onMonsterKilled?: (monster: Monster, scoreGained: number) => void;
   onWordBulletHit?: () => void;
+  onGraze?: () => void;
 }
 
 const MAX_UTTERANCE_LOG_SHORT = 40;
@@ -187,8 +289,10 @@ function buildImpactWordsList(
 
 export class CombatSystem {
   private readonly assets: AssetLoader;
+  private readonly glyphs: PixelGlyphCache | null;
   private readonly entityLayer: Container;
   private readonly fxLayer: Container;
+  private readonly hazardGfx: Graphics;
   private readonly player: Player;
   private readonly targeting: TargetingSystem;
   private readonly fx: FxSystem;
@@ -207,13 +311,24 @@ export class CombatSystem {
   private locale: LocaleCode;
   private mode: GameMode = 'free';
   private weaponLevel = 1;
+  private difficultyFireRateMult = 1.0;
+  private baseSpeechShieldReduction: number =
+    ENGINE_CONSTANTS.SPEECH_SHIELD_REDUCTION;
+  private equipmentBonuses: EquipmentBonuses = { ...DEFAULT_EQUIPMENT_BONUSES };
+  private biomeCoinMult = 1.0;
+  private biomeCritBonus = 0;
+  private lowHpDesperation = false;
 
   readonly voiceBolts: VoiceBolt[] = [];
   readonly wordBullets: WordBullet[] = [];
   readonly coins: Coin[] = [];
-  private readonly enemyProjectiles: EnemyPollenProjectile[] = [];
+  private readonly dews: DewPickup[] = [];
+  private readonly enemyProjectiles: EnemyProjectile[] = [];
+  private readonly groundHazards: GroundHazard[] = [];
+  private readonly grazeTags: GrazeTagFx[] = [];
   private readonly pendingVolley: QueuedWordShot[] = [];
   private readonly pendingWeaponEffects: PendingWeaponEffect[] = [];
+  private currentMonstersRef: readonly Monster[] = [];
 
   kills = 0;
   collectedCoins = 0;
@@ -231,10 +346,20 @@ export class CombatSystem {
   private voiceBoltCooldown = 0;
   private swingParity = 1;
   private bubbleUid = 0;
+  private enemyProjUid = 0;
+  private hazardUid = 0;
   private stormDamageTimer = 0;
+  private grazeFireRateTimer = 0;
+  private grazeHealIcd = 0;
+  private knightCritHealIcd = 0;
+  private killHealCounter = 0;
+  private killHealIcd = 0;
+  private feverSplitParity = 0;
+  private hazardAnimTime = 0;
 
   constructor(opts: {
     assets: AssetLoader;
+    glyphs?: PixelGlyphCache;
     entityLayer: Container;
     fxLayer: Container;
     player: Player;
@@ -252,8 +377,11 @@ export class CombatSystem {
     callbacks: CombatCallbacks;
   }) {
     this.assets = opts.assets;
+    this.glyphs = opts.glyphs ?? null;
     this.entityLayer = opts.entityLayer;
     this.fxLayer = opts.fxLayer;
+    this.hazardGfx = new Graphics();
+    this.fxLayer.addChildAt(this.hazardGfx, 0);
     this.player = opts.player;
     this.targeting = opts.targeting;
     this.fx = opts.fx;
@@ -281,6 +409,100 @@ export class CombatSystem {
     this.weaponLevel = clampWeaponLevel(level);
   }
 
+  setDifficultyModifiers(opts: {
+    fireRateMult: number;
+    baseSpeechShieldReduction: number;
+  }): void {
+    this.difficultyFireRateMult = Math.max(
+      0.5,
+      Math.min(2.5, Number.isFinite(opts.fireRateMult) ? opts.fireRateMult : 1)
+    );
+    this.baseSpeechShieldReduction = Math.max(
+      0.1,
+      Math.min(
+        0.75,
+        Number.isFinite(opts.baseSpeechShieldReduction)
+          ? opts.baseSpeechShieldReduction
+          : ENGINE_CONSTANTS.SPEECH_SHIELD_REDUCTION
+      )
+    );
+  }
+
+  setEquipmentBonuses(bonuses: EquipmentBonuses): void {
+    this.equipmentBonuses = { ...bonuses };
+  }
+
+  setBiomeModifiers(opts: { coinMult?: number; critBonus?: number }): void {
+    this.biomeCoinMult = Math.max(
+      0.5,
+      Math.min(2.5, opts.coinMult ?? 1.0)
+    );
+    this.biomeCritBonus = Math.max(0, Math.min(0.5, opts.critBonus ?? 0));
+  }
+
+  setLowHpDesperation(active: boolean): void {
+    this.lowHpDesperation = active;
+  }
+
+  getReadonlyProjectiles(): EnemyProjectileReadonly[] {
+    const out: EnemyProjectileReadonly[] = [];
+    for (let i = 0; i < this.enemyProjectiles.length; i++) {
+      const p = this.enemyProjectiles[i];
+      out.push({
+        id: p.id,
+        x: p.x,
+        y: p.y,
+        vx: p.vx,
+        vy: p.vy,
+        radius: p.radius,
+        damage: p.damage,
+        age: p.age,
+        maxAge: p.maxAge,
+        grazed: p.grazed,
+        splitAtAge: p.splitAtAge,
+      });
+    }
+    return out;
+  }
+
+  getReadonlyHazards(monsters?: readonly Monster[]): GroundHazardReadonly[] {
+    const out: GroundHazardReadonly[] = [];
+    for (let i = 0; i < this.groundHazards.length; i++) {
+      const h = this.groundHazards[i];
+      out.push({
+        id: h.id,
+        shape: h.shape,
+        x1: h.x1,
+        y1: h.y1,
+        x2: h.x2,
+        y2: h.y2,
+        radius: h.radius,
+        phase: h.phase,
+        timeLeft: h.timeLeft,
+        totalDuration: h.totalDuration,
+        damage: h.damage,
+      });
+    }
+    if (monsters) {
+      for (let i = 0; i < monsters.length; i++) {
+        const em = monsters[i].getEmergingHazard();
+        if (em) out.push(em);
+      }
+    }
+    return out;
+  }
+
+  getReadonlyPickups(): PickupReadonly[] {
+    const out: PickupReadonly[] = [];
+    for (let i = 0; i < this.dews.length; i++) {
+      out.push({ x: this.dews[i].x, y: this.dews[i].y, kind: 'dew' });
+    }
+    for (let i = 0; i < this.coins.length; i++) {
+      out.push({ x: this.coins[i].x, y: this.coins[i].y, kind: 'coin' });
+    }
+    return out;
+  }
+
   getWeaponLevel(): number {
     return this.weaponLevel;
   }
@@ -299,10 +521,18 @@ export class CombatSystem {
       this.player.config.maxHp
     );
     const weaponMult = this.getWeaponAtkMultiplier();
+    const b = this.equipmentBonuses;
+    const grazeRateMult = this.grazeFireRateTimer > 0 ? 1.12 : 1.0;
     return {
-      effectiveAtk: lvStats.effectiveBaseAtk * weaponMult,
-      attackCadenceMult: lvStats.attackCadenceMult,
-      critChanceBonus: lvStats.critChanceBonus,
+      effectiveAtk: lvStats.effectiveBaseAtk * weaponMult * (1 + b.atkPct),
+      attackCadenceMult:
+        lvStats.attackCadenceMult * (1 + b.fireRatePct) * grazeRateMult,
+      critChanceBonus:
+        lvStats.critChanceBonus +
+        b.critChance +
+        this.biomeCritBonus +
+        (this.lowHpDesperation ? 0.15 : 0),
+      critDmgBonus: b.critDmg,
     };
   }
 
@@ -318,6 +548,151 @@ export class CombatSystem {
       p.sprite.destroy();
     }
     this.enemyProjectiles.length = 0;
+    this.groundHazards.length = 0;
+    this.hazardGfx.clear();
+  }
+
+  private spawnEnemyProjectile(spec: MonsterProjectileSpawn): void {
+    const texKey = this.assets.has(spec.textureKey)
+      ? spec.textureKey
+      : 'fx/proj_pollen';
+    const sp = new Sprite(this.assets.get(texKey));
+    sp.anchor.set(0.5, 0.5);
+    sp.position.set(Math.round(spec.startX), Math.round(spec.startY));
+    if (
+      texKey === 'fx/proj_stinger' ||
+      texKey === 'fx/proj_feather'
+    ) {
+      sp.rotation = Math.atan2(spec.vy, spec.vx);
+    }
+    this.fxLayer.addChild(sp);
+    this.enemyProjectiles.push({
+      id: `ep_${++this.enemyProjUid}`,
+      textureKey: texKey,
+      sprite: sp,
+      x: spec.startX,
+      y: spec.startY,
+      vx: spec.vx,
+      vy: spec.vy,
+      radius: Math.max(3, spec.radius),
+      damage: Math.max(1, Math.round(spec.damage)),
+      age: 0,
+      maxAge: spec.maxAge ?? 2.6,
+      grazed: false,
+      splitAtAge: spec.splitAtAge,
+      splitPattern: spec.splitPattern,
+      onHitSlowSec: spec.onHitSlowSec,
+    });
+  }
+
+  private spawnGroundHazard(spec: MonsterHazardSpawn): void {
+    const tel = Math.max(0.15, spec.telegraphSec);
+    this.groundHazards.push({
+      id: `hz_${++this.hazardUid}`,
+      shape: spec.shape,
+      x1: spec.x1,
+      y1: spec.y1,
+      x2: spec.x2,
+      y2: spec.y2,
+      radius: Math.max(8, spec.radius),
+      phase: 'telegraph',
+      timeLeft: tel,
+      totalDuration: tel,
+      activeSec: Math.max(0.25, spec.activeSec),
+      damage: Math.max(1, Math.round(spec.damage)),
+      tickIntervalSec: Math.max(0.2, spec.tickIntervalSec ?? 0.55),
+      tickTimer: 0,
+      colorHex: spec.colorHex ?? '#D9584E',
+    });
+  }
+
+  private spawnDewPickup(x: number, y: number, healAmount = 12): void {
+    const container = new Container();
+    container.position.set(Math.round(x), Math.round(y));
+    container.zIndex = Math.round(y);
+    const texKey = this.assets.has('fx/pickup_dew')
+      ? 'fx/pickup_dew'
+      : 'ui/icon_heart';
+    const sprite = new Sprite(this.assets.get(texKey));
+    sprite.anchor.set(0.5, 0.5);
+    container.addChild(sprite);
+    this.entityLayer.addChild(container);
+
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 22 + Math.random() * 28;
+    this.dews.push({
+      container,
+      sprite,
+      x,
+      y,
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd * 0.65,
+      z: 6,
+      vz: 82 + Math.random() * 24,
+      age: 0,
+      magnetActive: false,
+      healAmount,
+    });
+  }
+
+  private spawnGrazeTag(x: number, y: number): void {
+    if (!this.glyphs) return;
+    const tex = this.glyphs.getGlyphTexture('闪!', {
+      size: 8,
+      fillHex: '#9BE0D8',
+      outlineHex: '#3B2621',
+      bold: true,
+    });
+    const sp = new Sprite(tex);
+    sp.anchor.set(0.5, 0.5);
+    sp.position.set(Math.round(x), Math.round(y - 24));
+    this.fxLayer.addChild(sp);
+    this.grazeTags.push({
+      sprite: sp,
+      x,
+      y: y - 24,
+      age: 0,
+      maxAge: 0.48,
+    });
+  }
+
+  private triggerGrazeCounter(
+    damage: number,
+    monsters: readonly Monster[]
+  ): void {
+    if (damage <= 0 || this.player.dead) return;
+    const target = this.targeting.findNearestMonster(
+      this.player.x,
+      this.player.y,
+      monsters
+    );
+    if (!target) return;
+    const sx = this.player.x;
+    const sy = this.player.y - 12;
+    this.fx.spawnPixelBeam(sx, sy, target.x, target.getCenterY(), {
+      outerHex: '#9BE0D8',
+      coreHex: '#FFD166',
+      width: 3,
+      maxAge: 0.16,
+    });
+    this.fx.spawnSparks(
+      target.x,
+      target.getCenterY(),
+      ['#9BE0D8', '#FFD166', '#FFF8E7'],
+      7,
+      0.95
+    );
+    this.applyMonsterHit(
+      target,
+      Math.max(1, Math.round(damage)),
+      target.x - sx,
+      target.y - sy,
+      5,
+      false,
+      undefined,
+      false,
+      true
+    );
   }
 
   private spawnEnemyPollenOrb(opts: {
@@ -331,18 +706,14 @@ export class CombatSystem {
     const dx = opts.targetX - opts.startX;
     const dy = opts.targetY - opts.startY;
     const len = Math.max(1, Math.hypot(dx, dy));
-    const sp = new Sprite(this.assets.get('fx/proj_pollen'));
-    sp.anchor.set(0.5, 0.5);
-    sp.position.set(Math.round(opts.startX), Math.round(opts.startY));
-    this.fxLayer.addChild(sp);
-    this.enemyProjectiles.push({
-      sprite: sp,
-      x: opts.startX,
-      y: opts.startY,
+    this.spawnEnemyProjectile({
+      textureKey: 'fx/proj_pollen',
+      startX: opts.startX,
+      startY: opts.startY,
       vx: (dx / len) * opts.speed,
       vy: (dy / len) * opts.speed,
+      radius: 5,
       damage: opts.damage,
-      age: 0,
       maxAge: 2.8,
     });
   }
@@ -350,16 +721,26 @@ export class CombatSystem {
   private applyHeroDamage(rawDamage: number, srcX: number, srcY: number): void {
     if (this.player.dead) return;
     const mods = this.upgradeSystem.getModifiers();
-    let incomingDamage = rawDamage;
-    if (this.player.isSpeechShieldActive()) {
-      const baseMult = 1 - ENGINE_CONSTANTS.SPEECH_SHIELD_REDUCTION;
-      const upgradedMult = 1 - mods.speechShieldReduction;
-      incomingDamage = incomingDamage * (upgradedMult / Math.max(0.1, baseMult));
-    }
-    const res = this.player.takeDamage(incomingDamage, srcX, srcY);
+    const b = this.equipmentBonuses;
+    const effectiveSpeechReduction = Math.min(
+      0.75,
+      Math.max(this.baseSpeechShieldReduction, mods.speechShieldReduction) +
+        b.speechShieldBonus
+    );
+    const invulnSec = ENGINE_CONSTANTS.HERO_INVULN_SEC + b.invulnBonusSec;
+
+    const res = this.player.takeDamage(rawDamage, srcX, srcY, {
+      invulnSec,
+      armorDamageReduction: b.damageReduction,
+      speechShieldReduction: effectiveSpeechReduction,
+    });
     if (res) {
       this.audio.playHeroHurt(res.shielded);
-      this.lighting.triggerRedVignette(res.shielded ? 0.35 : 0.72);
+      if (!res.waveShieldAbsorbed) {
+        this.lighting.triggerRedVignette(res.shielded ? 0.35 : 0.72);
+      } else {
+        this.lighting.triggerGoldFlash(0.28);
+      }
       this.callbacks.onRequestShake(res.shielded ? 2 : 3.2, 0.16);
       this.fx.spawnSparks(
         this.player.x,
@@ -369,6 +750,36 @@ export class CombatSystem {
           : ['#D9584E', '#FFF8E7'],
         res.shielded ? 8 : 6
       );
+
+      // Equipment affix: Thorns Wave counter shockwave on hurt!
+      if (b.thornsWaveDamage > 0 && this.currentMonstersRef.length > 0) {
+        this.fx.spawnShockwaveSlam(this.player.x, this.player.y, 1.35);
+        this.fx.spawnSparks(
+          this.player.x,
+          this.player.y - 10,
+          ['#FFD166', '#E07A3A', '#FFF8E7'],
+          12,
+          1.2
+        );
+        for (let i = 0; i < this.currentMonstersRef.length; i++) {
+          const m = this.currentMonstersRef[i];
+          if (!m.isAlive()) continue;
+          const dist = Math.hypot(m.x - this.player.x, m.y - this.player.y);
+          if (dist <= 78 + m.config.size * 0.4) {
+            this.applyMonsterHit(
+              m,
+              Math.max(1, Math.round(b.thornsWaveDamage)),
+              m.x - this.player.x,
+              m.y - this.player.y,
+              14,
+              false,
+              undefined,
+              false,
+              true
+            );
+          }
+        }
+      }
 
       this.bus.emit('combat:hero_hurt', {
         x: this.player.x,
@@ -462,7 +873,7 @@ export class CombatSystem {
     boss: Monster,
     channel: 'keyword' | 'ai'
   ): boolean {
-    if (!boss.isAlive() || boss.kind !== 'owl_king' || boss.shieldHp <= 0) {
+    if (!boss.isAlive() || !boss.config.isBoss || boss.shieldHp <= 0) {
       return false;
     }
     const bubbleText = boss.bubble?.text ?? '';
@@ -485,7 +896,7 @@ export class CombatSystem {
   ): boolean {
     for (let i = 0; i < monsters.length; i++) {
       const m = monsters[i];
-      if (m.isAlive() && m.kind === 'owl_king' && m.shieldHp > 0) {
+      if (m.isAlive() && m.config.isBoss && m.shieldHp > 0) {
         return this.breakBossShield(m, channel);
       }
     }
@@ -605,6 +1016,14 @@ export class CombatSystem {
     this.utteranceLogShort.length = 0;
     this.voiceBoltCooldown = 0;
     this.stormDamageTimer = 0;
+    this.grazeFireRateTimer = 0;
+    this.grazeHealIcd = 0;
+    this.knightCritHealIcd = 0;
+    this.killHealCounter = 0;
+    this.killHealIcd = 0;
+    this.feverSplitParity = 0;
+    this.lowHpDesperation = false;
+    this.equipmentBonuses = { ...DEFAULT_EQUIPMENT_BONUSES };
     this.pendingVolley.length = 0;
     this.pendingWeaponEffects.length = 0;
     this.fx.renderWordStormTornados([]);
@@ -619,6 +1038,12 @@ export class CombatSystem {
 
     for (const c of this.coins) c.destroy();
     this.coins.length = 0;
+
+    for (const d of this.dews) d.container.destroy({ children: true });
+    this.dews.length = 0;
+
+    for (const gt of this.grazeTags) gt.sprite.destroy();
+    this.grazeTags.length = 0;
 
     this.clearEnemyProjectiles();
   }
@@ -654,7 +1079,7 @@ export class CombatSystem {
 
   triggerDefenseBreak(monster: Monster, channel: 'keyword' | 'ai'): boolean {
     if (!monster.isAlive() || !monster.bubble) return false;
-    if (monster.kind === 'owl_king' && monster.shieldHp > 0) {
+    if (monster.config.isBoss && monster.shieldHp > 0) {
       return this.breakBossShield(monster, channel);
     }
 
@@ -1006,7 +1431,9 @@ export class CombatSystem {
     const heroStats = this.getEffectiveHeroStats();
     const rateCap = Math.max(
       1,
-      this.player.config.voiceBoltRateCap * heroStats.attackCadenceMult
+      this.player.config.voiceBoltRateCap *
+        heroStats.attackCadenceMult *
+        this.difficultyFireRateMult
     );
     this.voiceBoltCooldown = 1 / rateCap;
 
@@ -1401,10 +1828,11 @@ export class CombatSystem {
       return { density, brokenCount: 0, instantLangScore };
     }
 
-    // V1.1 §3.1 ②: 0ms instant language density score on valid utterances
+    // V1.1 / V1.3: 0ms instant language density score & Fever charging on valid utterances
     if (density.isValid) {
       instantLangScore = this.scoreSystem.recordUtteranceDensity(density, {
         isCharged,
+        feverExtendSec: this.equipmentBonuses.feverExtendSec,
       });
     }
 
@@ -1473,7 +1901,9 @@ export class CombatSystem {
     );
     const bonusCritRoll = !density.isCrit && Math.random() < totalCritChance;
     const isVolleyCrit = density.isCrit || bonusCritRoll;
-    const critMult = isVolleyCrit ? 1.45 + mods.critDamageBonus : 1.0;
+    const critMult = isVolleyCrit
+      ? 1.45 + mods.critDamageBonus + heroStats.critDmgBonus
+      : 1.0;
 
     const chargeMultAdd = isCharged ? mods.chargeBonusAdd : 0;
     const perBulletDmg = Math.max(
@@ -1497,10 +1927,15 @@ export class CombatSystem {
       this.player.triggerChargeBurst();
     }
 
-    // Acorn Knight passive: high-density crit heals +5 HP
-    if (this.player.heroId === 'acorn_knight' && density.isCrit) {
+    // Acorn Knight passive: high-density crit heals +5 HP (with 3.5s ICD in V1.3!)
+    if (
+      this.player.heroId === 'acorn_knight' &&
+      density.isCrit &&
+      this.knightCritHealIcd <= 0
+    ) {
       const healed = this.player.heal(ENGINE_CONSTANTS.KNIGHT_CRIT_HEAL);
       if (healed > 0) {
+        this.knightCritHealIcd = ENGINE_CONSTANTS.KNIGHT_CRIT_HEAL_ICD_SEC;
         this.audio.playHeroHeal();
         this.fx.spawnHealNumber(this.player.x, this.player.y, healed);
         this.bus.emit('combat:hero_healed', {
@@ -1765,6 +2200,20 @@ export class CombatSystem {
       }
     }
 
+    // Speech Flow Fever bonus: extra golden split projectile on alternating shots!
+    if (this.scoreSystem.isFeverActive()) {
+      this.feverSplitParity += 1;
+      if (this.feverSplitParity % 2 === 1) {
+        const splitSide = this.feverSplitParity % 4 === 1 ? 0.16 : -0.16;
+        pushWordBullet({
+          spreadAngle: splitSide,
+          arcSign: splitSide > 0 ? 1 : -1,
+          damageScale: 0.55,
+          includeWord: false,
+        });
+      }
+    }
+
     this.bus.emit('combat:hero_attack', {
       heroId: this.player.heroId,
       weaponTier: tier,
@@ -1836,7 +2285,10 @@ export class CombatSystem {
         best.x - curr.x,
         best.y - curr.y,
         4,
-        false
+        false,
+        undefined,
+        false,
+        true
       );
       curr = best;
     }
@@ -2187,7 +2639,9 @@ export class CombatSystem {
   ): void {
     if (this.ricochetBullets.has(sourceBullet)) return;
     const mods = this.upgradeSystem.getModifiers();
-    if (mods.ricochetChance <= 0 || Math.random() >= mods.ricochetChance) {
+    const feverBonus = this.scoreSystem.isFeverActive() ? 0.45 : 0;
+    const chance = Math.min(0.9, mods.ricochetChance + feverBonus);
+    if (chance <= 0 || Math.random() >= chance) {
       return;
     }
 
@@ -2233,13 +2687,16 @@ export class CombatSystem {
     knockForce: number,
     isCrit: boolean,
     impactWord?: string,
-    isWordGolden?: boolean
+    isWordGolden?: boolean,
+    fromChain = false
   ): void {
     if (!monster.isAlive()) return;
 
     const prevBubbleText = monster.bubble?.text ?? '';
     const prevBubbleY = monster.y - monster.config.size - 12;
     const mods = this.upgradeSystem.getModifiers();
+    const effectiveBreakVuln =
+      mods.breakVulnMult + this.equipmentBonuses.breakDmgBonus;
 
     const {
       dealt,
@@ -2253,8 +2710,20 @@ export class CombatSystem {
       dirY,
       knockForce,
       isCrit,
-      mods.breakVulnMult
+      effectiveBreakVuln
     );
+
+    if (
+      isCrit &&
+      !fromChain &&
+      !wasStubborn &&
+      !hitShield &&
+      this.equipmentBonuses.critChainChance > 0 &&
+      this.currentMonstersRef.length > 0 &&
+      Math.random() < this.equipmentBonuses.critChainChance
+    ) {
+      this.triggerChainLightning(monster, damage, false, this.currentMonstersRef);
+    }
 
     if (shieldJustBroke) {
       this.onBossShieldShatteredFx(monster, prevBubbleY, prevBubbleText, 'keyword');
@@ -2430,8 +2899,23 @@ export class CombatSystem {
   }
 
   update(dt: number, monsters: Monster[]): void {
+    this.currentMonstersRef = monsters;
+    this.hazardAnimTime += dt;
+
     if (this.voiceBoltCooldown > 0) {
       this.voiceBoltCooldown = Math.max(0, this.voiceBoltCooldown - dt);
+    }
+    if (this.grazeFireRateTimer > 0) {
+      this.grazeFireRateTimer = Math.max(0, this.grazeFireRateTimer - dt);
+    }
+    if (this.grazeHealIcd > 0) {
+      this.grazeHealIcd = Math.max(0, this.grazeHealIcd - dt);
+    }
+    if (this.knightCritHealIcd > 0) {
+      this.knightCritHealIcd = Math.max(0, this.knightCritHealIcd - dt);
+    }
+    if (this.killHealIcd > 0) {
+      this.killHealIcd = Math.max(0, this.killHealIcd - dt);
     }
 
     // 1. Drain staggered WordBullet volley queue (40ms stagger)
@@ -2543,6 +3027,16 @@ export class CombatSystem {
         monsters,
         (evt) => {
           this.audio.playMonsterAttack(evt.monster.kind);
+          if (evt.projectiles && evt.projectiles.length > 0) {
+            for (let pi = 0; pi < evt.projectiles.length; pi++) {
+              this.spawnEnemyProjectile(evt.projectiles[pi]);
+            }
+          }
+          if (evt.hazards && evt.hazards.length > 0) {
+            for (let hi = 0; hi < evt.hazards.length; hi++) {
+              this.spawnGroundHazard(evt.hazards[hi]);
+            }
+          }
           if (evt.rangedProjectile) {
             this.spawnEnemyPollenOrb(evt.rangedProjectile);
             this.fx.spawnSparks(
@@ -2594,7 +3088,7 @@ export class CombatSystem {
             targetY: this.player.y,
           });
 
-          if (evt.rangedProjectile) {
+          if (evt.reach <= 0) {
             return;
           }
 
@@ -2656,13 +3150,52 @@ export class CombatSystem {
           m.config.size
         );
 
+        // V1.3 Death-rattle projectiles (e.g. mushroom_goblin 4-way spores)
+        const deathProjs = m.getDeathProjectiles();
+        for (let dp = 0; dp < deathProjs.length; dp++) {
+          this.spawnEnemyProjectile(deathProjs[dp]);
+        }
+
+        // V1.3 Amulet kill-heal (every 10 kills, 4.0s ICD)
+        if (this.equipmentBonuses.killHealAmount > 0 && !this.player.dead) {
+          this.killHealCounter += 1;
+          if (this.killHealCounter >= 10 && this.killHealIcd <= 0) {
+            this.killHealCounter = 0;
+            this.killHealIcd = 4.0;
+            const healed = this.player.heal(this.equipmentBonuses.killHealAmount);
+            if (healed > 0) {
+              this.audio.playHeroHeal();
+              this.fx.spawnHealNumber(this.player.x, this.player.y, healed);
+              this.bus.emit('combat:hero_healed', {
+                x: this.player.x,
+                y: this.player.y,
+                amount: healed,
+              });
+            }
+          }
+        }
+
+        // V1.3 Guaranteed Healing Dew (+12 HP) drop from Elites & Gilded Treasure monsters
+        if (m.config.isElite || m.isTopicElite || m.config.isTreasure) {
+          this.spawnDewPickup(m.x, m.y - 4, 12);
+        }
+
         const coinMult = m.brokenVulnerable
           ? ENGINE_CONSTANTS.DEFENSE_BREAK_COIN_MULT
           : 1;
         const dropMult = this.upgradeSystem.getModifiers().coinDropMult;
+        const gearCoinMult = 1 + this.equipmentBonuses.coinBonusPct;
+        const feverCoinMult = this.scoreSystem.isFeverActive() ? 1.25 : 1.0;
         const totalCoins = Math.max(
           1,
-          Math.round(m.config.coins * coinMult * dropMult)
+          Math.round(
+            m.config.coins *
+              coinMult *
+              dropMult *
+              gearCoinMult *
+              this.biomeCoinMult *
+              feverCoinMult
+          )
         );
         const coinSprites = Math.min(12, Math.max(1, totalCoins));
         const baseCoinVal = Math.floor(totalCoins / coinSprites);
@@ -2963,29 +3496,110 @@ export class CombatSystem {
       }
     }
 
-    // 4b. Update Enemy Pollen Projectiles (Pollen Wisp ranged attack)
+    // 4b. Update Enemy Projectiles (splitting orbs, slow webs, Graze 14-30px detection!)
+    const heroCenterY = this.player.y - 12;
+    const toSpawnChildren: MonsterProjectileSpawn[] = [];
     for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
       const p = this.enemyProjectiles[i];
       p.age += dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.sprite.position.set(Math.round(p.x), Math.round(p.y));
-      p.sprite.rotation += dt * 4.5;
+      if (
+        p.textureKey === 'fx/proj_stinger' ||
+        p.textureKey === 'fx/proj_feather'
+      ) {
+        p.sprite.rotation = Math.atan2(p.vy, p.vx);
+      } else {
+        p.sprite.rotation += dt * 4.5;
+      }
+
+      // Check delayed mid-air split (e.g. glow_mycelium 1.2s cross split)
+      if (p.splitAtAge !== undefined && p.age >= p.splitAtAge) {
+        const baseAngle = p.splitPattern === 'cross' ? Math.PI * 0.25 : 0;
+        const childSpd = 84;
+        const childDmg = Math.max(1, Math.round(p.damage * 0.85));
+        for (let k = 0; k < 4; k++) {
+          const a = baseAngle + (k * Math.PI) / 2;
+          toSpawnChildren.push({
+            textureKey: p.textureKey,
+            startX: p.x,
+            startY: p.y,
+            vx: Math.cos(a) * childSpd,
+            vy: Math.sin(a) * childSpd,
+            radius: 4.5,
+            damage: childDmg,
+            maxAge: 1.85,
+          });
+        }
+        this.fx.spawnSparks(p.x, p.y, ['#9BE0D8', '#E07A8E', '#FFF8E7'], 8, 0.9);
+        p.sprite.destroy();
+        this.enemyProjectiles.splice(i, 1);
+        continue;
+      }
 
       const outOfBounds =
         p.age >= p.maxAge ||
-        p.x < -20 ||
-        p.x > ENGINE_CONSTANTS.LOGICAL_WIDTH + 20 ||
-        p.y < -20 ||
-        p.y > ENGINE_CONSTANTS.LOGICAL_HEIGHT + 20;
+        p.x < -24 ||
+        p.x > ENGINE_CONSTANTS.LOGICAL_WIDTH + 24 ||
+        p.y < -24 ||
+        p.y > ENGINE_CONSTANTS.LOGICAL_HEIGHT + 24;
 
-      const hitHero =
+      const distToHero = Math.hypot(p.x - this.player.x, p.y - heroCenterY);
+      const hitHero = !this.player.dead && distToHero <= p.radius + 7;
+
+      // V1.3 Graze detection (14-30px near miss!)
+      if (
+        !hitHero &&
         !this.player.dead &&
-        Math.hypot(p.x - this.player.x, p.y - (this.player.y - 12)) <= 13;
+        !p.grazed &&
+        distToHero >= 14 &&
+        distToHero <= 30
+      ) {
+        p.grazed = true;
+        this.grazeFireRateTimer = 2.0;
+        this.callbacks.onGraze?.();
+        this.fx.spawnSparks(
+          (p.x + this.player.x) * 0.5,
+          (p.y + heroCenterY) * 0.5,
+          ['#FFD166', '#9BE0D8', '#FFF8E7'],
+          8,
+          0.95
+        );
+        this.spawnGrazeTag(this.player.x, this.player.y);
+
+        if (this.equipmentBonuses.grazeCounterDamage > 0) {
+          this.triggerGrazeCounter(
+            this.equipmentBonuses.grazeCounterDamage,
+            monsters
+          );
+        }
+        if (
+          this.equipmentBonuses.grazeHealAmount > 0 &&
+          this.grazeHealIcd <= 0
+        ) {
+          this.grazeHealIcd = 3.0;
+          const healed = this.player.heal(this.equipmentBonuses.grazeHealAmount);
+          if (healed > 0) {
+            this.audio.playHeroHeal();
+            this.fx.spawnHealNumber(this.player.x, this.player.y, healed);
+            this.bus.emit('combat:hero_healed', {
+              x: this.player.x,
+              y: this.player.y,
+              amount: healed,
+            });
+          }
+        }
+      }
 
       if (hitHero) {
         this.applyHeroDamage(p.damage, p.x, p.y);
-        this.fx.spawnSparks(p.x, p.y, ['#FFD166', '#FFF1B8'], 6, 0.8);
+        if (p.onHitSlowSec && p.onHitSlowSec > 0) {
+          this.player.applySlow(p.onHitSlowSec);
+          this.fx.spawnSparks(p.x, p.y, ['#8E62AE', '#C9A2E0', '#FFF8E7'], 7, 0.85);
+        } else {
+          this.fx.spawnSparks(p.x, p.y, ['#FFD166', '#FFF1B8'], 6, 0.8);
+        }
       }
 
       if (hitHero || outOfBounds) {
@@ -2993,17 +3607,227 @@ export class CombatSystem {
         this.enemyProjectiles.splice(i, 1);
       }
     }
+    for (let i = 0; i < toSpawnChildren.length; i++) {
+      this.spawnEnemyProjectile(toSpawnChildren[i]);
+    }
 
-    // 5. Update Coins & magnet collection (Word Storm pulls ALL coins rapidly!)
+    // 4c. Update & render GroundHazards (telegraph circles / capsule lasers -> active damage)
+    const hg = this.hazardGfx;
+    hg.clear();
+    for (let i = this.groundHazards.length - 1; i >= 0; i--) {
+      const h = this.groundHazards[i];
+      h.timeLeft -= dt;
+      const col = hexToNumber(h.colorHex);
+
+      if (h.phase === 'telegraph') {
+        const progress = Math.max(
+          0,
+          Math.min(1, 1 - Math.max(0, h.timeLeft) / Math.max(0.05, h.totalDuration))
+        );
+        const pulse = 0.5 + 0.5 * Math.sin(this.hazardAnimTime * 22);
+
+        if (h.shape === 'circle') {
+          hg.circle(Math.round(h.x1), Math.round(h.y1), h.radius).stroke({
+            width: 2,
+            color: col,
+            alpha: 0.65 + pulse * 0.25,
+          });
+          hg.circle(
+            Math.round(h.x1),
+            Math.round(h.y1),
+            Math.max(2, h.radius * progress)
+          ).fill({ color: col, alpha: 0.22 + progress * 0.2 });
+        } else if (h.x2 !== undefined && h.y2 !== undefined) {
+          hg.moveTo(Math.round(h.x1), Math.round(h.y1))
+            .lineTo(Math.round(h.x2), Math.round(h.y2))
+            .stroke({
+              width: Math.max(4, h.radius * 1.6),
+              color: col,
+              alpha: 0.18 + progress * 0.22,
+            });
+          hg.moveTo(Math.round(h.x1), Math.round(h.y1))
+            .lineTo(Math.round(h.x2), Math.round(h.y2))
+            .stroke({
+              width: 2,
+              color: 0xd9584e,
+              alpha: 0.72 + pulse * 0.25,
+            });
+        }
+
+        if (h.timeLeft <= 0) {
+          h.phase = 'active';
+          h.timeLeft = h.activeSec;
+          h.totalDuration = h.activeSec;
+          h.tickTimer = 0; // immediate impact check on activation!
+          this.fx.spawnSparks(
+            h.x1,
+            h.y1,
+            [h.colorHex, '#FFF8E7', '#FFD166'],
+            10,
+            1.1
+          );
+          if (h.shape === 'circle' && h.activeSec < 0.8) {
+            this.fx.spawnShockwaveSlam(h.x1, h.y1, 1.15);
+          }
+        }
+        continue;
+      }
+
+      // Active hazard phase
+      const fade = Math.min(1, Math.max(0.2, h.timeLeft / Math.min(0.35, h.totalDuration)));
+      if (h.shape === 'circle') {
+        hg.circle(Math.round(h.x1), Math.round(h.y1), h.radius).fill({
+          color: col,
+          alpha: 0.36 * fade,
+        });
+        hg.circle(Math.round(h.x1), Math.round(h.y1), h.radius).stroke({
+          width: 2,
+          color: col,
+          alpha: 0.82 * fade,
+        });
+        // Bubbling acid / crackling lightning inner pips
+        const bx = Math.round(h.x1 + Math.sin(this.hazardAnimTime * 9 + i) * h.radius * 0.45);
+        const by = Math.round(h.y1 + Math.cos(this.hazardAnimTime * 7 + i) * h.radius * 0.35);
+        hg.circle(bx, by, 3).fill({ color: 0xfff8e7, alpha: 0.65 * fade });
+      } else if (h.x2 !== undefined && h.y2 !== undefined) {
+        hg.moveTo(Math.round(h.x1), Math.round(h.y1))
+          .lineTo(Math.round(h.x2), Math.round(h.y2))
+          .stroke({
+            width: Math.max(6, h.radius * 1.7),
+            color: col,
+            alpha: 0.65 * fade,
+          });
+        hg.moveTo(Math.round(h.x1), Math.round(h.y1))
+          .lineTo(Math.round(h.x2), Math.round(h.y2))
+          .stroke({
+            width: Math.max(3, Math.round(h.radius * 0.7)),
+            color: 0xfff8e7,
+            alpha: 0.9 * fade,
+          });
+      }
+
+      // Damage tick collision check (every tickIntervalSec = 0.55s)
+      h.tickTimer -= dt;
+      if (h.tickTimer <= 0 && !this.player.dead) {
+        const dHero =
+          h.shape === 'capsule' && h.x2 !== undefined && h.y2 !== undefined
+            ? distPointToSegment(
+                this.player.x,
+                heroCenterY,
+                h.x1,
+                h.y1,
+                h.x2,
+                h.y2
+              )
+            : Math.hypot(this.player.x - h.x1, this.player.y - h.y1);
+        if (dHero <= h.radius + 5) {
+          h.tickTimer = h.tickIntervalSec;
+          this.applyHeroDamage(h.damage, h.x1, h.y1);
+        }
+      }
+
+      if (h.timeLeft <= 0) {
+        this.groundHazards.splice(i, 1);
+      }
+    }
+
+    // 4d. Update lightweight Graze "闪!" pixel floating tags
+    for (let i = this.grazeTags.length - 1; i >= 0; i--) {
+      const gt = this.grazeTags[i];
+      gt.age += dt;
+      const p = Math.min(1, gt.age / gt.maxAge);
+      gt.sprite.position.set(Math.round(gt.x), Math.round(gt.y - p * 14));
+      gt.sprite.alpha = p > 0.6 ? 1 - (p - 0.6) / 0.4 : 1;
+      if (gt.age >= gt.maxAge) {
+        gt.sprite.destroy();
+        this.grazeTags.splice(i, 1);
+      }
+    }
+
+    // 5. Update Coins & Healing Dews with equipment-boosted magnet radius!
     const stormActive = tornados.length > 0 && !this.player.dead;
+    const magnetRadius =
+      ENGINE_CONSTANTS.COIN_MAGNET_RADIUS *
+      (1 + this.equipmentBonuses.magnetRadiusPct);
+
+    for (let i = this.dews.length - 1; i >= 0; i--) {
+      const d = this.dews[i];
+      d.age += dt;
+      if (d.z > 0 || d.vz > 0) {
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+        d.z += d.vz * dt;
+        d.vz -= 290 * dt;
+        if (d.z <= 0) {
+          d.z = 0;
+          d.vz = 0;
+          d.vx = 0;
+          d.vy = 0;
+        }
+      }
+
+      if (!this.player.dead && d.age >= 0.16) {
+        const dx = this.player.x - d.x;
+        const dy = this.player.y - 8 - d.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= ENGINE_CONSTANTS.COIN_COLLECT_RADIUS + 2) {
+          const healed = this.player.heal(d.healAmount);
+          this.audio.playHeroHeal();
+          this.fx.spawnHealNumber(
+            this.player.x,
+            this.player.y,
+            healed > 0 ? healed : d.healAmount
+          );
+          this.fx.spawnSparks(
+            this.player.x,
+            this.player.y - 12,
+            ['#9BE0D8', '#B5CF6A', '#FFF8E7'],
+            8,
+            0.9
+          );
+          if (healed > 0) {
+            this.bus.emit('combat:hero_healed', {
+              x: this.player.x,
+              y: this.player.y,
+              amount: healed,
+            });
+          }
+          d.container.destroy({ children: true });
+          this.dews.splice(i, 1);
+          continue;
+        }
+        if (stormActive || dist <= magnetRadius) {
+          d.magnetActive = true;
+        }
+        if (d.magnetActive && dist > 0.01) {
+          const pull = (stormActive ? 340 : 220) * dt;
+          d.x += (dx / dist) * Math.min(dist, pull);
+          d.y += (dy / dist) * Math.min(dist, pull);
+        }
+      }
+
+      const bob = d.z === 0 ? Math.sin(d.age * 6.5) * 2 : 0;
+      d.sprite.position.set(0, Math.round(-d.z - 5 + bob));
+      d.container.position.set(Math.round(d.x), Math.round(d.y));
+      d.container.zIndex = Math.round(d.y);
+    }
+
     for (let i = this.coins.length - 1; i >= 0; i--) {
       const coin = this.coins[i];
-      if (stormActive) {
+      if (!this.player.dead) {
         const dx = this.player.x - coin.x;
         const dy = this.player.y - 8 - coin.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > 1) {
+        if (stormActive && dist > 1) {
           const pull = 340 * dt;
+          coin.x += (dx / dist) * Math.min(dist, pull);
+          coin.y += (dy / dist) * Math.min(dist, pull);
+        } else if (
+          dist > ENGINE_CONSTANTS.COIN_MAGNET_RADIUS &&
+          dist <= magnetRadius &&
+          dist > 1
+        ) {
+          const pull = 220 * dt;
           coin.x += (dx / dist) * Math.min(dist, pull);
           coin.y += (dy / dist) * Math.min(dist, pull);
         }

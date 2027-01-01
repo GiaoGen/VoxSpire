@@ -6,6 +6,7 @@ import type {
 } from '@/voice/types';
 
 export type HeroId = 'acorn_knight' | 'firefly_weaver' | 'feather_ranger';
+export type DifficultyId = 'chill' | 'standard' | 'hyper';
 export type CameraMotionMode = 'standard' | 'gentle' | 'off';
 export type WeaponTier = 1 | 3 | 5;
 export type WeaponRarity = 'common' | 'rare' | 'epic' | 'legendary';
@@ -41,7 +42,179 @@ export type MonsterId =
   | 'chameleon_sophist'
   | 'hornet_heckler'
   | 'cloud_crow'
-  | 'owl_king';
+  | 'owl_king'
+  // V1.3 Biome-exclusive additions (Thorn Hive, Spore Cavern, Cloudtop Aerie)
+  | 'sting_wasp'
+  | 'thorn_spider'
+  | 'acid_grub'
+  | 'brood_mantis'
+  | 'hive_queen'
+  | 'glow_mycelium'
+  | 'spore_effigy'
+  | 'mycelium_matriarch'
+  | 'gale_falcon'
+  | 'sky_griffin'
+  | 'storm_owl_guard'
+  // V1.3 Biome gilded treasure monsters
+  | 'golden_scarab'
+  | 'golden_truffle'
+  | 'golden_parrot';
+
+export type MonsterSpawnStyle = 'edge' | 'burrow' | 'bloom' | 'drop';
+
+export type MonsterAttackPattern =
+  | 'melee'
+  | 'aimed_bolt'
+  | 'fan_spread'
+  | 'mortar_zone'
+  | 'dash_lane'
+  | 'ring_burst'
+  | 'lock_beam'
+  | 'treasure_flee';
+
+export type BiomeId = 'thorn_hive' | 'spore_cavern' | 'cloudtop_aerie';
+
+export type GearSlot = 'armor' | 'boots' | 'ring' | 'amulet';
+export type GearRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+
+export interface GearAffix {
+  readonly id:
+    | 'graze_counter'
+    | 'graze_heal'
+    | 'crit_chain'
+    | 'thorns_wave'
+    | 'speech_shield_bonus'
+    | 'fever_extend'
+    | 'wave_shield'
+    | 'magnet_boost'
+    | 'break_dmg_bonus'
+    | 'invuln_extend';
+  readonly labelZh: string;
+  readonly value: number;
+}
+
+export interface GearStats {
+  armor?: number;
+  maxHpBonus?: number;
+  moveSpeedPct?: number; // e.g. 0.18 = +18%
+  dodgeAgilityPct?: number;
+  atkPct?: number;
+  fireRatePct?: number;
+  critChance?: number; // 0..0.35
+  critDmg?: number; // +0.15..0.55
+  killHealAmount?: number; // heals every 10 kills (4s ICD)
+  coinBonusPct?: number;
+}
+
+export interface GearItem {
+  id: string;
+  slot: GearSlot;
+  rarity: GearRarity;
+  itemLevel: number;
+  nameZh: string;
+  nameEn: string;
+  iconPath: string;
+  stats: GearStats;
+  affix?: GearAffix;
+  gearPower: number;
+  price: number;
+  biomeFlavor?: BiomeId;
+}
+
+export interface BlacksmithOffer {
+  slotIndex: number;
+  item: GearItem;
+  sold: boolean;
+  tradeInRefund: number;
+  netPrice: number;
+  powerDelta: number;
+  statDiffs: Array<{ label: string; deltaText: string; positive: boolean }>;
+  discounted?: boolean;
+}
+
+export interface BlacksmithShopSnapshot {
+  offers: BlacksmithOffer[];
+  remainingSec: number;
+  totalSec: number;
+  rerollCost: number;
+  rerollUsed: boolean;
+  autoBuyEnabled: boolean;
+  lastAutoBoughtName?: string | null;
+}
+
+export interface EquipmentBonuses {
+  armor: number;
+  damageReduction: number; // armor / (armor + 40), capped 0.55
+  maxHpBonus: number;
+  moveSpeedPct: number;
+  dodgeAgilityPct: number;
+  atkPct: number;
+  fireRatePct: number;
+  critChance: number;
+  critDmg: number;
+  killHealAmount: number;
+  coinBonusPct: number;
+  grazeCounterDamage: number;
+  grazeHealAmount: number;
+  critChainChance: number;
+  thornsWaveDamage: number;
+  speechShieldBonus: number;
+  feverExtendSec: number;
+  waveStartShield: number;
+  magnetRadiusPct: number;
+  breakDmgBonus: number;
+  invulnBonusSec: number;
+}
+
+export interface ScoreBurstEvent {
+  id: string;
+  delta: number;
+  tier: 1 | 2 | 3;
+  tag: string;
+  accentHex: string;
+  createdAtMs: number;
+}
+
+export interface FeverSnapshot {
+  charge: number; // 0..1
+  active: boolean;
+  remainingSec: number;
+  totalSec: number;
+}
+
+export interface EnemyProjectileReadonly {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly radius: number;
+  readonly damage: number;
+  readonly age: number;
+  readonly maxAge: number;
+  readonly grazed: boolean;
+  readonly splitAtAge?: number;
+}
+
+export interface GroundHazardReadonly {
+  readonly id: string;
+  readonly shape: 'circle' | 'capsule';
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2?: number;
+  readonly y2?: number;
+  readonly radius: number;
+  readonly phase: 'telegraph' | 'active';
+  readonly timeLeft: number;
+  readonly totalDuration: number;
+  readonly damage: number;
+}
+
+export interface PickupReadonly {
+  readonly x: number;
+  readonly y: number;
+  readonly kind: 'coin' | 'dew';
+}
 export type FocusState =
   | 'NORMAL'
   | 'FOCUS_PAUSED'
@@ -57,6 +230,7 @@ export type RunPhase =
   | 'LAYER_INTRO'
   | 'COMBAT'
   | 'BOSS'
+  | 'WAVE_REST'
   | 'STAGE_CLEAR'
   | 'PORTRAIT_TRANSITION'
   | 'SHOP_OPEN'
@@ -64,6 +238,97 @@ export type RunPhase =
   | 'PAUSED'
   | 'VICTORY'
   | 'DEATH';
+
+export type WaveRestSubStage =
+  | 'CHEST_APPROACH'
+  | 'CHEST_CELEBRATE'
+  | 'STATUS_PREVIEW'
+  | 'REBUTTAL_PREP'
+  | 'BLACKSMITH_SHOP';
+
+export interface ChestLootItem {
+  id: string;
+  kind: 'weapon' | 'weapon_refine' | 'upgrade' | 'card';
+  rarity: WeaponRarity;
+  nameZh: string;
+  nameEn: string;
+  tagZh: string;
+  descZh: string;
+  iconPath: string;
+  accentHex: string;
+  weaponId?: WeaponId;
+  upgradeId?: UpgradeId;
+  cardKind?: UltimateCardKind;
+}
+
+export interface HeroStatusSnapshot {
+  heroId: HeroId;
+  heroLevel: number;
+  hp: number;
+  maxHp: number;
+  healedHp: number;
+  maxHpGained?: number;
+  effectiveAtk: number;
+  critChancePct: number;
+  cadenceMult: number;
+  speechShieldPct: number;
+  armorPct?: number;
+  moveSpeedPct?: number;
+  weaponId: WeaponId;
+  weaponRefine: number;
+  powerRating: number;
+  ownedUpgrades: Partial<Record<UpgradeId, number>>;
+  equippedGear?: Partial<Record<GearSlot, GearItem>>;
+}
+
+export interface WaveRebuttalSnapshot {
+  wave: number;
+  speakerName: string;
+  rebuttalText: string;
+  counterKeywords: string[];
+  playerQuoteRef?: string;
+  isBossWave: boolean;
+  source: 'llm' | 'fallback';
+}
+
+export interface WaveIntermissionSnapshot {
+  subStage: WaveRestSubStage;
+  completedWave: number;
+  nextWave: number;
+  totalRestSec: number;
+  remainingRestSec: number;
+  statusPreviewRemainingSec: number;
+  loot: ChestLootItem[];
+  heroStatus: HeroStatusSnapshot | null;
+  rebuttal: WaveRebuttalSnapshot | null;
+  rebuttalLoading: boolean;
+  blacksmith: BlacksmithShopSnapshot | null;
+  canSkipToNextWave: boolean;
+}
+
+export type CombatFeedKind =
+  | 'utterance'
+  | 'ai_bonus'
+  | 'wow'
+  | 'rebuttal'
+  | 'loot'
+  | 'card'
+  | 'system';
+
+export interface CombatFeedItem {
+  id: string;
+  kind: CombatFeedKind;
+  title: string;
+  body: string;
+  badge?: string;
+  accentHex: string;
+  keywords?: string[];
+  points?: number;
+  card?: UltimateCard;
+  timestampSec: number;
+  /** Wall-clock ms when this ephemeral floating item expires and vanishes */
+  expiresAtMs: number;
+}
 
 export type UpgradeId =
   | 'breathless_chant'
@@ -243,6 +508,12 @@ export interface RunResultPayload {
   ownedUpgrades: Partial<Record<UpgradeId, number>>;
   wowHighlights: WowHighlightItem[];
   utterances: Array<{ id: string; text: string }>;
+  /** ADHD Mind-Drift Mode summary fields */
+  adhdSeedWord?: string;
+  adhdChain?: string[];
+  adhdMaxDrift?: number;
+  adhdDomainsCount?: number;
+  adhdRouteSummary?: string;
 }
 
 export interface SummaryApiResponse {
@@ -260,14 +531,45 @@ export interface SummaryApiResponse {
   settlementBonusPoints: number;
 }
 
+export interface AdhdNodeItem {
+  id: string;
+  label: string;
+  domain: string;
+  driftFromSeed: number;
+  logicScore: number;
+  points: number;
+  isComeback?: boolean;
+}
+
+export interface AdhdStateSnapshot {
+  seedWord: string;
+  seedEmoji: string;
+  currentNode: string;
+  chain: AdhdNodeItem[];
+  domainsVisited: string[];
+  currentDrift: number;
+  maxDrift: number;
+  streak: number;
+  logicBreaks: number;
+  comebacks: number;
+  pendingRejectedTarget: string | null;
+  rageRemainingSec: number;
+  judgeInFlight: boolean;
+  lastSource: 'llm' | 'fallback' | 'idle';
+}
+
 export interface RunStartOptions {
   mode: GameMode;
   topicId?: string;
   customTopicTitle?: string;
   freeDurationSec?: FreeDurationOption;
+  adhdSeedWord?: string;
+  adhdSeedEmoji?: string;
   heroId?: HeroId;
+  difficulty?: DifficultyId;
+  mapId?: string;
   weaponTier?: WeaponTier;
-  weaponLevel?: number; // 1..5 blacksmith level
+  weaponLevel?: number; // 1..5 legacy field (V1.2 always starts at 1 in fair runs)
   locale?: LocaleCode;
   startFloor?: number;
   isTutorial?: boolean;
@@ -356,6 +658,12 @@ export interface MonsterConfig {
   readonly coins: number;
   readonly isElite?: boolean;
   readonly isBoss?: boolean;
+  readonly isTreasure?: boolean;
+  readonly spawnStyle?: MonsterSpawnStyle;
+  readonly attackPattern?: MonsterAttackPattern;
+  readonly projectileSpeed?: number;
+  readonly projectileDamage?: number;
+  readonly projectileTexture?: string;
   readonly sparkColors: readonly [string, string];
 }
 
@@ -365,6 +673,16 @@ export interface LightPointConfig {
   readonly radius: number;
   readonly colorHex: string;
   readonly alpha: number;
+}
+
+export interface BiomeWaveRoster {
+  readonly early: readonly MonsterId[];
+  readonly mid: readonly MonsterId[];
+  readonly late: readonly MonsterId[];
+  readonly elites: readonly [MonsterId, MonsterId];
+  readonly bossKind: MonsterId;
+  readonly bossSummonKind: MonsterId;
+  readonly treasureKind: MonsterId;
 }
 
 export interface LayerConfig {
@@ -383,6 +701,13 @@ export interface LayerConfig {
     | 'wind_clouds'
     | 'stars';
   readonly monsterWeights: Readonly<Partial<Record<MonsterId, number>>>;
+  /** V1.3 biome-exclusive monster roster & subtle ecology trait */
+  readonly biomeId?: BiomeId;
+  readonly biomeRoster?: BiomeWaveRoster;
+  readonly biomeCoinMult?: number;
+  readonly biomeCritBonus?: number;
+  readonly biomeMoveSpeedMult?: number;
+  readonly biomeEnemySpeedMult?: number;
   /** V1.1 Topic mode floor-specific elite species */
   readonly topicEliteKind?: MonsterId;
   /** Optional cloud-mist mode (L4+): speaking disperses mist */
@@ -496,8 +821,10 @@ export interface EngineSnapshot {
   activeBuffs: ActiveBuffsSnapshot;
   activeBubbleHintKeyword: string | null;
   activeBubbleHintText: string | null;
-  /** V1.1: Dual-mode progression, real-time scoring & portrait transition */
+  /** V1.1 / V1.2: Dual-mode wave progression, single-arena map, difficulty, intermission chest & right-side combat feed */
   mode: GameMode;
+  difficulty: DifficultyId;
+  mapId: string;
   topicId: string;
   topicTitle: string;
   runPhase: RunPhase;
@@ -514,16 +841,29 @@ export interface EngineSnapshot {
   comboMult: number;
   avgContentQuality: number;
   recentBonusPopup: ScoreBonusPopupSnapshot | null;
+  lastScoreBurst: ScoreBurstEvent | null;
+  fever: FeverSnapshot;
+  equippedGear: Partial<Record<GearSlot, GearItem>>;
+  lowHpDesperation: boolean;
   wave: number;
+  totalWaves: number | null; // 9 (3 rounds) for Topic mode, null for Endless
+  waveMonstersRemaining: number;
+  waveMonstersTotal: number;
+  waveTimeRemainingSec: number;
+  wavesUntilRest: number;
   threatLevel: number;
   nextSupplyScore: number;
-  supplyProgress: number; // 0..1 progress to next endless supply shop
+  supplyProgress: number; // 0..1 wave clear progress
   targetFloorScore: number;
   floorStartScore: number;
   elitesRemaining: number;
   elitesTotal: number;
   elitesShaken: boolean;
   portraitTransition: PortraitTransitionSnapshot | null;
+  intermission: WaveIntermissionSnapshot | null;
+  activeWaveRebuttal: WaveRebuttalSnapshot | null;
+  adhd: AdhdStateSnapshot | null;
+  combatFeed: CombatFeedItem[];
   freeDurationSec: FreeDurationOption;
   remainingTimeSec: number | null; // null = unlimited
   isFinalCountdown: boolean;
@@ -575,6 +915,12 @@ export interface GameEngineHandle {
   togglePause(): void;
   settleRunNow(): void;
   skipPortraitTransition(): void;
+  dismissStatusPreview(): void;
+  skipWaveRest(): void;
+  buyBlacksmithOffer(slotIndex: number): void;
+  rerollBlacksmithOffers(): void;
+  setAutoBuyEquipment(enabled: boolean): void;
+  debugTriggerChestRest(): void;
   debugJumpFloor(floor: number): void;
   debugAddScore(points?: number): void;
   debugGrantCoins(amount?: number): void;

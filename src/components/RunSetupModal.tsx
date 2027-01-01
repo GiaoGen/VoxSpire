@@ -2,16 +2,24 @@
 /* eslint-disable @next/next/no-img-element */
 
 import React, { useState } from 'react';
+import {
+  pickRandomAdhdSeed,
+  type AdhdSeedWord,
+} from '@/config/adhdSeeds';
 import { HERO_LIST } from '@/config/characters';
+import { DIFFICULTY_LIST } from '@/config/difficulty';
+import { DEFAULT_MAP_ID, SELECTABLE_MAPS } from '@/config/layers';
 import { FREE_DURATION_OPTIONS } from '@/config/run';
 import { DEBATE_TOPICS } from '@/config/topics';
 import type {
+  DifficultyId,
   FreeDurationOption,
   GameEngineHandle,
   GameMode,
   HeroId,
 } from '@/game/core/types';
 import { useGameStore } from '@/store/useGameStore';
+import { useMetaStore } from '@/store/useMetaStore';
 
 interface RunSetupModalProps {
   engineRef: React.RefObject<GameEngineHandle | null>;
@@ -22,17 +30,6 @@ const HERO_LABELS: Record<HeroId, string> = {
   firefly_weaver: '萤火织者',
   feather_ranger: '羽叶游侠',
 };
-
-const START_FLOOR_OPTIONS: ReadonlyArray<{
-  floor: number;
-  label: string;
-  sub: string;
-}> = [
-  { floor: 1, label: 'L1', sub: '树根回声洞' },
-  { floor: 2, label: 'L2', sub: '树干藤廊' },
-  { floor: 3, label: 'L3', sub: '树冠叶海' },
-  { floor: 4, label: 'L4 Boss', sub: '云顶速测' },
-];
 
 function formatDuration(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
@@ -264,10 +261,11 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
                   mode: snapshot.mode,
                   topicId: snapshot.topicId,
                   freeDurationSec: snapshot.freeDurationSec,
+                  difficulty: snapshot.difficulty,
+                  mapId: snapshot.mapId,
                   heroId: snapshot.heroId,
                   weaponTier: snapshot.weaponTier,
                   locale: snapshot.locale,
-                  startFloor: 1,
                 })
               }
               className="cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-3 py-2 text-sm text-[#FFF1B8] hover:bg-[#563A2B] active:translate-y-px"
@@ -308,25 +306,48 @@ function RunSetupDialog({
   onClose,
 }: RunSetupDialogProps) {
   const snapshot = useGameStore((s) => s.snapshot);
+  const setSelectedDifficulty = useMetaStore((s) => s.setSelectedDifficulty);
+  const setSelectedMap = useMetaStore((s) => s.setSelectedMap);
 
   const [mode, setMode] = useState<GameMode>(initialMode);
   const [topicId, setTopicId] = useState<string>(initialTopicId);
   const [freeDurationSec, setFreeDurationSec] =
     useState<FreeDurationOption>(initialDuration);
   const [heroId, setHeroId] = useState<HeroId>(initialHeroId);
-  const [startFloor, setStartFloor] = useState<number>(1);
+  const [difficulty, setDifficulty] = useState<DifficultyId>(
+    snapshot.difficulty
+  );
+  const [mapId, setMapId] = useState<string>(() =>
+    SELECTABLE_MAPS.some((m) => m.id === snapshot.mapId)
+      ? snapshot.mapId
+      : DEFAULT_MAP_ID
+  );
+  const [adhdSeed, setAdhdSeed] = useState<AdhdSeedWord>(() =>
+    pickRandomAdhdSeed()
+  );
 
   const isEn = snapshot.locale === 'en-US';
 
   const handleStart = () => {
+    setSelectedDifficulty(difficulty);
+    setSelectedMap(mapId);
     engineRef.current?.startNewRun({
       mode,
       topicId: mode === 'topic' ? topicId : undefined,
       freeDurationSec: mode === 'free' ? freeDurationSec : undefined,
+      adhdSeedWord:
+        mode === 'free'
+          ? isEn
+            ? adhdSeed.wordEn
+            : adhdSeed.wordZh
+          : undefined,
+      adhdSeedEmoji: mode === 'free' ? adhdSeed.emoji : undefined,
+      difficulty,
+      mapId,
       heroId,
-      weaponTier: snapshot.weaponTier,
+      weaponTier: 1,
+      weaponLevel: 1,
       locale: snapshot.locale,
-      startFloor,
     });
     onClose();
   };
@@ -398,9 +419,9 @@ function RunSetupDialog({
                     : 'border-[#3B2621] bg-[#141A16] text-[#B8946A] hover:border-[#5A3D30] hover:text-[#F4E6CC]'
                 }`}
               >
-                <div className="text-xs font-bold">🌿 自由攀登 (Free)</div>
+                <div className="text-xs font-bold">⚡ ADHD 模式</div>
                 <div className="mt-0.5 text-[10px] leading-snug text-[#DFC9A4]">
-                  任意畅说积攒藤蔓能量 → 冲破云顶挑战无限云上层
+                  随机起点词 → 逻辑发散越远分越高，硬跳激怒怪群！
                 </div>
               </button>
             </div>
@@ -438,9 +459,24 @@ function RunSetupDialog({
               </div>
             </div>
           ) : (
-            <div>
-              <div className="mb-1.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
-                2. 选择自由攀登时长
+            <div className="space-y-2">
+              <div className="flex items-center justify-between border border-[#B5CF6A] bg-[#141A16] px-2.5 py-2">
+                <div>
+                  <div className="font-pixel-8 text-[9px] text-[#B5CF6A]">
+                    ⚡ ADHD 随机起点词
+                  </div>
+                  <div className="mt-0.5 text-sm text-[#FFF1B8]">
+                    {adhdSeed.emoji}{' '}
+                    {isEn ? adhdSeed.wordEn : adhdSeed.wordZh}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAdhdSeed((prev) => pickRandomAdhdSeed(prev.id))}
+                  className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-1 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B]"
+                >
+                  🎲 换一词
+                </button>
               </div>
               <div className="grid grid-cols-4 gap-1.5">
                 {FREE_DURATION_OPTIONS.map((opt) => {
@@ -450,7 +486,7 @@ function RunSetupDialog({
                       key={opt.value}
                       type="button"
                       onClick={() => setFreeDurationSec(opt.value)}
-                      className={`cursor-pointer border-2 px-2 py-2 text-center ${
+                      className={`cursor-pointer border-2 px-2 py-1.5 text-center ${
                         active
                           ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
                           : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#5A3D30]'
@@ -503,30 +539,94 @@ function RunSetupDialog({
             </div>
           </div>
 
-          {/* 4. Start Floor (Dev Quick Test including L4 Boss) */}
+          {/* 4. Difficulty Selection */}
           <div>
             <div className="mb-1.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
-              4. 起始楼层（默认 L1 · 可选 L4 速测云顶 Boss）
+              4. 选择战斗强度
             </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {START_FLOOR_OPTIONS.map((opt) => {
-                const active = startFloor === opt.floor;
+            <div className="grid grid-cols-3 gap-1.5">
+              {DIFFICULTY_LIST.map((preset) => {
+                const active = difficulty === preset.id;
                 return (
                   <button
-                    key={opt.floor}
+                    key={preset.id}
                     type="button"
-                    onClick={() => setStartFloor(opt.floor)}
-                    className={`cursor-pointer border px-2 py-1.5 text-center ${
+                    onClick={() => setDifficulty(preset.id)}
+                    className="cursor-pointer border-2 px-2 py-1.5 text-left"
+                    style={{
+                      borderColor: active ? preset.accentHex : '#3B2621',
+                      backgroundColor: active ? preset.bgHex : '#141A16',
+                    }}
+                  >
+                    <div
+                      className="text-xs font-bold"
+                      style={{ color: active ? preset.accentHex : '#DFC9A4' }}
+                    >
+                      {preset.labelZh}
+                    </div>
+                    <div className="mt-0.5 text-[9px] text-[#B8946A]">
+                      {preset.badgeZh} · 休整 {preset.restDurationSec}s
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 5. V1.3 3 Large Biome Ecology Map Cards */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="font-pixel-8 text-[10px] text-[#DFC9A4]">
+                5. 选择生态对战地图（3 大独立生态与专属首领）
+              </span>
+              <span className="font-pixel-8 text-[9px] text-[#B5CF6A]">
+                全场固定单图
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {SELECTABLE_MAPS.map((m) => {
+                const active = mapId === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMapId(m.id)}
+                    className={`group flex cursor-pointer flex-col overflow-hidden border-2 text-left transition-colors ${
                       active
-                        ? opt.floor === 4
-                          ? 'border-[#F08A6E] bg-[#6A2430] text-[#FFF1B8]'
-                          : 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7]'
+                        ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
                         : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#5A3D30]'
                     }`}
                   >
-                    <div className="text-xs font-bold">{opt.label}</div>
-                    <div className="mt-0.5 truncate text-[9px] text-[#B8946A]">
-                      {opt.sub}
+                    <div className="relative h-14 w-full overflow-hidden border-b border-[#3B2621] bg-[#141A16]">
+                      <img
+                        src={m.thumbPath}
+                        alt={m.nameZh}
+                        className="pixel-art h-full w-full object-cover opacity-85 group-hover:opacity-100"
+                      />
+                      {active && (
+                        <span className="absolute top-1 right-1 border border-[#FFD166] bg-[#3E2A20]/95 px-1 font-pixel-8 text-[8px] leading-none text-[#FFD166]">
+                          ★ 已选
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-1 flex-col p-2">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-xs font-bold">
+                          {isEn ? m.nameEn : m.nameZh}
+                        </span>
+                      </div>
+                      <span
+                        className={`mt-1 inline-block w-fit border px-1 py-0.5 font-pixel-8 text-[8px] leading-none ${
+                          active
+                            ? 'border-[#FFD166] bg-[#2A1A14] text-[#FFD166]'
+                            : 'border-[#5A3D30] bg-[#1F2A22] text-[#B5CF6A]'
+                        }`}
+                      >
+                        {m.tagZh}
+                      </span>
+                      <p className="mt-1.5 text-[10px] leading-snug text-[#DFC9A4]">
+                        {m.ecologyDescZh}
+                      </p>
                     </div>
                   </button>
                 );

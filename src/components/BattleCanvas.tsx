@@ -5,7 +5,7 @@ import {
   LOGICAL_HEIGHT,
   LOGICAL_WIDTH,
   applyViewportCssVar,
-  computeIntegerViewport,
+  computeResponsiveViewport,
   type ViewportMetrics,
 } from '@/game/core/Viewport';
 import type {
@@ -24,13 +24,14 @@ import {
   useMetaStore,
 } from '@/store/useMetaStore';
 import BattleHUD from '@/components/BattleHUD';
+import CombatFeedRail from '@/components/CombatFeedRail';
 import TelemetryOverlay from '@/components/TelemetryOverlay';
 import DebugVoiceBar from '@/components/DebugVoiceBar';
 import MicPermissionGuide from '@/components/MicPermissionGuide';
 import PortraitTransitionOverlay from '@/components/PortraitTransitionOverlay';
-import ShopModal from '@/components/ShopModal';
 import TimeUpPanel from '@/components/TimeUpPanel';
 import RunSetupModal from '@/components/RunSetupModal';
+import WaveIntermissionOverlay from '@/components/WaveIntermissionOverlay';
 
 export interface BattleCanvasProps {
   initialRunOpts?: RunStartOptions;
@@ -80,6 +81,7 @@ export default function BattleCanvas({
   const gameStoreByok = useGameStore((s) => s.byok);
   const metaByok = useMetaStore((s) => s.settings.byok);
   const metaCameraMotion = useMetaStore((s) => s.settings.cameraMotion);
+  const metaAutoBuyEquipment = useMetaStore((s) => s.settings.autoBuyEquipment);
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -107,19 +109,16 @@ export default function BattleCanvas({
 
   const [initError, setInitError] = useState<string | null>(null);
   const [viewport, setViewport] = useState<ViewportMetrics>(() =>
-    computeIntegerViewport(LOGICAL_WIDTH, LOGICAL_HEIGHT)
+    computeResponsiveViewport(LOGICAL_WIDTH * 2, LOGICAL_HEIGHT * 2)
   );
 
-  // Compute strict integer viewport on mount, resize, and debugBar toggle
+  // Compute full-window 16:9 pixel-sharp responsive viewport (fills screen cleanly without huge black borders)
   useEffect(() => {
     const updateViewport = () => {
-      const reservedBottom = debugBarOpen ? 98 : 20;
-      const availW = Math.max(LOGICAL_WIDTH, window.innerWidth - 20);
-      const availH = Math.max(
-        LOGICAL_HEIGHT,
-        window.innerHeight - reservedBottom
-      );
-      const metrics = computeIntegerViewport(availW, availH);
+      const reservedBottom = debugBarOpen ? 98 : 12;
+      const availW = Math.max(320, window.innerWidth - 12);
+      const availH = Math.max(180, window.innerHeight - reservedBottom);
+      const metrics = computeResponsiveViewport(availW, availH);
       setViewport(metrics);
       applyViewportCssVar(wrapperRef.current, metrics.scale);
     };
@@ -248,9 +247,24 @@ export default function BattleCanvas({
         engine.setAutoCastCards(
           bootCfg.autoCastCards ?? latestMeta.settings.autoCastCards
         );
+        engine.setAutoBuyEquipment?.(latestMeta.settings.autoBuyEquipment);
 
         engineRef.current = engine;
         setInitError(null);
+
+        // If the user previously succeeded with real mic, silently auto-enable it on new runs
+        if (latestMeta.settings.preferMic) {
+          void engine
+            .setVoiceInputSource('mic')
+            .then((ok) => {
+              if (!ok && !disposed) {
+                void engine.setVoiceInputSource('mock');
+              }
+            })
+            .catch(() => {
+              // Silent fallback to mock mode; never interrupt with MicPermissionGuide
+            });
+        }
       } catch (err) {
         if (!disposed) {
           const message =
@@ -294,6 +308,11 @@ export default function BattleCanvas({
     engineRef.current?.setCameraMotion(cameraMotion ?? metaCameraMotion);
   }, [cameraMotion, metaCameraMotion]);
 
+  // Live-sync blacksmith auto-buy equipment preference from SettingsModal / Blacksmith HUD
+  useEffect(() => {
+    engineRef.current?.setAutoBuyEquipment?.(metaAutoBuyEquipment);
+  }, [metaAutoBuyEquipment]);
+
   // Live-sync BYOK config from SettingsModal (useMetaStore)
   useEffect(() => {
     engineRef.current?.setByokConfig(metaByok);
@@ -311,11 +330,17 @@ export default function BattleCanvas({
       engineRef.current?.setSpaceFocusHold(false);
     };
 
+    const isBlacksmithShopOpen = (snap: EngineSnapshot): boolean =>
+      snap.runPhase === 'WAVE_REST' &&
+      snap.intermission?.subStage === 'BLACKSMITH_SHOP';
+
     const routeDigitSlot = (slotIdx: 0 | 1 | 2 | 3) => {
-      const phase = useGameStore.getState().snapshot.runPhase;
-      if (phase === 'SHOP_OPEN') {
+      const snap = useGameStore.getState().snapshot;
+      if (isBlacksmithShopOpen(snap) && slotIdx !== 3) {
+        engineRef.current?.buyBlacksmithOffer(slotIdx);
+      } else if (snap.runPhase === 'SHOP_OPEN') {
         engineRef.current?.buyShopSlot(slotIdx);
-      } else if (phase === 'TIME_UP' && slotIdx !== 3) {
+      } else if (snap.runPhase === 'TIME_UP' && slotIdx !== 3) {
         engineRef.current?.chooseTimeUpAction(TIME_UP_SLOT_ACTIONS[slotIdx]);
       } else if (slotIdx !== 3) {
         engineRef.current?.castCardSlot(slotIdx);
@@ -376,6 +401,8 @@ export default function BattleCanvas({
             const phase = useGameStore.getState().snapshot.runPhase;
             if (phase === 'PORTRAIT_TRANSITION') {
               engineRef.current?.skipPortraitTransition();
+            } else if (phase === 'WAVE_REST') {
+              engineRef.current?.skipWaveRest();
             } else if (phase === 'SHOP_OPEN') {
               engineRef.current?.closeShop();
             } else {
@@ -388,6 +415,9 @@ export default function BattleCanvas({
           if (phase === 'PORTRAIT_TRANSITION') {
             e.preventDefault();
             engineRef.current?.skipPortraitTransition();
+          } else if (phase === 'WAVE_REST') {
+            e.preventDefault();
+            engineRef.current?.skipWaveRest();
           } else if (phase === 'SHOP_OPEN') {
             e.preventDefault();
             engineRef.current?.closeShop();
@@ -414,14 +444,18 @@ export default function BattleCanvas({
           e.preventDefault();
           storeState.toggleGrayscale();
           break;
-        case 'KeyR':
+        case 'KeyR': {
           e.preventDefault();
-          if (useGameStore.getState().snapshot.runPhase === 'SHOP_OPEN') {
+          const snap = useGameStore.getState().snapshot;
+          if (isBlacksmithShopOpen(snap)) {
+            engineRef.current?.rerollBlacksmithOffers();
+          } else if (snap.runPhase === 'SHOP_OPEN') {
             engineRef.current?.rerollShop();
           } else {
             engineRef.current?.resetSession();
           }
           break;
+        }
         case 'Digit1':
           e.preventDefault();
           routeDigitSlot(0);
@@ -482,8 +516,8 @@ export default function BattleCanvas({
     Boolean(onRunComplete) && isTerminalPhase && !runSetupOpen;
 
   return (
-    <main className="flex min-h-screen w-full flex-col items-center justify-center gap-2 bg-[#141A16] px-2.5 py-2 text-[#F4E6CC]">
-      {/* Strict Integer-Scaled 640x360 Viewport Wrapper (box-content preserves exact integer canvas dimensions) */}
+    <main className="flex min-h-screen w-full flex-col items-center justify-center gap-1.5 bg-[#141A16] px-1.5 py-1.5 text-[#F4E6CC]">
+      {/* Full-Viewport 16:9 Pixel-Sharp Battlefield Wrapper */}
       <div
         ref={wrapperRef}
         className={`box-content relative shrink-0 overflow-hidden border-2 border-[#5A3D30] bg-[#141A16] shadow-[0_0_0_2px_#3B2621] ${
@@ -533,7 +567,7 @@ export default function BattleCanvas({
           </div>
         )}
 
-        {/* Stage 4-5 In-Viewport Pixel HUD Overlay */}
+        {/* Clean Zero-Obstruction Pixel HUD Overlay */}
         <BattleHUD
           engineRef={engineRef}
           viewport={viewport}
@@ -541,11 +575,16 @@ export default function BattleCanvas({
           onOpenSettings={onOpenSettings}
         />
 
-        {/* V1.1 Hero Portrait Cut-in Stage Transition Overlay */}
-        <PortraitTransitionOverlay engineRef={engineRef} />
+        {/* In-Viewport Right-Side Transparent Floating Ephemeral Text & Full Skill Card Overlay */}
+        {!isTutorial && <CombatFeedRail engineRef={engineRef} />}
 
-        {/* Modals: Gold Exchange Shop, Time-Up Panel, Run Setup / Pause / Fallback Summary */}
-        <ShopModal engineRef={engineRef} />
+        {/* V1.2 Wave Intermission: Auto-Chest -> Zoom Celebration -> Brief Status Preview -> Red Countdown */}
+        {!isTutorial && <WaveIntermissionOverlay engineRef={engineRef} />}
+
+        {/* Hero Portrait Cut-in (used only when completing L0 tutorial) */}
+        {isTutorial && <PortraitTransitionOverlay engineRef={engineRef} />}
+
+        {/* Modals: Time-Up Panel, Run Setup / Pause / Fallback Summary */}
         <TimeUpPanel engineRef={engineRef} />
         {!suppressRunSetupFallbackSummary && (
           <RunSetupModal engineRef={engineRef} />

@@ -146,6 +146,91 @@ export const STAGE1_ASSET_KEYS = [
   'monsters/owl_king_hurt',
   'monsters/owl_king_flash',
 
+  // V1.3 Biome Monsters (5 regular + 4 elite + 2 biome bosses + 3 gilded treasure x 5 frames)
+  'monsters/sting_wasp_idle0',
+  'monsters/sting_wasp_idle1',
+  'monsters/sting_wasp_attack',
+  'monsters/sting_wasp_hurt',
+  'monsters/sting_wasp_flash',
+
+  'monsters/thorn_spider_idle0',
+  'monsters/thorn_spider_idle1',
+  'monsters/thorn_spider_attack',
+  'monsters/thorn_spider_hurt',
+  'monsters/thorn_spider_flash',
+
+  'monsters/acid_grub_idle0',
+  'monsters/acid_grub_idle1',
+  'monsters/acid_grub_attack',
+  'monsters/acid_grub_hurt',
+  'monsters/acid_grub_flash',
+
+  'monsters/glow_mycelium_idle0',
+  'monsters/glow_mycelium_idle1',
+  'monsters/glow_mycelium_attack',
+  'monsters/glow_mycelium_hurt',
+  'monsters/glow_mycelium_flash',
+
+  'monsters/gale_falcon_idle0',
+  'monsters/gale_falcon_idle1',
+  'monsters/gale_falcon_attack',
+  'monsters/gale_falcon_hurt',
+  'monsters/gale_falcon_flash',
+
+  'monsters/brood_mantis_idle0',
+  'monsters/brood_mantis_idle1',
+  'monsters/brood_mantis_attack',
+  'monsters/brood_mantis_hurt',
+  'monsters/brood_mantis_flash',
+
+  'monsters/spore_effigy_idle0',
+  'monsters/spore_effigy_idle1',
+  'monsters/spore_effigy_attack',
+  'monsters/spore_effigy_hurt',
+  'monsters/spore_effigy_flash',
+
+  'monsters/sky_griffin_idle0',
+  'monsters/sky_griffin_idle1',
+  'monsters/sky_griffin_attack',
+  'monsters/sky_griffin_hurt',
+  'monsters/sky_griffin_flash',
+
+  'monsters/storm_owl_guard_idle0',
+  'monsters/storm_owl_guard_idle1',
+  'monsters/storm_owl_guard_attack',
+  'monsters/storm_owl_guard_hurt',
+  'monsters/storm_owl_guard_flash',
+
+  'monsters/hive_queen_idle0',
+  'monsters/hive_queen_idle1',
+  'monsters/hive_queen_attack',
+  'monsters/hive_queen_hurt',
+  'monsters/hive_queen_flash',
+
+  'monsters/mycelium_matriarch_idle0',
+  'monsters/mycelium_matriarch_idle1',
+  'monsters/mycelium_matriarch_attack',
+  'monsters/mycelium_matriarch_hurt',
+  'monsters/mycelium_matriarch_flash',
+
+  'monsters/golden_scarab_idle0',
+  'monsters/golden_scarab_idle1',
+  'monsters/golden_scarab_attack',
+  'monsters/golden_scarab_hurt',
+  'monsters/golden_scarab_flash',
+
+  'monsters/golden_truffle_idle0',
+  'monsters/golden_truffle_idle1',
+  'monsters/golden_truffle_attack',
+  'monsters/golden_truffle_hurt',
+  'monsters/golden_truffle_flash',
+
+  'monsters/golden_parrot_idle0',
+  'monsters/golden_parrot_idle1',
+  'monsters/golden_parrot_attack',
+  'monsters/golden_parrot_hurt',
+  'monsters/golden_parrot_flash',
+
   // Hero Bust Portraits (V1.1 stage transition cut-ins, 160x180)
   'portraits/acorn_knight_portrait',
   'portraits/firefly_weaver_portrait',
@@ -170,6 +255,12 @@ export const STAGE1_ASSET_KEYS = [
   'fx/proj_pinecone',
   'fx/proj_moonblade',
   'fx/proj_pollen',
+  'fx/proj_stinger',
+  'fx/proj_web',
+  'fx/proj_acid',
+  'fx/proj_spore_orb',
+  'fx/proj_feather',
+  'fx/pickup_dew',
   'fx/orb_firefly',
   'fx/orb_star',
   'fx/orb_frost',
@@ -198,6 +289,10 @@ export const STAGE1_ASSET_KEYS = [
   'ui/icon_heart_empty',
   'ui/bubble_9slice',
   'ui/panel_9slice',
+  'ui/gear_armor',
+  'ui/gear_boots',
+  'ui/gear_ring',
+  'ui/gear_amulet',
 ] as const;
 
 export type Stage1AssetKey = (typeof STAGE1_ASSET_KEYS)[number];

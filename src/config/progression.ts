@@ -38,6 +38,8 @@ export const ENDLESS_WAVE_DURATION_SEC = 45;
 export const ENDLESS_WAVE_MIN_KILLS = 8;
 export const ENDLESS_SHOP_MIN_COOLDOWN_SEC = 20;
 export const ENDLESS_BOSS_SCORE_INTERVAL = 2500;
+/** V1.3: MaxHP only grows during rest intermissions (and via gear), never infinitely during combat level-ups */
+export const REST_MAX_HP_BONUS = 15;
 
 export const TOPIC_FLOOR_RULES: Readonly<Record<1 | 2 | 3 | 4, TopicFloorRule>> = {
   1: {
@@ -91,6 +93,8 @@ export function getPreviousTopicTargetScore(floor: number): number {
 
 /**
  * Hero unbounded in-run level progression (Lv.1 -> infinity).
+ * V1.3: In-combat level-ups scale offense only (+10% ATK, +3% cadence, +1.5% crit/lv)
+ * and keep maxHp strictly equal to baseMaxHp (no infinite mid-combat HP bloat).
  */
 export function computeHeroLevelStats(
   heroLevel: number,
@@ -98,10 +102,10 @@ export function computeHeroLevelStats(
   baseMaxHp: number
 ): HeroLevelStats {
   const lv = Math.max(1, Math.floor(heroLevel));
-  const atkMult = 1 + (lv - 1) * 0.15;
-  const maxHp = Math.round(baseMaxHp + (lv - 1) * 15);
-  const attackCadenceMult = Math.min(1.8, 1 + (lv - 1) * 0.04);
-  const critChanceBonus = Math.min(0.35, (lv - 1) * 0.02);
+  const atkMult = 1 + (lv - 1) * 0.1;
+  const maxHp = Math.round(baseMaxHp);
+  const attackCadenceMult = Math.min(1.8, 1 + (lv - 1) * 0.03);
+  const critChanceBonus = Math.min(0.35, (lv - 1) * 0.015);
   return {
     heroLevel: lv,
     atkMult,
@@ -174,6 +178,21 @@ export const MONSTER_BASE_SCORE: Readonly<Record<string, number>> = {
   hornet_heckler: 240,
   cloud_crow: 60,
   owl_king: 800,
+  // V1.3 biome-exclusive monsters & gilded treasure monsters
+  sting_wasp: 40,
+  thorn_spider: 46,
+  acid_grub: 44,
+  brood_mantis: 210,
+  hive_queen: 850,
+  glow_mycelium: 48,
+  spore_effigy: 220,
+  mycelium_matriarch: 850,
+  gale_falcon: 52,
+  sky_griffin: 240,
+  storm_owl_guard: 240,
+  golden_scarab: 150,
+  golden_truffle: 150,
+  golden_parrot: 150,
 };
 
 export function getMonsterBaseScore(id: MonsterId | string): number {

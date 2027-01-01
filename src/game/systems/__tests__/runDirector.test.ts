@@ -224,8 +224,8 @@ describe('V1.1 Progression & Layer Configs', () => {
     const lv10 = computeHeroLevelStats(10, 20, 100);
     expect(lv1.atkMult).toBe(1);
     expect(lv1.maxHp).toBe(100);
-    expect(lv10.atkMult).toBeCloseTo(2.35, 4);
-    expect(lv10.maxHp).toBe(235);
+    expect(lv10.atkMult).toBeCloseTo(1.9, 4);
+    expect(lv10.maxHp).toBe(100);
 
     const s0 = computeEndlessScaling(0, 1);
     const s3000 = computeEndlessScaling(3000, 4);

@@ -26,6 +26,13 @@ export interface PlayerDamageResult {
   dealt: number;
   shielded: boolean;
   died: boolean;
+  waveShieldAbsorbed?: boolean;
+}
+
+export interface PlayerTakeDamageOptions {
+  invulnSec?: number;
+  armorDamageReduction?: number; // 0..0.55
+  speechShieldReduction?: number; // 0..0.75
 }
 
 export class Player {
@@ -53,6 +60,11 @@ export class Player {
   hp: number;
   maxHp: number;
   dead = false;
+
+  private restMaxHpBonus = 0;
+  private equipmentMaxHpBonus = 0;
+  private waveShieldLayers = 0;
+  private slowTimer = 0;
 
   facing: 1 | -1 = 1;
   aimAngle = 0;
@@ -161,17 +173,79 @@ export class Player {
     const hpRatio = this.maxHp > 0 ? this.hp / this.maxHp : 1;
     this.heroId = heroId;
     this.config = HERO_CONFIGS[heroId];
-    const stats = computeHeroLevelStats(
-      this.heroLevel,
-      this.config.baseAtk,
-      this.config.maxHp
-    );
-    this.maxHp = stats.maxHp;
+    this.recomputeMaxHp();
     this.hp = this.dead
       ? 0
       : Math.max(1, Math.min(this.maxHp, Math.round(hpRatio * this.maxHp)));
     this.bodySprite.texture = this.assets.get(`heroes/${heroId}_idle0`);
     this.setWeaponId(getStarterWeaponId(heroId), 0);
+  }
+
+  private recomputeMaxHp(): void {
+    this.maxHp = Math.max(
+      1,
+      Math.round(
+        this.config.maxHp + this.restMaxHpBonus + this.equipmentMaxHpBonus
+      )
+    );
+  }
+
+  /**
+   * V1.3: MaxHP only grows during Wave Rest intermissions ("树心滋养 +15 MaxHP").
+   */
+  addRestMaxHp(amount: number): number {
+    const safe = Math.max(0, Math.round(amount));
+    if (safe <= 0) return 0;
+    this.restMaxHpBonus += safe;
+    this.recomputeMaxHp();
+    if (!this.dead) {
+      this.hp = Math.min(this.maxHp, this.hp + safe);
+    }
+    return safe;
+  }
+
+  /**
+   * V1.3: Dynamically adjusts MaxHP when equipping/swapping armor in the Blacksmith.
+   */
+  setEquipmentMaxHpBonus(bonus: number): number {
+    const safe = Math.max(0, Math.round(bonus));
+    const delta = safe - this.equipmentMaxHpBonus;
+    if (delta === 0) return 0;
+    this.equipmentMaxHpBonus = safe;
+    this.recomputeMaxHp();
+    if (!this.dead) {
+      if (delta > 0) {
+        this.hp = Math.min(this.maxHp, this.hp + delta);
+      } else if (this.hp > this.maxHp) {
+        this.hp = this.maxHp;
+      }
+    }
+    return delta;
+  }
+
+  /**
+   * V1.3: Grants wave-start immunity shield layers (absorbs 1 hit completely per layer).
+   */
+  grantWaveShield(layers = 1): void {
+    const safe = Math.max(0, Math.floor(layers));
+    this.waveShieldLayers = Math.max(this.waveShieldLayers, safe);
+  }
+
+  getWaveShieldLayers(): number {
+    return this.waveShieldLayers;
+  }
+
+  applySlow(sec: number): void {
+    if (this.dead || sec <= 0) return;
+    this.slowTimer = Math.max(this.slowTimer, sec);
+  }
+
+  isSlowed(): boolean {
+    return this.slowTimer > 0;
+  }
+
+  getMoveSpeedSlowMult(): number {
+    return this.slowTimer > 0 ? 0.68 : 1.0;
   }
 
   setWeaponId(weaponId: WeaponId, refine = 0): void {
@@ -194,7 +268,7 @@ export class Player {
     );
     const prevMaxHp = this.maxHp;
     this.heroLevel = stats.heroLevel;
-    this.maxHp = stats.maxHp;
+    this.recomputeMaxHp();
     const maxHpGain = Math.max(0, this.maxHp - prevMaxHp);
     if (opts?.grantHpGain !== false && maxHpGain > 0 && !this.dead) {
       this.hp = Math.min(this.maxHp, this.hp + maxHpGain);
@@ -216,6 +290,10 @@ export class Player {
     this.vy = 0;
     this.heroLevel = 1;
     this.config = HERO_CONFIGS[this.heroId];
+    this.restMaxHpBonus = 0;
+    this.equipmentMaxHpBonus = 0;
+    this.waveShieldLayers = 0;
+    this.slowTimer = 0;
     this.maxHp = this.config.maxHp;
     this.hp = this.maxHp;
     this.setWeaponId(getStarterWeaponId(this.heroId), 0);
@@ -350,18 +428,56 @@ export class Player {
   takeDamage(
     rawDamage: number,
     sourceX: number,
-    sourceY: number
+    sourceY: number,
+    opts?: PlayerTakeDamageOptions
   ): PlayerDamageResult | null {
     if (this.dead || this.invulnTimer > 0) return null;
 
+    const invulnDuration = Math.max(
+      0.15,
+      opts?.invulnSec ?? ENGINE_CONSTANTS.HERO_INVULN_SEC
+    );
+
+    // Wave-start immunity shield absorbs 1 full hit cleanly
+    if (this.waveShieldLayers > 0) {
+      this.waveShieldLayers -= 1;
+      this.invulnTimer = invulnDuration;
+      this.shieldFlashTimer = 0.36;
+      const dx = this.x - sourceX;
+      const dy = this.y - sourceY;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      this.knockX = (dx / dist) * 4;
+      this.knockY = (dy / dist) * 4;
+      return {
+        dealt: 0,
+        shielded: true,
+        died: false,
+        waveShieldAbsorbed: true,
+      };
+    }
+
     const shielded = this.isSpeechShieldActive();
-    const mult = shielded ? 1 - ENGINE_CONSTANTS.SPEECH_SHIELD_REDUCTION : 1;
+    const speechRed = shielded
+      ? Math.max(
+          0,
+          Math.min(
+            0.75,
+            opts?.speechShieldReduction ??
+              ENGINE_CONSTANTS.SPEECH_SHIELD_REDUCTION
+          )
+        )
+      : 0;
+    const armorRed = Math.max(
+      0,
+      Math.min(0.55, opts?.armorDamageReduction ?? 0)
+    );
+    const mult = (1 - speechRed) * (1 - armorRed);
     const dealt = Math.max(1, Math.round(rawDamage * mult));
 
     this.hp = Math.max(0, this.hp - dealt);
     this.flashTimer = 0.12;
     this.hurtTimer = 0.28;
-    this.invulnTimer = ENGINE_CONSTANTS.HERO_INVULN_SEC;
+    this.invulnTimer = invulnDuration;
     if (shielded) {
       this.shieldFlashTimer = 0.32;
     }
@@ -417,6 +533,9 @@ export class Player {
     }
     if (this.attackSwingTimer > 0) {
       this.attackSwingTimer = Math.max(0, this.attackSwingTimer - dt);
+    }
+    if (this.slowTimer > 0) {
+      this.slowTimer = Math.max(0, this.slowTimer - dt);
     }
 
     // Damped knockback decay
@@ -639,7 +758,7 @@ export class Player {
       this.weaponSprite.rotation = finalAngle;
     }
 
-    // Speech shield visual ripple
+    // Speech shield / Wave-start shield visual ripple
     if (this.shieldFlashTimer > 0) {
       this.shieldSprite.visible = true;
       const sp = this.shieldFlashTimer / 0.32;
@@ -647,6 +766,12 @@ export class Player {
       this.shieldSprite.tint = sp > 0.5 ? 0x9be0d8 : 0xffd166;
       const sc = 1 + (1 - sp) * 0.25;
       this.shieldSprite.scale.set(sc, sc);
+      this.shieldSprite.position.set(0, Math.round(-15 - hop));
+    } else if (this.waveShieldLayers > 0) {
+      this.shieldSprite.visible = true;
+      this.shieldSprite.alpha = 0.36 + Math.sin(elapsedSec * 6) * 0.1;
+      this.shieldSprite.tint = 0xffd166;
+      this.shieldSprite.scale.set(1.06, 1.06);
       this.shieldSprite.position.set(0, Math.round(-15 - hop));
     } else if (this.isSpeechShieldActive()) {
       this.shieldSprite.visible = true;

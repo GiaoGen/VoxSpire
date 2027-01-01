@@ -20,10 +20,10 @@ export const LEADERBOARD_BOARDS: readonly LeaderboardBoardSpec[] = [
   {
     key: ENDLESS_BOARD_KEY,
     kind: 'endless',
-    labelZh: '🔥 无尽总榜',
-    labelEn: 'Endless Global',
-    shortZh: '无尽总榜',
-    shortEn: 'Endless',
+    labelZh: '⚡ ADHD 思维漫游榜',
+    labelEn: 'ADHD Mind-Drift',
+    shortZh: 'ADHD 漫游榜',
+    shortEn: 'ADHD Drift',
   },
   ...DEBATE_TOPICS.map((t) => ({
     key: `topic:${t.id}`,
@@ -69,11 +69,11 @@ export function getBoardSpec(boardKey: string): LeaderboardBoardSpec {
     key: boardKey,
     kind: boardKey === ENDLESS_BOARD_KEY ? 'endless' : 'custom',
     labelZh:
-      boardKey === ENDLESS_BOARD_KEY ? '🔥 无尽总榜' : '✦ 自定义议题榜',
+      boardKey === ENDLESS_BOARD_KEY ? '⚡ ADHD 思维漫游榜' : '✦ 自定义议题榜',
     labelEn:
-      boardKey === ENDLESS_BOARD_KEY ? 'Endless Global' : 'Custom Topics',
-    shortZh: boardKey === ENDLESS_BOARD_KEY ? '无尽总榜' : '自定义议题',
-    shortEn: boardKey === ENDLESS_BOARD_KEY ? 'Endless' : 'Custom',
+      boardKey === ENDLESS_BOARD_KEY ? 'ADHD Mind-Drift' : 'Custom Topics',
+    shortZh: boardKey === ENDLESS_BOARD_KEY ? 'ADHD 漫游榜' : '自定义议题',
+    shortEn: boardKey === ENDLESS_BOARD_KEY ? 'ADHD Drift' : 'Custom',
   };
 }
 

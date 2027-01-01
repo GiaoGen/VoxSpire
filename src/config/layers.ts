@@ -218,6 +218,226 @@ const L5_SKY_VARIANTS = [
   },
 ] as const;
 
+export interface SelectableMapSpec {
+  readonly id: string;
+  readonly nameZh: string;
+  readonly nameEn: string;
+  readonly tagZh: string;
+  readonly ecologyDescZh: string;
+  readonly thumbPath: string;
+  readonly config: LayerConfig;
+}
+
+export const L5_DUSK_LAYER: LayerConfig = {
+  ...L4_CLOUD_LAYER,
+  id: 'l5_dusk',
+  name: '云上晚霞',
+  bgTextureKey: 'bg/l5_dusk',
+  overlayHex: '#4A3A6E',
+  overlayAlpha: 0.22,
+  ambientParticles: 'stars',
+  isCloudMist: false,
+};
+
+export const L5_AURORA_LAYER: LayerConfig = {
+  ...L4_CLOUD_LAYER,
+  id: 'l5_aurora',
+  name: '云上极光',
+  bgTextureKey: 'bg/l5_aurora',
+  overlayHex: '#2D6B6E',
+  overlayAlpha: 0.22,
+  ambientParticles: 'stars',
+  isCloudMist: false,
+};
+
+/**
+ * V1.3 Biome 1 · 荆棘虫巢 (Thorn Hive — Swarm / Stinger / Acid Pool ecology).
+ * Reuses bg/l2_trunk with top walkPolygon raised to y=114 (376x158px net arena above HUD).
+ */
+export const THORN_HIVE_LAYER: LayerConfig = {
+  id: 'thorn_hive',
+  name: '荆棘虫巢',
+  bgTextureKey: 'bg/l2_trunk',
+  overlayHex: '#1F2A22',
+  overlayAlpha: 0.34,
+  walkPolygon: [
+    { x: 214, y: 114 },
+    { x: 426, y: 114 },
+    { x: 508, y: 162 },
+    { x: 508, y: 232 },
+    { x: 436, y: 292 },
+    { x: 204, y: 292 },
+    { x: 132, y: 232 },
+    { x: 132, y: 162 },
+  ],
+  spawnPoints: [
+    { x: 102, y: 158 },
+    { x: 320, y: 92 },
+    { x: 538, y: 158 },
+    { x: 104, y: 254 },
+    { x: 536, y: 254 },
+  ],
+  lightPoints: [
+    { x: 164, y: 112, radius: 52, colorHex: '#FFD166', alpha: 0.36 },
+    { x: 476, y: 112, radius: 52, colorHex: '#FFD166', alpha: 0.36 },
+    { x: 320, y: 100, radius: 46, colorHex: '#F5A84A', alpha: 0.3 },
+  ],
+  ambientParticles: 'bark_fireflies',
+  biomeId: 'thorn_hive',
+  biomeCoinMult: 1.15,
+  biomeEnemySpeedMult: 1.08,
+  biomeRoster: {
+    early: ['thorn_beetle', 'sting_wasp'],
+    mid: ['thorn_beetle', 'sting_wasp', 'thorn_spider'],
+    late: ['thorn_beetle', 'sting_wasp', 'thorn_spider', 'acid_grub'],
+    elites: ['hornet_heckler', 'brood_mantis'],
+    bossKind: 'hive_queen',
+    bossSummonKind: 'sting_wasp',
+    treasureKind: 'golden_scarab',
+  },
+  monsterWeights: {
+    thorn_beetle: 0.3,
+    sting_wasp: 0.28,
+    thorn_spider: 0.24,
+    acid_grub: 0.18,
+  },
+  topicEliteKind: 'hornet_heckler',
+};
+
+/**
+ * V1.3 Biome 2 · 幽菌回声窟 (Spore Cavern — Underground bioluminescent ring/beam ecology).
+ * Reuses bg/l1_roots with brighter overlayAlpha 0.44 for crisp projectile readability.
+ */
+export const SPORE_CAVERN_LAYER: LayerConfig = {
+  id: 'spore_cavern',
+  name: '幽菌回声窟',
+  bgTextureKey: 'bg/l1_roots',
+  overlayHex: '#141A16',
+  overlayAlpha: 0.44,
+  walkPolygon: L1_ROOTS_LAYER.walkPolygon,
+  spawnPoints: L1_ROOTS_LAYER.spawnPoints,
+  lightPoints: [
+    { x: 142, y: 118, radius: 48, colorHex: '#9BE0D8', alpha: 0.38 },
+    { x: 498, y: 118, radius: 48, colorHex: '#9BE0D8', alpha: 0.38 },
+    { x: 126, y: 268, radius: 44, colorHex: '#4FAFAE', alpha: 0.34 },
+    { x: 514, y: 268, radius: 44, colorHex: '#4FAFAE', alpha: 0.34 },
+  ],
+  ambientParticles: 'spores',
+  biomeId: 'spore_cavern',
+  biomeCritBonus: 0.08,
+  biomeRoster: {
+    early: ['mole_nitpicker', 'mushroom_goblin'],
+    mid: ['mole_nitpicker', 'mushroom_goblin', 'vine_bat'],
+    late: ['mole_nitpicker', 'mushroom_goblin', 'vine_bat', 'glow_mycelium'],
+    elites: ['root_golem', 'spore_effigy'],
+    bossKind: 'mycelium_matriarch',
+    bossSummonKind: 'vine_bat',
+    treasureKind: 'golden_truffle',
+  },
+  monsterWeights: {
+    mole_nitpicker: 0.26,
+    mushroom_goblin: 0.28,
+    vine_bat: 0.26,
+    glow_mycelium: 0.2,
+  },
+  topicEliteKind: 'root_golem',
+};
+
+/**
+ * V1.3 Biome 3 · 云顶风巢 (Cloudtop Aerie — High-altitude avian / gale / lightning ecology).
+ * Reuses bg/l4_cloud with crisp sky-blue overlayAlpha 0.20.
+ */
+export const CLOUDTOP_AERIE_LAYER: LayerConfig = {
+  id: 'cloudtop_aerie',
+  name: '云顶风巢',
+  bgTextureKey: 'bg/l4_cloud',
+  overlayHex: '#34506A',
+  overlayAlpha: 0.2,
+  walkPolygon: L4_CLOUD_LAYER.walkPolygon,
+  spawnPoints: L4_CLOUD_LAYER.spawnPoints,
+  lightPoints: L4_CLOUD_LAYER.lightPoints,
+  ambientParticles: 'wind_clouds',
+  biomeId: 'cloudtop_aerie',
+  biomeMoveSpeedMult: 1.1,
+  biomeRoster: {
+    early: ['parrot', 'pollen_wisp'],
+    mid: ['parrot', 'pollen_wisp', 'cloud_crow'],
+    late: ['parrot', 'pollen_wisp', 'cloud_crow', 'gale_falcon'],
+    elites: ['sky_griffin', 'storm_owl_guard'],
+    bossKind: 'owl_king',
+    bossSummonKind: 'cloud_crow',
+    treasureKind: 'golden_parrot',
+  },
+  monsterWeights: {
+    parrot: 0.28,
+    pollen_wisp: 0.28,
+    cloud_crow: 0.24,
+    gale_falcon: 0.2,
+  },
+  topicEliteKind: 'sky_griffin',
+  isCloudMist: false,
+};
+
+/**
+ * V1.3 Selectable 3 distinct biome battle maps (zero monster overlap between biomes).
+ */
+export const SELECTABLE_MAPS: readonly SelectableMapSpec[] = [
+  {
+    id: 'thorn_hive',
+    nameZh: '荆棘虫巢',
+    nameEn: 'Thorn Hive',
+    tagZh: '虫群 · 掉金+15%',
+    ecologyDescZh:
+      '硬壳甲虫、毒针飞蜂、织网毒蛛与酸液虫蜂拥突袭，高密针弹与毒潭压迫；怪速 +8%、掉金 +15%，首领「荆棘蜂后」。',
+    thumbPath: '/assets/bg/l2_trunk.png',
+    config: THORN_HIVE_LAYER,
+  },
+  {
+    id: 'spore_cavern',
+    nameZh: '幽菌回声窟',
+    nameEn: 'Spore Cavern',
+    tagZh: '幽菌 · 暴击+8%',
+    ecologyDescZh:
+      '地下荧光盘根洞窟，毒菇环弹、垂藤蝠声波、幽光分裂菌与射线稻草魇交织；英雄暴击 +8%，首领「古菌菌母」。',
+    thumbPath: '/assets/bg/l1_roots.png',
+    config: SPORE_CAVERN_LAYER,
+  },
+  {
+    id: 'cloudtop_aerie',
+    nameZh: '云顶风巢',
+    nameEn: 'Cloudtop Aerie',
+    tagZh: '羽灵 · 移速+10%',
+    ecologyDescZh:
+      '高空云海八角擂台，羽刃连射、乘风絮灵点射、唤雷风雀落雷与苍穹剑雕俯冲齐发；英雄移速 +10%，首领「杠精枭王」。',
+    thumbPath: '/assets/bg/l4_cloud.png',
+    config: CLOUDTOP_AERIE_LAYER,
+  },
+] as const;
+
+export const DEFAULT_MAP_ID = 'thorn_hive';
+
+const LEGACY_MAP_REDIRECT: Readonly<Record<string, LayerConfig>> = {
+  l2_trunk: THORN_HIVE_LAYER,
+  l3_canopy: THORN_HIVE_LAYER,
+  l1_roots: SPORE_CAVERN_LAYER,
+  l4_cloud: CLOUDTOP_AERIE_LAYER,
+  l5_dusk: CLOUDTOP_AERIE_LAYER,
+  l5_night: CLOUDTOP_AERIE_LAYER,
+  l5_aurora: CLOUDTOP_AERIE_LAYER,
+  l0_camp: L0_CAMP_LAYER,
+};
+
+export function getLayerConfigById(mapId?: string | null): LayerConfig {
+  if (mapId) {
+    const found = SELECTABLE_MAPS.find((m) => m.id === mapId);
+    if (found) return found.config;
+    const mapped = LEGACY_MAP_REDIRECT[mapId];
+    if (mapped) return mapped;
+    if (mapId.startsWith('l5_')) return CLOUDTOP_AERIE_LAYER;
+  }
+  return THORN_HIVE_LAYER;
+}
+
 /**
  * Returns the LayerConfig for any 1-indexed World Tree floor.
  * Floors 1-4 map to L1-L4; floors 5+ cycle L4 geometry across dusk/night/aurora skies.

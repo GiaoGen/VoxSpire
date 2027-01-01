@@ -10,18 +10,37 @@ import type {
   GuardianPrepResponse,
   TopicPrepResponse,
 } from '@/ai/schemas';
+import { matchesCounterKeywords } from '@/combat-math/keywordMatch';
+import { pickRandomAdhdSeed } from '@/config/adhdSeeds';
 import { WOW_REWARD_MAP } from '@/config/cards';
 import {
+  BASE_WAVE_DURATION_SEC,
+  computeWaveScaling,
+  getDifficultyPreset,
+  TOPIC_TOTAL_WAVES,
+  WAVES_PER_REST,
+} from '@/config/difficulty';
+import {
+  clampPointToPolygon,
+  DEFAULT_MAP_ID,
+  getLayerConfigById,
   getLayerConfigForFloor,
   L0_CAMP_LAYER,
   L1_ROOTS_LAYER,
   polygonCenter,
 } from '@/config/layers';
-import { computeEndlessScaling } from '@/config/progression';
+import {
+  computeHeroLevelStats,
+  REST_MAX_HP_BONUS,
+} from '@/config/progression';
 import { isBossFloor, TOPIC_ELITES_BY_FLOOR } from '@/config/run';
 import { pickRandomSpark } from '@/config/sparks';
 import { getTopicById } from '@/config/topics';
-import { getStarterWeaponId, getWeaponDef } from '@/config/weapons';
+import {
+  getStarterWeaponId,
+  getWeaponDef,
+  getWeaponRefineDamageMult,
+} from '@/config/weapons';
 import { AssetLoader } from '@/game/core/AssetLoader';
 import { AudioSynth } from '@/game/core/AudioSynth';
 import { BgmPlayer } from '@/game/core/BgmPlayer';
@@ -30,10 +49,14 @@ import { GameEventBus } from '@/game/core/events';
 import { PixelGlyphCache } from '@/game/core/PixelGlyphCache';
 import type {
   CameraMotionMode,
+  ChestLootItem,
+  CombatFeedItem,
+  DifficultyId,
   EngineSnapshot,
   FocusState,
   GameEngineHandle,
   HeroId,
+  HeroStatusSnapshot,
   LayerConfig,
   MonsterBubble,
   PlaytestReport,
@@ -41,22 +64,32 @@ import type {
   RunResultPayload,
   RunStartOptions,
   UltimateCard,
+  WaveIntermissionSnapshot,
+  WaveRebuttalSnapshot,
+  WaveRestSubStage,
   WeaponId,
   WeaponTier,
   WowType,
 } from '@/game/core/types';
 import type { Monster } from '@/game/entities/Monster';
 import { Player } from '@/game/entities/Player';
+import { TreasureChest } from '@/game/entities/TreasureChest';
 import { LayerStage } from '@/game/map/LayerStage';
+import {
+  AdhdSystem,
+  type AdhdJudgeResultEvent,
+} from '@/game/systems/AdhdSystem';
 import { AiQueueSystem } from '@/game/systems/AiQueueSystem';
 import { AutoMoveSystem } from '@/game/systems/AutoMoveSystem';
 import { BubbleLayer } from '@/game/systems/BubbleLayer';
 import { CameraSystem } from '@/game/systems/CameraSystem';
+import { rollChestLoot } from '@/game/systems/ChestLootSystem';
 import {
   clampWeaponLevel,
   CombatSystem,
   weaponTierFromLevel,
 } from '@/game/systems/CombatSystem';
+import { EquipmentSystem } from '@/game/systems/EquipmentSystem';
 import { FxSystem } from '@/game/systems/FxSystem';
 import { LightingSystem } from '@/game/systems/LightingSystem';
 import { RunDirector } from '@/game/systems/RunDirector';
@@ -154,6 +187,57 @@ function formatSttNotice(err: VoiceError): string {
   }
 }
 
+/**
+ * Guards against an upstream PixiJS v8.24 bug in `getMaxFragmentPrecision()`:
+ * even when running `CanvasRenderer`, `DefaultBatcher` constructs a `GlProgram`
+ * that calls `gl.getShaderPrecisionFormat(FRAGMENT_SHADER, HIGH_FLOAT).precision`
+ * without null-checking the return value (which can be `null` on macOS Safari /
+ * Hackintosh WebGL drivers, silently crashing the PixiJS ticker into a black screen).
+ */
+function patchSafariWebGLPrecisionGuard(): void {
+  if (typeof globalThis === 'undefined') return;
+  const g = globalThis as unknown as {
+    WebGLRenderingContext?: { prototype?: Record<string, unknown> };
+    WebGL2RenderingContext?: { prototype?: Record<string, unknown> };
+  };
+  const ctors = [g.WebGLRenderingContext, g.WebGL2RenderingContext];
+  for (const ctor of ctors) {
+    const proto = ctor?.prototype;
+    if (!proto) continue;
+    const orig = proto.getShaderPrecisionFormat as
+      | ((
+          shaderType: number,
+          precisionType: number
+        ) => WebGLShaderPrecisionFormat | null)
+      | undefined;
+    if (
+      typeof orig !== 'function' ||
+      (orig as { __voxPatched?: boolean }).__voxPatched
+    ) {
+      continue;
+    }
+    const wrapped = function (
+      this: WebGLRenderingContext,
+      shaderType: number,
+      precisionType: number
+    ): WebGLShaderPrecisionFormat {
+      try {
+        const res = orig.call(this, shaderType, precisionType);
+        if (res) return res;
+      } catch {
+        // Fallback safely when WebGL driver throws on precision probe
+      }
+      return {
+        rangeMin: 0,
+        rangeMax: 0,
+        precision: 0,
+      } as WebGLShaderPrecisionFormat;
+    };
+    (wrapped as { __voxPatched?: boolean }).__voxPatched = true;
+    proto.getShaderPrecisionFormat = wrapped;
+  }
+}
+
 export class GameEngine implements GameEngineHandle {
   private readonly container: HTMLElement;
   private readonly onSnapshot: (snapshot: EngineSnapshot) => void;
@@ -177,13 +261,15 @@ export class GameEngine implements GameEngineHandle {
   private fx: FxSystem | null = null;
   private combat: CombatSystem | null = null;
 
-  // V1.1 core systems
+  // V1.1 / V1.3 core systems
   private readonly runDirector = new RunDirector();
   private readonly scoreSystem = new ScoreSystem();
   private readonly shopSystem = new ShopSystem();
+  private readonly equipmentSystem = new EquipmentSystem();
   private readonly camera = new CameraSystem();
   private readonly upgradeSystem = new UpgradeSystem();
   private readonly tutorial = new TutorialDirector();
+  private readonly adhdSystem = new AdhdSystem();
   private heroLevel = 1;
   private weaponId: WeaponId;
   private weaponRefine = 0;
@@ -193,6 +279,47 @@ export class GameEngine implements GameEngineHandle {
   private recentPlayerUtterances: string[] = [];
   private runSeq = 0;
   private wowHighlightUid = 0;
+
+  // V1.2 Wave-Based Debate, Difficulty, Fixed Map, Auto-Chest & Right-Side Feed
+  private difficulty: DifficultyId = 'standard';
+  private mapId: string = DEFAULT_MAP_ID;
+  private waveMonstersTotal = 8;
+  private waveMonstersSpawned = 0;
+  private waveMonstersKilled = 0;
+  private waveElitesRemainingToSpawn = 0;
+  private waveCombatElapsedSec = 0;
+  private waveDurationSec: number = BASE_WAVE_DURATION_SEC;
+  private waveCleanupActive = false;
+  private waveCleanupTimer = 0;
+  private killsSinceMidLevelUp = 0;
+  private validUtterancesSinceCard = 0;
+  private currentWaveUtterances: string[] = [];
+  private activeChest: TreasureChest | null = null;
+  private chestApproachTimer = 0;
+  private chestCelebrateTimer = 0;
+  private intermissionSubStage: WaveRestSubStage = 'CHEST_APPROACH';
+  private intermissionCompletedWave = 0;
+  private intermissionNextWave = 2;
+  private statusPreviewTimer = 0;
+  private lastRestHealedHp = 0;
+  private lastRestMaxHpGained = 0;
+  private restLoot: ChestLootItem[] = [];
+  private restHeroStatus: HeroStatusSnapshot | null = null;
+  private pendingWaveRebuttal: WaveRebuttalSnapshot | null = null;
+  private rebuttalLoading = false;
+  private activeWaveRebuttal: WaveRebuttalSnapshot | null = null;
+  private activeWaveRebuttalBroken = false;
+  private readonly combatFeed: CombatFeedItem[] = [];
+  private combatFeedUid = 0;
+
+  // V1.3 Blacksmith & wave pacing timers
+  private waveTreasureSpawned = false;
+  private waveFrenzyAnnounced = false;
+  private autoCastPollTimer = 0;
+  private blacksmithElapsedSec = 0;
+  private blacksmithExtendedOnce = false;
+  private blacksmithBonusTimeSec = 0;
+  private blacksmithAllSoldTimer = -1;
 
   // Stage 5/6 lifecycle callbacks & tutorial climb state
   private readonly initialAutoCastCards: boolean;
@@ -312,7 +439,7 @@ export class GameEngine implements GameEngineHandle {
     if (initialOpts?.cameraMotion) {
       this.camera.setMotionMode(initialOpts.cameraMotion);
     }
-    this.initialAutoCastCards = Boolean(initialOpts?.autoCastCards);
+    this.initialAutoCastCards = initialOpts?.autoCastCards ?? true;
     this.initialIsTutorial = Boolean(initialOpts?.isTutorial);
     this.initialRunOpts = initialOpts?.initialRunOpts;
     this.onRunFinished = initialOpts?.onRunFinished;
@@ -323,6 +450,7 @@ export class GameEngine implements GameEngineHandle {
     if (this.initialized || this.destroyed) return;
     this.initialized = true;
 
+    patchSafariWebGLPrecisionGuard();
     TextureStyle.defaultOptions.scaleMode = 'nearest';
 
     const app = new Application();
@@ -453,6 +581,7 @@ export class GameEngine implements GameEngineHandle {
 
     const combat = new CombatSystem({
       assets,
+      glyphs: this.glyphs,
       entityLayer: stage.entityLayer,
       fxLayer: stage.fxLayer,
       player,
@@ -473,6 +602,13 @@ export class GameEngine implements GameEngineHandle {
         },
         onRequestShake: (power, durationSec) => {
           this.camera.addShake(power, durationSec);
+        },
+        onGraze: () => {
+          const mods = this.upgradeSystem.getModifiers();
+          this.inspirationSec = Math.min(
+            mods.maxInspirationSec,
+            this.inspirationSec + 0.25
+          );
         },
         onHeroDied: () => {
           if (this.tutorial.isActive()) {
@@ -520,13 +656,11 @@ export class GameEngine implements GameEngineHandle {
           this.pushSnapshotNow();
         },
         getStageScoreMult: () => {
-          if (this.runDirector.mode === 'free') {
-            return computeEndlessScaling(
-              this.scoreSystem.getTotalScore(),
-              this.runDirector.wave
-            ).scoreMult;
-          }
-          return 1 + 0.15 * Math.max(0, this.runDirector.floor - 1);
+          return computeWaveScaling(
+            this.runDirector.wave,
+            this.difficulty,
+            this.runDirector.mode
+          ).scoreMult;
         },
         onMonsterKilled: (monster, scoreGained) => {
           if (this.tutorial.isActive()) {
@@ -542,6 +676,45 @@ export class GameEngine implements GameEngineHandle {
             return;
           }
           void scoreGained;
+          if (!monster.config.isBoss) {
+            this.waveMonstersKilled += 1;
+            this.killsSinceMidLevelUp += 1;
+            // V1.3: Mid-combat offense-only battle spirit upgrade every 22 kills (no MaxHP bloat, no free heal!)
+            if (
+              this.killsSinceMidLevelUp >= 22 &&
+              this.player &&
+              !this.player.dead
+            ) {
+              this.killsSinceMidLevelUp = 0;
+              this.heroLevel += 1;
+              this.player.applyHeroLevel(this.heroLevel, {
+                grantHpGain: false,
+              });
+              this.audio?.playLevelUp();
+              this.fx?.spawnSparks(
+                this.player.x,
+                this.player.y - 14,
+                ['#FFD166', '#FFF8E7', '#B5CF6A'],
+                14,
+                1.1
+              );
+              this.pushCombatFeed({
+                kind: 'system',
+                title: `⬆ 战意升级 Lv.${this.heroLevel}`,
+                body: '攻击 +10% · 攻速 +3% · 暴击 +1.5%',
+                accentHex: '#FFD166',
+              });
+            }
+            // Mid-combat direct skill card drop on Elite kill (45% chance when hand < 3)
+            if (
+              monster.config.isElite &&
+              this.wowSystem &&
+              this.wowSystem.cards.length < 3 &&
+              Math.random() < 0.45
+            ) {
+              this.grantMidCombatSkillCard('精英掉落');
+            }
+          }
           this.runDirector.recordMonsterKill(Boolean(monster.isTopicElite));
         },
         onWordBulletHit: () => {
@@ -694,11 +867,654 @@ export class GameEngine implements GameEngineHandle {
   private findActiveBoss(): Monster | null {
     for (let i = 0; i < this.monsters.length; i++) {
       const m = this.monsters[i];
-      if (m.isAlive() && m.kind === 'owl_king') {
+      if (m.isAlive() && m.config.isBoss) {
         return m;
       }
     }
     return null;
+  }
+
+  private isLowHpDesperation(): boolean {
+    if (!this.player || this.player.dead || this.player.maxHp <= 0) {
+      return false;
+    }
+    return this.player.hp > 0 && this.player.hp / this.player.maxHp < 0.3;
+  }
+
+  private updateEffectivePlayerMoveSpeed(): void {
+    const diffPreset = getDifficultyPreset(this.difficulty);
+    const biomeMove = this.currentLayerConfig.biomeMoveSpeedMult ?? 1.0;
+    const gearMove = 1 + this.equipmentSystem.getBonuses().moveSpeedPct;
+    const slowMult = this.player?.getMoveSpeedSlowMult() ?? 1.0;
+    this.autoMove?.setSpeedMult(
+      diffPreset.playerSpeedMult * biomeMove * gearMove * slowMult
+    );
+  }
+
+  private syncEquipmentBonuses(): void {
+    const bonuses = this.equipmentSystem.getBonuses();
+    this.player?.setEquipmentMaxHpBonus(bonuses.maxHpBonus);
+    this.combat?.setEquipmentBonuses(bonuses);
+    this.scoreSystem.setFeverExtendSec(bonuses.feverExtendSec);
+    this.updateEffectivePlayerMoveSpeed();
+  }
+
+  private pushCombatFeed(
+    entry: Omit<CombatFeedItem, 'id' | 'timestampSec' | 'expiresAtMs'>,
+    ttlMs = 3800
+  ): void {
+    const now = Date.now();
+    // Prune already-expired entries first
+    for (let i = this.combatFeed.length - 1; i >= 0; i--) {
+      if (this.combatFeed[i].expiresAtMs <= now) {
+        this.combatFeed.splice(i, 1);
+      }
+    }
+    this.combatFeed.unshift({
+      ...entry,
+      id: `feed_${++this.combatFeedUid}`,
+      timestampSec: Number(this.elapsedSec.toFixed(1)),
+      expiresAtMs: now + ttlMs,
+    });
+    if (this.combatFeed.length > 5) {
+      this.combatFeed.length = 5;
+    }
+  }
+
+  private grantMidCombatSkillCard(sourceLabel: string): void {
+    if (!this.wowSystem || this.wowSystem.cards.length >= 3 || !this.player) {
+      return;
+    }
+    const kinds = ['meteor', 'storm', 'frost'] as const;
+    const pickedKind = kinds[Math.floor(Math.random() * kinds.length)];
+    const card = this.wowSystem.addPurchasedCard(
+      pickedKind,
+      this.locale,
+      this.elapsedSec
+    );
+    if (!card) return;
+
+    this.audio?.playBuffChime();
+    this.lighting?.triggerGoldFlash(0.35);
+    this.fx?.spawnSparks(
+      this.player.x,
+      this.player.y - 16,
+      ['#FFD166', '#A9D8EC', '#FFF8E7'],
+      14,
+      1.2
+    );
+    this.pushCombatFeed(
+      {
+        kind: 'card',
+        title: `🃏 ${sourceLabel}获得技能卡`,
+        body: card.name,
+        badge: card.badge,
+        accentHex: '#FFD166',
+        card,
+      },
+      4200
+    );
+  }
+
+  private clearActiveChest(): void {
+    if (this.activeChest) {
+      this.activeChest.destroy();
+      this.activeChest = null;
+    }
+  }
+
+  private pickRandomChestPoint(): { x: number; y: number } {
+    const poly = this.currentLayerConfig.walkPolygon;
+    const center = polygonCenter(poly);
+    const px = this.player?.x ?? center.x;
+    const py = this.player?.y ?? center.y;
+
+    let best = { x: center.x, y: Math.min(252, center.y) };
+    let bestDist = -1;
+
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 52 + Math.random() * 82;
+      const raw = {
+        x: center.x + Math.cos(angle) * radius,
+        y: Math.min(252, center.y + Math.sin(angle) * radius * 0.62),
+      };
+      const clamped = clampPointToPolygon(raw, poly, 16);
+      const dist = Math.hypot(clamped.x - px, clamped.y - py);
+      if (dist >= 58 && dist <= 135) {
+        return clamped;
+      }
+      if (dist > bestDist) {
+        bestDist = dist;
+        best = clamped;
+      }
+    }
+
+    return best;
+  }
+
+  private buildHeroStatusSnapshot(
+    healedHp: number,
+    maxHpGained = 0
+  ): HeroStatusSnapshot | null {
+    if (!this.player) return null;
+    const diff = getDifficultyPreset(this.difficulty);
+    const mods = this.upgradeSystem.getModifiers();
+    const bonuses = this.equipmentSystem.getBonuses();
+    const lvStats = computeHeroLevelStats(
+      this.heroLevel,
+      this.player.config.baseAtk,
+      this.player.config.maxHp
+    );
+    const wDef = getWeaponDef(this.weaponId);
+    const refineMult = getWeaponRefineDamageMult(this.weaponRefine);
+    const effectiveAtk = Math.max(
+      1,
+      Math.round(
+        lvStats.effectiveBaseAtk *
+          wDef.damageMult *
+          refineMult *
+          (1 + bonuses.atkPct)
+      )
+    );
+    const cadenceMult = Number(
+      (
+        lvStats.attackCadenceMult *
+        diff.playerFireRateMult *
+        (1 + bonuses.fireRatePct)
+      ).toFixed(2)
+    );
+    const critChancePct = Math.min(
+      95,
+      Math.round(
+        (0.1 +
+          lvStats.critChanceBonus +
+          bonuses.critChance +
+          (this.currentLayerConfig.biomeCritBonus ?? 0)) *
+          100
+      )
+    );
+    const speechShieldPct = Math.min(
+      75,
+      Math.round(
+        (Math.max(diff.baseSpeechShieldReduction, mods.speechShieldReduction) +
+          bonuses.speechShieldBonus) *
+          100
+      )
+    );
+    const armorPct = Math.round(bonuses.damageReduction * 100);
+    const moveSpeedPct = Math.round(
+      (bonuses.moveSpeedPct +
+        ((this.currentLayerConfig.biomeMoveSpeedMult ?? 1) - 1)) *
+        100
+    );
+    const ownedUpgrades = this.upgradeSystem.getOwnedSnapshot();
+    const upgradeStacks = Object.values(ownedUpgrades).reduce(
+      (sum, n) => sum + (n ?? 0),
+      0
+    );
+    const cardCount = this.wowSystem?.cards.length ?? 0;
+    const powerRating = Math.round(
+      effectiveAtk * 12 * cadenceMult +
+        this.player.maxHp * 1.4 +
+        bonuses.armor * 6 +
+        upgradeStacks * 48 +
+        cardCount * 65 +
+        this.weaponRefine * 35
+    );
+
+    return {
+      heroId: this.heroId,
+      heroLevel: this.heroLevel,
+      hp: this.player.hp,
+      maxHp: this.player.maxHp,
+      healedHp,
+      maxHpGained,
+      effectiveAtk,
+      cadenceMult,
+      critChancePct,
+      speechShieldPct,
+      armorPct,
+      moveSpeedPct,
+      weaponId: this.weaponId,
+      weaponRefine: this.weaponRefine,
+      ownedUpgrades,
+      equippedGear: this.equipmentSystem.getEquipped(),
+      powerRating,
+    };
+  }
+
+  private beginWaveCombat(wave: number, opts?: { continuous?: boolean }): void {
+    if (!this.spawner) return;
+    if (!opts?.continuous) {
+      this.clearActiveChest();
+      this.camera.setChestFocus(false);
+      this.restLoot = [];
+      this.restHeroStatus = null;
+      this.currentWaveUtterances = [];
+      this.activeWaveRebuttalBroken = false;
+    }
+    this.waveCombatElapsedSec = 0;
+    this.waveCleanupActive = false;
+    this.waveCleanupTimer = 0;
+    this.waveMonstersKilled = 0;
+    this.waveMonstersSpawned = 0;
+    this.waveTreasureSpawned = false;
+    this.waveFrenzyAnnounced = false;
+
+    // V1.3 Wave-start immunity shield from wave_shield equipment affix
+    if (this.equipmentSystem.getBonuses().waveStartShield > 0) {
+      this.player?.grantWaveShield(1);
+    }
+
+    const scaling = computeWaveScaling(
+      wave,
+      this.difficulty,
+      this.runDirector.mode
+    );
+    this.waveDurationSec = scaling.waveDurationSec;
+    this.waveMonstersTotal = scaling.totalMonstersInWave;
+    this.waveElitesRemainingToSpawn = scaling.elitesInWave;
+
+    // Promote pending Topic wave rebuttal to active combat focus
+    if (!opts?.continuous && this.runDirector.mode === 'topic' && this.pendingWaveRebuttal) {
+      this.activeWaveRebuttal = this.pendingWaveRebuttal;
+      this.pendingWaveRebuttal = null;
+      this.pushCombatFeed(
+        {
+          kind: 'rebuttal',
+          title: `⚔ 本轮反驳焦点`,
+          body: `「${this.activeWaveRebuttal.rebuttalText}」`,
+          keywords: this.activeWaveRebuttal.counterKeywords,
+          accentHex: '#F08A6E',
+        },
+        4500
+      );
+    }
+
+    if (scaling.isBossWave) {
+      this.bgm?.setBossIntensity(true);
+      if (this.runDirector.mode === 'free') {
+        this.prefetchGuardianQuestion();
+      }
+      this.spawnFloorBoss();
+      this.pushCombatFeed(
+        {
+          kind: 'system',
+          title:
+            this.runDirector.mode === 'topic'
+              ? `👑 终极决战 · 第 ${wave}/${TOPIC_TOTAL_WAVES} 波`
+              : `👑 第 ${wave} 波 · Boss 降临！`,
+          body: '持续发言击碎 Boss 护盾！',
+          accentHex: '#D9584E',
+        },
+        4200
+      );
+    } else {
+      this.bgm?.setBossIntensity(false);
+      const spawned = this.spawner.spawnWaveOpeningPack(
+        this.monsters,
+        (m) => this.onMonsterSpawned(m),
+        {
+          wave,
+          difficulty: this.difficulty,
+          mode: this.runDirector.mode,
+          heroPos: this.player
+            ? { x: this.player.x, y: this.player.y }
+            : undefined,
+        }
+      );
+      this.waveMonstersSpawned = spawned;
+      this.pushCombatFeed(
+        {
+          kind: 'system',
+          title: opts?.continuous
+            ? `🔥 Wave ${wave} · 怪潮加速！`
+            : this.runDirector.mode === 'topic'
+              ? `⚔ 第 ${wave}/${TOPIC_TOTAL_WAVES} 波开战`
+              : `⚡ ADHD · Wave ${wave} 开战`,
+          body: scaling.triggersRestAfterWave
+            ? '撑过本波即可休整开宝箱！'
+            : this.runDirector.mode === 'free' && this.adhdSystem.isActive()
+              ? `从「${this.adhdSystem.getSnapshot()?.currentNode ?? this.adhdSystem.getSeedWord()}」继续有逻辑地往远处跳！`
+              : '怪兽将源源不断涌来，保持语流割草！',
+          accentHex: '#B5CF6A',
+        },
+        3600
+      );
+    }
+
+    this.activeVoice?.setMode('active');
+    this.pushSnapshotNow();
+  }
+
+  private fetchNextWaveRebuttal(
+    completedWave: number,
+    nextWave: number
+  ): void {
+    const topicDef = getTopicById(this.runDirector.topicId);
+    const utterances = this.currentWaveUtterances.slice(-10);
+    const fallbackQuote =
+      utterances.length > 0
+        ? utterances[utterances.length - 1].slice(0, 26)
+        : undefined;
+    const prep =
+      this.topicPrep ??
+      getFallbackTopicPrep(this.runDirector.topicId, this.locale);
+    const argIdx = Math.min(
+      Math.max(0, nextWave - 2),
+      Math.max(0, prep.arguments.length - 1)
+    );
+    const fallbackArg = prep.arguments[argIdx];
+    const isBossWave = nextWave >= TOPIC_TOTAL_WAVES;
+
+    const fallbackRebuttal: WaveRebuttalSnapshot = {
+      wave: nextWave,
+      isBossWave,
+      speakerName: isBossWave
+        ? '👑 杠精枭王 · 终极质询'
+        : `⚔ 反方第 ${nextWave} 波反驳`,
+      rebuttalText:
+        fallbackArg?.text ??
+        (topicDef
+          ? `你刚才围绕「${topicDef.titleZh}」说的理由太理想化了，现实里真的行得通吗？`
+          : '你刚才的观点只看到了一面，如果换个立场看，根本站不住脚！'),
+      counterKeywords: fallbackArg?.counterKeywords ?? ['现实', '本质', '例子'],
+      playerQuoteRef: fallbackQuote,
+      source: 'fallback',
+    };
+
+    this.pendingWaveRebuttal = null;
+    this.rebuttalLoading = true;
+    if (typeof fetch !== 'function') {
+      this.pendingWaveRebuttal = fallbackRebuttal;
+      this.rebuttalLoading = false;
+      return;
+    }
+
+    const seq = this.runSeq;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4000);
+
+    void (async () => {
+      try {
+        const resp = await fetch('/api/wave-rebuttal', {
+          method: 'POST',
+          headers: this.buildAiHeaders(),
+          body: JSON.stringify({
+            topicId: this.runDirector.topicId,
+            topicTitle: this.runDirector.topicTitle,
+            wave: completedWave,
+            nextWave,
+            totalWaves: TOPIC_TOTAL_WAVES,
+            language: this.locale,
+            recentUtterances: utterances,
+          }),
+          signal: controller.signal,
+        });
+        if (!resp.ok) throw new Error('wave-rebuttal http error');
+        const json = (await resp.json()) as {
+          ok?: boolean;
+          source?: 'llm' | 'fallback';
+          data?: {
+            speakerName?: string;
+            rebuttalText?: string;
+            counterKeywords?: string[];
+            playerQuoteRef?: string;
+          };
+        };
+        if (this.destroyed || seq !== this.runSeq) return;
+        if (json?.ok && json.data?.rebuttalText) {
+          this.pendingWaveRebuttal = {
+            wave: nextWave,
+            isBossWave,
+            speakerName: json.data.speakerName || fallbackRebuttal.speakerName,
+            rebuttalText: json.data.rebuttalText,
+            counterKeywords:
+              json.data.counterKeywords && json.data.counterKeywords.length > 0
+                ? json.data.counterKeywords
+                : fallbackRebuttal.counterKeywords,
+            playerQuoteRef:
+              json.data.playerQuoteRef ?? fallbackRebuttal.playerQuoteRef,
+            source: json.source ?? 'fallback',
+          };
+        } else {
+          this.pendingWaveRebuttal = fallbackRebuttal;
+        }
+      } catch {
+        if (!this.destroyed && seq === this.runSeq) {
+          this.pendingWaveRebuttal = fallbackRebuttal;
+        }
+      } finally {
+        clearTimeout(timeoutId);
+        if (!this.destroyed && seq === this.runSeq) {
+          this.rebuttalLoading = false;
+          this.pushSnapshotNow();
+        }
+      }
+    })();
+  }
+
+  private onEnterWaveRest(completedWave: number, nextWave: number): void {
+    if (
+      this.focusState === 'FOCUS_PAUSED' ||
+      this.focusState === 'FOCUS_CHARGING'
+    ) {
+      this.releaseSpaceFocus();
+    }
+    this.bossReadSlowTimer = 0;
+    this.focusState = 'NORMAL';
+    this.lighting?.setBossShieldPressure(false);
+
+    // Clear stray monsters and enemy projectiles so rest feels genuinely calm
+    for (const m of this.monsters) {
+      m.destroy();
+    }
+    this.monsters.length = 0;
+    this.combat?.clearEnemyProjectiles();
+    this.bubbleLayer?.clear();
+    this.fx?.renderBossDiveLane(null);
+
+    // V1.3: Only on Wave Rest entry -> "树心滋养 +15 MaxHP + 休整回血"
+    const diff = getDifficultyPreset(this.difficulty);
+    this.heroLevel += 1;
+    let healedHp = 0;
+    let maxHpGained = 0;
+    if (this.player) {
+      this.player.applyHeroLevel(this.heroLevel, { grantHpGain: false });
+      maxHpGained = this.player.addRestMaxHp(REST_MAX_HP_BONUS);
+      const healAmt = Math.max(
+        1,
+        Math.round(this.player.maxHp * diff.restHealRatio)
+      );
+      healedHp = this.player.heal(healAmt);
+      if (healedHp > 0) {
+        this.fx?.spawnHealNumber(this.player.x, this.player.y, healedHp);
+      }
+    }
+    this.lastRestHealedHp = healedHp;
+    this.lastRestMaxHpGained = maxHpGained;
+
+    // Spawn golden random Treasure Chest on the map
+    this.clearActiveChest();
+    const chestPos = this.pickRandomChestPoint();
+    const chest = new TreasureChest(chestPos.x, chestPos.y);
+    this.activeChest = chest;
+    this.stage?.entityLayer.addChild(chest.container);
+
+    this.intermissionCompletedWave = completedWave;
+    this.intermissionNextWave = nextWave;
+    this.intermissionSubStage = 'CHEST_APPROACH';
+    this.chestApproachTimer = 0;
+    this.statusPreviewTimer = 0;
+    this.blacksmithElapsedSec = 0;
+    this.blacksmithExtendedOnce = false;
+    this.blacksmithBonusTimeSec = 0;
+    this.blacksmithAllSoldTimer = -1;
+    this.restLoot = [];
+    this.restHeroStatus = null;
+
+    this.audio?.playStageClearFanfare();
+    this.audio?.playLevelUp();
+    this.lighting?.triggerGoldFlash(0.45);
+
+    this.pushCombatFeed({
+      kind: 'system',
+      title: `✦ 第 ${completedWave} 波清空 · 树心滋养 +${maxHpGained} 上限`,
+      body: `休整 ${diff.restDurationSec}s${healedHp > 0 ? `，恢复 ${healedHp} HP` : ''}，开启宝箱后将进入铁匠铺！`,
+      accentHex: '#FFD166',
+    });
+
+    if (this.runDirector.mode === 'topic') {
+      this.fetchNextWaveRebuttal(completedWave, nextWave);
+    } else {
+      this.pendingWaveRebuttal = null;
+      this.rebuttalLoading = false;
+    }
+
+    this.pushSnapshotNow();
+  }
+
+  private startChestCelebration(): void {
+    if (!this.player) return;
+
+    const rolled = rollChestLoot({
+      heroId: this.heroId,
+      currentWeaponId: this.weaponId,
+      weaponRefine: this.weaponRefine,
+      ownedUpgrades: this.upgradeSystem.getOwnedSnapshot(),
+      currentCardCount: this.wowSystem?.cards.length ?? 0,
+      difficulty: this.difficulty,
+      wave: this.runDirector.wave,
+    });
+    this.restLoot = rolled;
+    this.activeChest?.open(rolled.length);
+
+    for (const item of rolled) {
+      if (item.kind === 'weapon' && item.weaponId) {
+        this.weaponId = item.weaponId;
+        this.weaponRefine = 0;
+        this.player.setWeaponId(item.weaponId, 0);
+      } else if (item.kind === 'weapon_refine') {
+        this.weaponRefine += 1;
+        this.player.setWeaponId(this.weaponId, this.weaponRefine);
+      } else if (item.kind === 'upgrade' && item.upgradeId) {
+        const prevMaxInsp = this.upgradeSystem.getModifiers().maxInspirationSec;
+        this.upgradeSystem.grantUpgrade(item.upgradeId);
+        const nextMaxInsp = this.upgradeSystem.getModifiers().maxInspirationSec;
+        if (nextMaxInsp > prevMaxInsp) {
+          this.inspirationSec = Math.min(
+            nextMaxInsp,
+            this.inspirationSec + (nextMaxInsp - prevMaxInsp)
+          );
+        }
+      } else if (item.kind === 'card' && item.cardKind && this.wowSystem) {
+        this.wowSystem.addPurchasedCard(
+          item.cardKind,
+          this.locale,
+          this.elapsedSec
+        );
+      }
+    }
+
+    this.restHeroStatus = this.buildHeroStatusSnapshot(
+      this.lastRestHealedHp,
+      this.lastRestMaxHpGained
+    );
+    this.intermissionSubStage = 'CHEST_CELEBRATE';
+    this.chestCelebrateTimer = 1.55;
+
+    // Cinematic camera zoom-in on hero + chest + celebratory hero pose & golden burst!
+    const focusX = this.activeChest
+      ? (this.player.x + this.activeChest.x) * 0.5
+      : this.player.x;
+    const focusY = this.activeChest
+      ? (this.player.y + this.activeChest.y) * 0.5 - 12
+      : this.player.y - 14;
+    this.camera.setChestFocus(true, focusX, focusY, 1.48);
+    this.player.triggerUltimateCast();
+
+    this.audio?.playZoomWhoosh(true);
+    this.audio?.playLevelUp();
+    this.audio?.playShopBuy();
+    this.lighting?.triggerGoldFlash(0.55);
+    this.fx?.spawnSparks(
+      this.activeChest?.x ?? this.player.x,
+      (this.activeChest?.y ?? this.player.y) - 14,
+      ['#FFD166', '#FFF8E7', '#B5CF6A', '#A9D8EC', '#F7B3BE'],
+      30,
+      1.55
+    );
+
+    this.pushSnapshotNow();
+  }
+
+  private enterStatusPreviewAfterCelebrate(): void {
+    this.intermissionSubStage = 'STATUS_PREVIEW';
+    this.statusPreviewTimer = 4.5;
+    this.pushSnapshotNow();
+  }
+
+  private enterBlacksmithShop(): void {
+    this.camera.setChestFocus(false);
+    this.equipmentSystem.openBlacksmith({
+      completedWave: Math.max(1, this.intermissionCompletedWave),
+      difficulty: this.difficulty,
+      biomeId: this.currentLayerConfig.biomeId,
+      runCoins: this.combat?.collectedCoins ?? 0,
+    });
+    this.intermissionSubStage = 'BLACKSMITH_SHOP';
+    this.blacksmithElapsedSec = 0;
+    this.blacksmithExtendedOnce = false;
+    this.blacksmithBonusTimeSec = 0;
+    this.blacksmithAllSoldTimer = -1;
+    this.audio?.playShopOpen();
+    this.activeVoice?.setMode('picking');
+    this.pushSnapshotNow();
+  }
+
+  private finishBlacksmithAndStartWave(allowAutoBuy: boolean): void {
+    if (allowAutoBuy && this.combat && this.equipmentSystem.isShopOpen()) {
+      const autoRes = this.equipmentSystem.autoBuyBestOffer(
+        this.combat.collectedCoins
+      );
+      if (autoRes.ok && autoRes.item) {
+        if (autoRes.netCost > 0) {
+          this.combat.spendCoins(autoRes.netCost);
+        }
+        this.syncEquipmentBonuses();
+        this.audio?.playShopBuy();
+        if (this.player) {
+          this.fx?.spawnSparks(
+            this.player.x,
+            this.player.y - 16,
+            ['#FFD166', '#FFF8E7', '#9BE0D8'],
+            18,
+            1.25
+          );
+        }
+        this.pushCombatFeed(
+          {
+            kind: 'loot',
+            title: '⚒ 铁匠自动锻装',
+            body: `自动穿戴「${autoRes.item.nameZh}」(${autoRes.netCost}G)`,
+            badge: '自动买装',
+            accentHex: '#FFD166',
+          },
+          4200
+        );
+      }
+    }
+    this.equipmentSystem.closeBlacksmith();
+    this.blacksmithBonusTimeSec = 0;
+    this.blacksmithAllSoldTimer = -1;
+    this.activeVoice?.setMode('active');
+    const res = this.runDirector.finishWaveRest();
+    if (res.phaseChanged && res.startNextWave) {
+      this.beginWaveCombat(this.runDirector.wave);
+    } else {
+      this.pushSnapshotNow();
+    }
   }
 
   private onEnterStageClearVisuals(): void {
@@ -802,23 +1618,23 @@ export class GameEngine implements GameEngineHandle {
   }
 
   private handleBossShieldDeployed(
-    _boss: Monster,
+    boss: Monster,
     _phase: number,
-    _question: { line: string; counterKeywords: string[] }
+    question: { line: string; counterKeywords: string[] }
   ): void {
-    void _boss;
     void _phase;
-    void _question;
     this.audio?.playOwlHoot();
     this.lighting?.setBossShieldPressure(true);
-    // PASSIVE_READ_SLOW (2.0s @ 0.25x) so player can read the boss's question cleanly!
-    if (
-      this.focusState === 'NORMAL' ||
-      this.focusState === 'PASSIVE_READ_SLOW'
-    ) {
-      this.bossReadSlowTimer = ENGINE_CONSTANTS.BOSS_READ_SLOW_SEC;
-      this.focusState = 'PASSIVE_READ_SLOW';
-    }
+    this.pushCombatFeed(
+      {
+        kind: 'rebuttal',
+        title: `👑 ${boss.isGuardian ? `${boss.config.name}·幻影` : boss.config.name} 展盾质询`,
+        body: `「${question.line}」`,
+        keywords: question.counterKeywords.slice(0, 3),
+        accentHex: '#F08A6E',
+      },
+      4200
+    );
     this.pushSnapshotNow();
   }
 
@@ -851,6 +1667,12 @@ export class GameEngine implements GameEngineHandle {
       return;
     } else if (phase === 'TIME_UP') {
       this.onEnterTimeUp();
+    } else if (phase === 'WAVE_REST') {
+      this.onEnterWaveRest(
+        this.runDirector.wave,
+        this.runDirector.wave + 1
+      );
+      return;
     } else if (phase === 'SHOP_OPEN') {
       this.audio?.playStageClearFanfare();
       this.lighting?.triggerGoldFlash(0.65);
@@ -883,6 +1705,7 @@ export class GameEngine implements GameEngineHandle {
       m.destroy();
     }
     this.monsters.length = 0;
+    this.clearActiveChest();
 
     if (this.combat) {
       for (const b of this.combat.voiceBolts) b.destroy();
@@ -1195,29 +2018,10 @@ export class GameEngine implements GameEngineHandle {
 
   private onMonsterSpawned(monster: Monster): void {
     this.stage?.entityLayer.addChild(monster.container);
-
-    // Keep L0 tutorial visually focused on scripted bubbles only
+    // V1.2: Never attach interrupting overhead bubbles to monsters during live waves.
+    // Tutorial Step 5 still receives its scripted rebuttal bubble explicitly via spawnMonster({ initialBubble }).
     if (this.tutorial.isActive()) {
       return;
-    }
-
-    // 30% chance on newly spawned parrot to attach a fun non-stubborn repeat bubble
-    if (
-      monster.kind === 'parrot' &&
-      !monster.bubble &&
-      this.lastSubtitle.trim().length > 0
-    ) {
-      this.combat?.maybeAttachParrotRepeat(
-        monster,
-        this.lastSubtitle,
-        this.monsters
-      );
-    }
-
-    // Regular scarecrows without an explicit bubble get a strawman bubble
-    if (monster.kind === 'scarecrow' && !monster.bubble && this.combat) {
-      const strawman = buildFallbackStrawman(this.locale, this.lastSubtitle);
-      this.combat.applyAiStrawman(strawman, this.monsters);
     }
   }
 
@@ -1251,7 +2055,15 @@ export class GameEngine implements GameEngineHandle {
     });
 
     // V1.1: Wow grants instant bonus score!
-    this.combat.addWowScoreBonus(granted.legendary);
+    const wowPts = this.combat.addWowScoreBonus(granted.legendary);
+    this.pushCombatFeed({
+      kind: 'wow',
+      title: `✨ ${granted.bannerType} · 妙语爆发`,
+      body: `「${cleanQuote}」`,
+      points: wowPts,
+      badge: granted.legendary ? '传说' : undefined,
+      accentHex: '#FFD166',
+    });
 
     // Stage 4 Boss Channel 3: REBUTTAL Wow instantly shatters Owl King / Guardian shield!
     if (opts.wowType === 'REBUTTAL') {
@@ -1281,6 +2093,17 @@ export class GameEngine implements GameEngineHandle {
     });
 
     if (granted.autoCastCard) {
+      this.pushCombatFeed(
+        {
+          kind: 'card',
+          title: `🃏 自动释放绝招卡`,
+          body: granted.autoCastCard.name,
+          badge: granted.autoCastCard.badge,
+          accentHex: '#FFD166',
+          card: granted.autoCastCard,
+        },
+        4000
+      );
       this.combat.executeUltimateCard(granted.autoCastCard, this.monsters);
     } else if (granted.immediateEffect) {
       this.combat.executeWowImmediate(
@@ -1290,7 +2113,22 @@ export class GameEngine implements GameEngineHandle {
         this.monsters
       );
     } else {
-      // Card added to 3-slot hand: celebratory chime + golden flash & sparks
+      // Card added to 3-slot hand: celebratory chime + golden flash & full right-side card popup!
+      const newestCard =
+        this.wowSystem.cards[this.wowSystem.cards.length - 1] ?? null;
+      if (newestCard) {
+        this.pushCombatFeed(
+          {
+            kind: 'card',
+            title: `🃏 妙语获得技能卡`,
+            body: newestCard.name,
+            badge: newestCard.badge,
+            accentHex: '#FFD166',
+            card: newestCard,
+          },
+          4200
+        );
+      }
       this.audio?.playBuffChime();
       this.lighting?.triggerGoldFlash(granted.legendary ? 0.65 : 0.45);
       this.fx?.spawnSparks(
@@ -1318,23 +2156,8 @@ export class GameEngine implements GameEngineHandle {
       (this.runDirector.phase === 'COMBAT' ||
         this.runDirector.phase === 'BOSS');
 
-    // 2. Rebuttal bubble -> attach to alive squirrel or spawn one on the rim
-    if (res.rebuttal && canSpawnAdds) {
-      this.combat.applyAiRebuttal(res.rebuttal, this.monsters, (bubble) => {
-        if (!this.spawner) return null;
-        return this.spawner.spawnRebuttalSquirrel(
-          this.monsters,
-          (m) => this.onMonsterSpawned(m),
-          bubble,
-          this.elapsedSec
-        );
-      });
-    }
-
-    // 3. Strawman bubble -> attach to alive scarecrow without bubble
-    if (res.strawman && canSpawnAdds) {
-      this.combat.applyAiStrawman(res.strawman, this.monsters);
-    }
+    // V1.2: No longer attach interrupting overhead rebuttal/strawman bubbles onto monsters.
+    // Debate rebuttals happen cleanly once per wave during WAVE_REST!
 
     // 4. V1.1 Delayed AI / offline content valuation bonus score!
     if (res.contentEval && canSpawnAdds) {
@@ -1344,6 +2167,15 @@ export class GameEngine implements GameEngineHandle {
       );
       if (evalRes.bonus > 0) {
         this.audio?.playScoreBonusChime();
+        const tag =
+          evalRes.popup?.tag || res.contentEval.highlightTag || '深度表达';
+        this.pushCombatFeed({
+          kind: 'ai_bonus',
+          title: `✦ AI内容加分 · ${tag}`,
+          body: `表达质量 ${Math.round(res.contentEval.totalQuality)} 分 · 逻辑与信息量俱佳`,
+          points: evalRes.bonus,
+          accentHex: '#FFD166',
+        });
       }
     }
 
@@ -1360,6 +2192,121 @@ export class GameEngine implements GameEngineHandle {
         score: res.wow.score,
         quoteSnippet: res.wow.quoteSnippet || this.lastSubtitle.slice(0, 18),
       });
+    }
+
+    this.pushSnapshotNow();
+  }
+
+  private handleAdhdJudgeResult(evt: AdhdJudgeResultEvent): void {
+    if (this.destroyed || !this.player || this.player.dead) return;
+
+    // Option B: Hardcore Logic Break Penalty -> Monster Rage + Fast Ambush Spawn!
+    if (evt.triggersRagePenalty) {
+      this.audio?.playHeroHurt(false);
+      this.lighting?.triggerRedVignette(0.85);
+      this.camera.addShake(4.2, 0.28);
+
+      if (this.spawner) {
+        const scaling = computeWaveScaling(
+          this.runDirector.wave,
+          this.difficulty,
+          'free'
+        );
+        for (let i = 0; i < 3; i++) {
+          const kind = this.spawner.pickWaveBasicMonster(this.runDirector.wave);
+          this.spawner.spawnMonster(
+            kind,
+            this.monsters,
+            (m) => this.onMonsterSpawned(m),
+            {
+              hpMult: scaling.hpMult * 0.85,
+              dmgMult: scaling.dmgMult,
+              speedMult: Math.min(1.75, scaling.speedMult * 1.38),
+            }
+          );
+        }
+      }
+
+      this.pushCombatFeed(
+        {
+          kind: 'rebuttal',
+          title: '💢 逻辑断层 · 怪群暴怒！',
+          body: evt.decision.bridgeSummary,
+          badge: '连跳中断',
+          accentHex: '#D9584E',
+        },
+        4600
+      );
+      this.pushSnapshotNow();
+      return;
+    }
+
+    // Orbit stay warning when lingering in the same narrow concept
+    if (evt.decision.verdict === 'orbit_stay') {
+      if (evt.orbitCount >= 2) {
+        this.pushCombatFeed(
+          {
+            kind: 'system',
+            title: `🌀 原地打转 · 「${evt.fromNode}」`,
+            body: evt.decision.bridgeSummary,
+            accentHex: '#F5A84A',
+          },
+          3600
+        );
+        this.pushSnapshotNow();
+      }
+      return;
+    }
+
+    // Valid logical mind-drift jump OR Epic Comeback!
+    const isComeback = evt.decision.verdict === 'comeback';
+    const gained = this.scoreSystem.addBonusScore(
+      evt.points,
+      isComeback ? '神级圆场' : '思维跃迁'
+    );
+    this.audio?.playScoreBonusChime();
+    this.lighting?.triggerGoldFlash(isComeback ? 0.65 : 0.35);
+
+    this.fx?.spawnSparks(
+      this.player.x,
+      this.player.y - 16,
+      isComeback
+        ? ['#FFD166', '#FFF8E7', '#F7B3BE', '#A9D8EC']
+        : ['#FFD166', '#B5CF6A', '#FFF8E7'],
+      isComeback ? 24 : 14,
+      isComeback ? 1.4 : 1.1
+    );
+
+    if (isComeback) {
+      for (let i = 0; i < this.monsters.length; i++) {
+        const m = this.monsters[i];
+        if (m.isAlive() && !m.config.isBoss) {
+          m.applyDefenseBreak(2.0);
+        }
+      }
+      this.camera.addShake(3.2, 0.22);
+    }
+
+    this.pushCombatFeed(
+      {
+        kind: isComeback ? 'wow' : 'ai_bonus',
+        title: isComeback
+          ? `🌀 神级圆场！${evt.fromNode} → ${evt.toNode}`
+          : `⚡ ${evt.fromNode} → ${evt.toNode} · 跨度 ${evt.decision.driftFromSeed}%`,
+        body: evt.decision.bridgeSummary,
+        points: gained,
+        badge: evt.decision.isNewDomain
+          ? `新领域:${evt.decision.domain}`
+          : evt.streak >= 2
+            ? `${evt.streak}连跳`
+            : undefined,
+        accentHex: isComeback ? '#F7B3BE' : '#FFD166',
+      },
+      4400
+    );
+
+    if (evt.triggersCardReward) {
+      this.grantMidCombatSkillCard(isComeback ? '神级圆场' : '跨界跃迁');
     }
 
     this.pushSnapshotNow();
@@ -1437,12 +2384,125 @@ export class GameEngine implements GameEngineHandle {
       return;
     }
 
+    if (phase === 'WAVE_REST') {
+      if (this.intermissionSubStage === 'BLACKSMITH_SHOP') {
+        // 0.5s voice anti-misclick guard upon entering Blacksmith Shop
+        if (this.blacksmithElapsedSec >= 0.5) {
+          const action = this.equipmentSystem.matchVoiceCommand(
+            utterance.text,
+            this.locale
+          );
+          if (action) {
+            if (action.type === 'buy') {
+              this.buyBlacksmithOffer(action.slotIndex);
+            } else if (action.type === 'reroll') {
+              this.rerollBlacksmithOffers();
+            } else if (action.type === 'skip') {
+              this.finishBlacksmithAndStartWave(false);
+            }
+            return;
+          }
+        }
+        this.pushSnapshotNow();
+        return;
+      }
+
+      // Allow speaking during calm REBUTTAL_PREP to still show up in the right-side feed
+      if (utterance.text.trim()) {
+        this.pushCombatFeed({
+          kind: 'utterance',
+          title: '🎙 休整试声',
+          body: utterance.text.trim(),
+          accentHex: '#9BE0D8',
+        });
+      }
+      this.pushSnapshotNow();
+      return;
+    }
+
     if (!this.isCombatVoiceActivePhase()) {
       this.pushSnapshotNow();
       return;
     }
 
     const result = this.combat?.handleUtterance(utterance, this.monsters);
+
+    if (result?.density.isValid) {
+      const trimmedText = utterance.text.trim();
+      this.currentWaveUtterances.push(trimmedText);
+      if (this.currentWaveUtterances.length > 16) {
+        this.currentWaveUtterances.shift();
+      }
+      this.pushCombatFeed(
+        {
+          kind: 'utterance',
+          title: result.density.isCrit
+            ? `🔥 暴击 (${result.density.bulletCount} 弹)`
+            : `🎙 发言 (${result.density.bulletCount} 弹)`,
+          body: trimmedText,
+          keywords: result.density.contentUnits.slice(0, 4),
+          points: result.instantLangScore,
+          badge: utterance.isCharged ? '蓄力' : undefined,
+          accentHex: result.density.isCrit ? '#FFD166' : '#9BE0D8',
+        },
+        3600
+      );
+
+      // Mid-combat direct skill card reward on continuous speaking streak (every 7 valid utterances)
+      this.validUtterancesSinceCard += 1;
+      if (
+        this.validUtterancesSinceCard >= 7 &&
+        this.wowSystem &&
+        this.wowSystem.cards.length < 3
+      ) {
+        this.validUtterancesSinceCard = 0;
+        this.grantMidCombatSkillCard('连贯表达');
+      }
+
+      // ADHD Mode: feed valid utterances into asynchronous sliding-window Logic Drift Judge!
+      if (this.runDirector.mode === 'free' && this.adhdSystem.isActive()) {
+        this.adhdSystem.pushUtterance(trimmedText);
+      }
+
+      // V1.2 Topic Mode: Check if player's utterance directly counters this wave's big rebuttal!
+      if (
+        this.runDirector.mode === 'topic' &&
+        this.activeWaveRebuttal &&
+        !this.activeWaveRebuttalBroken &&
+        this.activeWaveRebuttal.counterKeywords.length > 0 &&
+        matchesCounterKeywords(
+          trimmedText,
+          this.activeWaveRebuttal.counterKeywords,
+          this.locale
+        )
+      ) {
+        this.activeWaveRebuttalBroken = true;
+        const stageMult = computeWaveScaling(
+          this.runDirector.wave,
+          this.difficulty,
+          this.runDirector.mode
+        ).scoreMult;
+        const breakPts = this.scoreSystem.recordDefenseBreak(stageMult);
+        this.combat?.breakActiveBossShield(this.monsters, 'keyword');
+        for (let i = 0; i < this.monsters.length; i++) {
+          const m = this.monsters[i];
+          if (m.isAlive() && !m.config.isBoss) {
+            m.applyDefenseBreak(1.8);
+          }
+        }
+        this.audio?.playShieldBreak();
+        this.lighting?.triggerGoldFlash(0.48);
+        this.camera.addShake(3.2, 0.2);
+        this.pushCombatFeed({
+          kind: 'rebuttal',
+          title: '⚡ 精准反驳破防！',
+          body: '命中本波反方弱点关键词，全场敌人震慑眩晕！',
+          points: breakPts,
+          badge: '破防',
+          accentHex: '#FFD166',
+        });
+      }
+    }
 
     if (utterance.isWow) {
       const wowType: WowType = utterance.wowType ?? 'ANALOGY';
@@ -1654,6 +2714,146 @@ export class GameEngine implements GameEngineHandle {
       return;
     }
 
+    // 2.5 V1.2 WAVE_REST Intermission (~18-28s calm rest: random chest -> hero auto-open -> status preview -> rebuttal prep)
+    if (phase === 'WAVE_REST') {
+      this.timeScale = 1.0;
+      this.animTimeSec += rawDt;
+      this.scoreSystem.update(0, rawDt);
+      this.activeChest?.update(rawDt);
+      this.combat.collectAllCoinsFast(rawDt);
+
+      if (this.intermissionSubStage === 'CHEST_APPROACH') {
+        this.chestApproachTimer += rawDt;
+        if (this.activeChest) {
+          const dx = this.activeChest.x - this.player.x;
+          const dy = this.activeChest.y + 8 - this.player.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist <= 18 || this.chestApproachTimer >= 2.2) {
+            this.player.vx = 0;
+            this.player.vy = 0;
+            this.startChestCelebration();
+          } else {
+            const spd = this.player.config.moveSpeed * 1.3;
+            this.player.vx = (dx / dist) * spd;
+            this.player.vy = (dy / dist) * spd;
+            const nextPos = clampPointToPolygon(
+              {
+                x: this.player.x + this.player.vx * rawDt,
+                y: this.player.y + this.player.vy * rawDt,
+              },
+              this.currentLayerConfig.walkPolygon,
+              8
+            );
+            this.player.x = nextPos.x;
+            this.player.y = nextPos.y;
+          }
+          this.player.updateFacingAndAim(
+            { x: this.activeChest.x, y: this.activeChest.y },
+            this.player.vx,
+            this.player.vy,
+            rawDt
+          );
+        } else {
+          this.startChestCelebration();
+        }
+      } else if (this.intermissionSubStage === 'CHEST_CELEBRATE') {
+        // Hold zoomed-in celebration for ~1.55s with continuous sparkle pops before showing status preview
+        this.player.vx = 0;
+        this.player.vy = 0;
+        this.chestCelebrateTimer = Math.max(0, this.chestCelebrateTimer - rawDt);
+        if (Math.random() < rawDt * 8) {
+          this.fx.spawnSparks(
+            this.activeChest?.x ?? this.player.x,
+            (this.activeChest?.y ?? this.player.y) - 18,
+            ['#FFD166', '#FFF8E7', '#F7B3BE'],
+            3,
+            0.9
+          );
+        }
+        if (this.chestCelebrateTimer <= 0) {
+          this.enterStatusPreviewAfterCelebrate();
+        }
+      } else if (this.intermissionSubStage === 'STATUS_PREVIEW') {
+        this.player.vx = 0;
+        this.player.vy = 0;
+        this.statusPreviewTimer = Math.max(0, this.statusPreviewTimer - rawDt);
+        if (this.statusPreviewTimer <= 0) {
+          this.camera.setChestFocus(false);
+          this.audio?.playZoomWhoosh(false);
+          this.intermissionSubStage = 'REBUTTAL_PREP';
+          this.pushSnapshotNow();
+        }
+      } else if (this.intermissionSubStage === 'REBUTTAL_PREP') {
+        // REBUTTAL_PREP: camera pulled back, calm red center countdown -> transitions to BLACKSMITH_SHOP!
+        this.autoMove.update(rawDt, this.player, []);
+        this.player.updateFacingAndAim(null, this.player.vx, this.player.vy, rawDt);
+        const prepRes = this.runDirector.tickWaveRestPrep(rawDt);
+        if (prepRes.expired) {
+          this.enterBlacksmithShop();
+        }
+      } else if (this.intermissionSubStage === 'BLACKSMITH_SHOP') {
+        // BLACKSMITH_SHOP: 10.0s auto-closing dynamic gear shop -> auto-buy best upgrade if idle -> start wave!
+        this.autoMove.update(rawDt, this.player, []);
+        this.player.updateFacingAndAim(null, this.player.vx, this.player.vy, rawDt);
+        this.blacksmithElapsedSec += rawDt;
+
+        if (this.blacksmithAllSoldTimer >= 0) {
+          this.blacksmithAllSoldTimer -= rawDt;
+          if (this.blacksmithAllSoldTimer <= 0) {
+            this.finishBlacksmithAndStartWave(false);
+            return;
+          }
+        } else {
+          let tickDt = rawDt;
+          if (this.blacksmithBonusTimeSec > 0) {
+            const consumed = Math.min(this.blacksmithBonusTimeSec, tickDt);
+            this.blacksmithBonusTimeSec -= consumed;
+            tickDt -= consumed;
+          }
+          if (tickDt > 0) {
+            const bsTick = this.equipmentSystem.tickBlacksmith(tickDt);
+            if (bsTick.expired) {
+              this.finishBlacksmithAndStartWave(true);
+              return;
+            }
+          }
+        }
+      }
+
+      this.player.update(rawDt, this.animTimeSec, (dx, dy) => {
+        this.fx?.spawnFootDust(dx, dy);
+      });
+      const restCam = this.camera.update(
+        rawDt,
+        { x: this.player.x, y: this.player.y },
+        { allowAmbientPulse: false }
+      );
+      this.stage.applyCameraTransform(
+        restCam.zoom,
+        restCam.offsetX,
+        restCam.offsetY
+      );
+      this.fx.update(rawDt);
+      this.stage.update(rawDt, this.animTimeSec);
+      this.lighting.update(
+        rawDt,
+        this.player.x,
+        this.player.y - 12,
+        this.player.speaking,
+        this.activeVoice?.getLevel() ?? 0,
+        this.animTimeSec,
+        rawDt
+      );
+
+      this.telemetry.recordFrame(rawDt, rawDt);
+      this.snapshotTimer += rawDt;
+      if (this.snapshotTimer >= ENGINE_CONSTANTS.UI_SNAPSHOT_INTERVAL_SEC) {
+        this.snapshotTimer = 0;
+        this.pushSnapshotNow();
+      }
+      return;
+    }
+
     // 3. Space Focus Slow-Mo inspiration drain & Breathless Chant accumulation (rawDt)
     const mods = this.upgradeSystem.getModifiers();
     if (
@@ -1763,8 +2963,8 @@ export class GameEngine implements GameEngineHandle {
     );
     this.stage.applyCameraTransform(cam.zoom, cam.offsetX, cam.offsetY);
 
-    // 4. Update ScoreSystem timers & advance V1.1 RunDirector state machine
-    this.scoreSystem.update(effectiveDt, rawDt);
+    // 4. Update ScoreSystem timers (with speaking flag for Fever decay) & advance RunDirector
+    this.scoreSystem.update(effectiveDt, rawDt, this.player.speaking);
     const dirRes = this.runDirector.update(
       rawDt,
       effectiveDt,
@@ -1783,14 +2983,9 @@ export class GameEngine implements GameEngineHandle {
     }
     if (dirRes.phaseChanged) {
       if (dirRes.phase === 'COMBAT') {
-        this.spawnFloorCombatContent();
-        this.pushSnapshotNow();
+        this.beginWaveCombat(this.runDirector.wave);
       } else if (dirRes.phase === 'BOSS' && dirRes.startBoss) {
-        if (dirRes.spawnEndlessBoss) {
-          this.prefetchGuardianQuestion();
-        }
-        this.spawnFloorBoss();
-        this.pushSnapshotNow();
+        this.beginWaveCombat(this.runDirector.wave);
       } else if (dirRes.phase === 'SHOP_OPEN' && dirRes.openShop) {
         this.onEnterShopOpen({
           enteredLayer: dirRes.enteredLayer,
@@ -1813,34 +3008,141 @@ export class GameEngine implements GameEngineHandle {
 
     const activePhase = this.runDirector.phase;
 
-    // 5. Phase-specific spawning and STAGE_CLEAR rapid coin vacuum
+    // 5. Continuous roguelite swarm spawning (~55s per wave, 3 waves ≈ 2.5–3 min before each Chest Rest)
     if (!this.player.dead) {
       if (activePhase === 'COMBAT') {
-        this.spawner.update(
-          effectiveDt,
-          this.elapsedSec,
-          this.monsters,
-          (m) => this.onMonsterSpawned(m),
-          {
-            isBossFight: false,
-            allowElites: this.runDirector.mode === 'free',
-            mode: this.runDirector.mode,
-            score: this.scoreSystem.getTotalScore(),
-            wave: this.runDirector.wave,
-          }
+        this.waveCombatElapsedSec += effectiveDt;
+        const scaling = computeWaveScaling(
+          this.runDirector.wave,
+          this.difficulty,
+          this.runDirector.mode
         );
+
+        if (!this.waveCleanupActive) {
+          const heroPos = { x: this.player.x, y: this.player.y };
+
+          // V1.3: Spawn biome gilded treasure monster mid-W2 (at 24s into wave 2 of each 3-wave cycle)
+          if (
+            !this.waveTreasureSpawned &&
+            (this.runDirector.wave - 1) % WAVES_PER_REST === 1 &&
+            this.waveCombatElapsedSec >= 24
+          ) {
+            this.waveTreasureSpawned = true;
+            const spawnedTreasure = this.spawner.spawnBiomeTreasureMonster(
+              this.monsters,
+              (m) => this.onMonsterSpawned(m),
+              {
+                wave: this.runDirector.wave,
+                difficulty: this.difficulty,
+                mode: this.runDirector.mode,
+                heroPos,
+              }
+            );
+            if (spawnedTreasure) {
+              this.audio?.playBuffChime();
+              this.lighting?.triggerGoldFlash(0.3);
+              this.pushCombatFeed(
+                {
+                  kind: 'loot',
+                  title: `✨ 宝藏怪「${spawnedTreasure.config.name}」出没！`,
+                  body: '12秒内击杀必掉 50 金币 + 回血露珠！',
+                  badge: '宝藏怪',
+                  accentHex: '#FFD166',
+                },
+                4400
+              );
+            }
+          }
+
+          // V1.3: W3 final 15s bullet frenzy (spawn interval x0.75)
+          const remainingWaveSec = this.waveDurationSec - this.waveCombatElapsedSec;
+          const isFrenzy =
+            scaling.triggersRestAfterWave && remainingWaveSec <= 15;
+          if (isFrenzy && !this.waveFrenzyAnnounced) {
+            this.waveFrenzyAnnounced = true;
+            this.audio?.playDebuffWave();
+            this.pushCombatFeed(
+              {
+                kind: 'system',
+                title: '🔥 最后 15 秒 · 弹幕狂潮！',
+                body: '刷怪加速！撑住就能开箱逛铁匠铺！',
+                accentHex: '#F08A6E',
+              },
+              3800
+            );
+          }
+
+          // Keep monsters pouring in continuously throughout the full wave duration!
+          const spawnRes = this.spawner.updateWaveCombat(
+            effectiveDt,
+            this.monsters,
+            (m) => this.onMonsterSpawned(m),
+            {
+              wave: this.runDirector.wave,
+              difficulty: this.difficulty,
+              mode: this.runDirector.mode,
+              remainingToSpawn: 999,
+              elitesRemainingToSpawn: this.waveElitesRemainingToSpawn,
+              isBossFight: false,
+              heroPos,
+              spawnIntervalMult: isFrenzy ? 0.75 : 1.0,
+            }
+          );
+          this.waveMonstersSpawned +=
+            spawnRes.spawnedBasic + spawnRes.spawnedElite;
+          this.waveElitesRemainingToSpawn = Math.max(
+            0,
+            this.waveElitesRemainingToSpawn - spawnRes.spawnedElite
+          );
+
+          if (this.waveCombatElapsedSec >= this.waveDurationSec) {
+            if (!scaling.triggersRestAfterWave) {
+              // Seamless roguelite escalation into next mini-wave with ZERO interruption!
+              this.runDirector.advanceContinuousWave();
+              this.beginWaveCombat(this.runDirector.wave, { continuous: true });
+            } else {
+              // Every 3rd wave (~2.5-3 min): stop spawning and enter brief straggler cleanup -> Chest Rest!
+              this.waveCleanupActive = true;
+              this.waveCleanupTimer = 0;
+              this.pushCombatFeed(
+                {
+                  kind: 'system',
+                  title: '✦ 怪潮平息 · 清理残兵准备开箱！',
+                  body: '清完场上剩余怪兽即可进入休整开启随机宝箱',
+                  accentHex: '#FFD166',
+                },
+                3800
+              );
+            }
+          }
+        } else {
+          this.waveCleanupTimer += effectiveDt;
+          let aliveCount = 0;
+          for (let i = 0; i < this.monsters.length; i++) {
+            if (this.monsters[i].isAlive()) aliveCount += 1;
+          }
+          if (aliveCount === 0 || this.waveCleanupTimer >= 7.5) {
+            const restRes = this.runDirector.completeCurrentWave();
+            this.onEnterWaveRest(
+              restRes.completedWave ?? this.runDirector.wave,
+              restRes.nextWave ?? this.runDirector.wave + 1
+            );
+            return;
+          }
+        }
       } else if (activePhase === 'BOSS') {
-        this.spawner.update(
+        this.spawner.updateWaveCombat(
           effectiveDt,
-          this.elapsedSec,
           this.monsters,
           (m) => this.onMonsterSpawned(m),
           {
-            isBossFight: true,
-            allowElites: false,
-            mode: this.runDirector.mode,
-            score: this.scoreSystem.getTotalScore(),
             wave: this.runDirector.wave,
+            difficulty: this.difficulty,
+            mode: this.runDirector.mode,
+            remainingToSpawn: 99,
+            elitesRemainingToSpawn: 0,
+            isBossFight: true,
+            heroPos: { x: this.player.x, y: this.player.y },
           }
         );
       } else if (activePhase === 'STAGE_CLEAR') {
@@ -1848,7 +3150,25 @@ export class GameEngine implements GameEngineHandle {
       }
     }
 
-    // 6. Stage 3/4 async AI Queue (/api/analyze + seamless local fallback)
+    // 6. Stage 3/4 async AI Queue (/api/analyze) + ADHD Logic Drift Judge (/api/adhd-judge)
+    if (
+      !this.player.dead &&
+      (activePhase === 'COMBAT' || activePhase === 'BOSS') &&
+      this.runDirector.mode === 'free' &&
+      this.adhdSystem.isActive()
+    ) {
+      const adhdScaling = computeWaveScaling(
+        this.runDirector.wave,
+        this.difficulty,
+        'free'
+      );
+      this.adhdSystem.update(effectiveDt, {
+        locale: this.locale,
+        difficultyScoreMult: adhdScaling.scoreMult,
+        onResult: (evt) => this.handleAdhdJudgeResult(evt),
+      });
+    }
+
     if (
       !this.player.dead &&
       (activePhase === 'COMBAT' || activePhase === 'BOSS') &&
@@ -1895,8 +3215,57 @@ export class GameEngine implements GameEngineHandle {
       });
     }
 
-    // 7. Hero autonomous kiting (including Owl King dive-lane dodge!) + 360-degree aim
-    this.autoMove.update(effectiveDt, this.player, this.monsters);
+    // 7. V1.3 Low-HP desperation, biome speed, smart auto-cast cards, and Context Steering AutoMove!
+    const lowHpDesperation = this.isLowHpDesperation();
+    this.combat.setLowHpDesperation(lowHpDesperation);
+    this.updateEffectivePlayerMoveSpeed();
+
+    if (
+      !this.player.dead &&
+      (activePhase === 'COMBAT' || activePhase === 'BOSS') &&
+      this.wowSystem?.autoCastCards &&
+      this.wowSystem.cards.length > 0
+    ) {
+      this.autoCastPollTimer += effectiveDt;
+      if (this.autoCastPollTimer >= 0.25) {
+        this.autoCastPollTimer = 0;
+        let aliveMonsterCount = 0;
+        let nearbyMonsterCount = 0;
+        let hasBoss = false;
+        for (let i = 0; i < this.monsters.length; i++) {
+          const m = this.monsters[i];
+          if (!m.isAlive()) continue;
+          aliveMonsterCount += 1;
+          if (m.config.isBoss) hasBoss = true;
+          if (Math.hypot(m.x - this.player.x, m.y - this.player.y) <= 84) {
+            nearbyMonsterCount += 1;
+          }
+        }
+        const hpRatio =
+          this.player.maxHp > 0 ? this.player.hp / this.player.maxHp : 1;
+        const smartIdx = this.wowSystem.pickSmartAutoCastIndex({
+          aliveMonsterCount,
+          nearbyMonsterCount,
+          hasBoss,
+          hpRatio,
+        });
+        if (smartIdx >= 0) {
+          this.castCardSlot(smartIdx);
+        }
+      }
+    }
+
+    const eqBonuses = this.equipmentSystem.getBonuses();
+    this.autoMove.update(effectiveDt, this.player, this.monsters, {
+      projectiles: this.combat.getReadonlyProjectiles(),
+      hazards: this.combat.getReadonlyHazards(this.monsters),
+      pickups: this.combat.getReadonlyPickups(),
+      dodgeAgilityPct: eqBonuses.dodgeAgilityPct,
+      lowHpDesperation,
+      onSidestep: (sx, sy) => {
+        this.fx?.spawnSparks(sx, sy - 10, ['#9BE0D8', '#FFF8E7'], 6, 0.9);
+      },
+    });
     const nearest = this.targeting.findNearestMonster(
       this.player.x,
       this.player.y,
@@ -2238,7 +3607,7 @@ export class GameEngine implements GameEngineHandle {
         continue;
       }
       const distSq = (m.x - this.player.x) ** 2 + (m.y - this.player.y) ** 2;
-      const bossBias = m.kind === 'owl_king' ? -2_000_000 : 0;
+      const bossBias = m.config.isBoss ? -2_000_000 : 0;
       const priorityBias = m.bubble.stubborn ? 0 : 1_000_000;
       const score = distSq + bossBias + priorityBias;
       if (score < hintScore) {
@@ -2340,6 +3709,8 @@ export class GameEngine implements GameEngineHandle {
         hintMonster?.bubble?.counterKeywords[0] ?? null,
       activeBubbleHintText: hintMonster?.bubble?.text ?? null,
       mode: this.runDirector.mode,
+      difficulty: this.difficulty,
+      mapId: this.mapId,
       topicId: this.runDirector.topicId,
       topicTitle: this.runDirector.topicTitle,
       runPhase,
@@ -2350,13 +3721,8 @@ export class GameEngine implements GameEngineHandle {
         !isTutorialActive &&
         (runPhase === 'LAYER_INTRO' || runPhase === 'RUN_INTRO')
           ? this.runDirector.mode === 'free'
-            ? this.locale === 'en-US'
-              ? 'ENDLESS ARENA · SPEAK TO FIGHT!'
-              : '言灵已燃 · 无尽开战！'
-            : this.runDirector.getLayerTitle(
-                this.runDirector.floor,
-                this.currentLayerConfig.name
-              )
+            ? `⚡ ADHD 起点：${this.adhdSystem.getSnapshot()?.seedEmoji ?? '⚡'} ${this.adhdSystem.getSeedWord()}`
+            : `${this.runDirector.topicTitle || '辩论赛'} · 论战开始！`
           : null,
       heroLevel: this.heroLevel,
       score: scoreSnap.totalScore,
@@ -2367,7 +3733,70 @@ export class GameEngine implements GameEngineHandle {
       comboMult: scoreSnap.comboMult,
       avgContentQuality: scoreSnap.avgContentQuality,
       recentBonusPopup: scoreSnap.recentBonusPopup,
+      lastScoreBurst: scoreSnap.lastScoreBurst,
+      fever: scoreSnap.fever,
+      equippedGear: this.equipmentSystem.getEquipped(),
+      lowHpDesperation: this.isLowHpDesperation(),
       wave: isTutorialActive ? 1 : this.runDirector.wave,
+      totalWaves: isTutorialActive ? null : this.runDirector.totalWaves,
+      waveMonstersRemaining: isTutorialActive
+        ? 0
+        : this.monsters.filter((m) => m.isAlive()).length,
+      waveMonstersTotal: isTutorialActive ? 0 : this.waveMonstersTotal,
+      waveTimeRemainingSec: isTutorialActive
+        ? 0
+        : Math.max(0, Math.ceil(this.waveDurationSec - this.waveCombatElapsedSec)),
+      wavesUntilRest: isTutorialActive
+        ? 0
+        : WAVES_PER_REST - ((this.runDirector.wave - 1) % WAVES_PER_REST),
+      intermission:
+        !isTutorialActive && runPhase === 'WAVE_REST'
+          ? (() => {
+              const rawBs =
+                this.intermissionSubStage === 'BLACKSMITH_SHOP'
+                  ? this.equipmentSystem.getSnapshot()
+                  : null;
+              const blacksmith = rawBs
+                ? {
+                    ...rawBs,
+                    remainingSec: Number(
+                      Math.max(
+                        0,
+                        rawBs.remainingSec + this.blacksmithBonusTimeSec
+                      ).toFixed(2)
+                    ),
+                  }
+                : null;
+              return {
+                subStage: this.intermissionSubStage,
+                completedWave: this.intermissionCompletedWave,
+                nextWave: this.intermissionNextWave,
+                remainingRestSec: Number(
+                  this.runDirector.waveRestRemainingSec.toFixed(1)
+                ),
+                totalRestSec: this.runDirector.waveRestTotalSec,
+                statusPreviewRemainingSec: Number(
+                  this.statusPreviewTimer.toFixed(1)
+                ),
+                loot: this.restLoot,
+                heroStatus: this.restHeroStatus,
+                rebuttal: this.pendingWaveRebuttal,
+                rebuttalLoading: this.rebuttalLoading,
+                blacksmith,
+                canSkipToNextWave:
+                  this.intermissionSubStage === 'REBUTTAL_PREP' ||
+                  this.intermissionSubStage === 'BLACKSMITH_SHOP',
+              } satisfies WaveIntermissionSnapshot;
+            })()
+          : null,
+      activeWaveRebuttal: isTutorialActive ? null : this.activeWaveRebuttal,
+      adhd: isTutorialActive ? null : this.adhdSystem.getSnapshot(),
+      combatFeed: (() => {
+        const now = Date.now();
+        return this.combatFeed
+          .filter((item) => item.expiresAtMs > now)
+          .slice(0, 4);
+      })(),
       threatLevel: isTutorialActive ? 1 : this.runDirector.threatLevel,
       nextSupplyScore: this.runDirector.getNextSupplyScore(),
       supplyProgress: Number(
@@ -2478,6 +3907,15 @@ export class GameEngine implements GameEngineHandle {
     this.weaponRefine = 0;
     this.scoreSystem.reset();
     this.shopSystem.reset();
+    this.equipmentSystem.reset();
+    this.lastRestMaxHpGained = 0;
+    this.waveTreasureSpawned = false;
+    this.waveFrenzyAnnounced = false;
+    this.autoCastPollTimer = 0;
+    this.blacksmithElapsedSec = 0;
+    this.blacksmithExtendedOnce = false;
+    this.blacksmithBonusTimeSec = 0;
+    this.blacksmithAllSoldTimer = -1;
 
     this.focusState = 'NORMAL';
     this.bossReadSlowTimer = 0;
@@ -2576,6 +4014,15 @@ export class GameEngine implements GameEngineHandle {
     this.heroLevel = 1;
     this.scoreSystem.reset();
     this.shopSystem.reset();
+    this.equipmentSystem.reset();
+    this.lastRestMaxHpGained = 0;
+    this.waveTreasureSpawned = false;
+    this.waveFrenzyAnnounced = false;
+    this.autoCastPollTimer = 0;
+    this.blacksmithElapsedSec = 0;
+    this.blacksmithExtendedOnce = false;
+    this.blacksmithBonusTimeSec = 0;
+    this.blacksmithAllSoldTimer = -1;
 
     if (opts.heroId && opts.heroId !== this.heroId) {
       this.heroId = opts.heroId;
@@ -2604,13 +4051,15 @@ export class GameEngine implements GameEngineHandle {
 
     const mode = opts.mode;
     const freeDurationSec = opts.freeDurationSec ?? 0;
-    // V1.1: Endless defaults to L3 Canopy single fixed arena; Topic starts at L1
+    this.difficulty = opts.difficulty ?? this.difficulty ?? 'standard';
+    this.mapId = opts.mapId ?? this.mapId ?? DEFAULT_MAP_ID;
+    const chosenLayer = getLayerConfigById(this.mapId);
+    const diffPreset = getDifficultyPreset(this.difficulty);
+
     const startFloor =
       opts.startFloor !== undefined
         ? Math.max(1, Math.min(4, Math.floor(opts.startFloor)))
-        : mode === 'free'
-          ? 3
-          : 1;
+        : 3;
     const topicId = opts.topicId ?? 'sweet_vs_salty_tofu';
     const topicDef = getTopicById(topicId);
     const customTitle = opts.customTopicTitle?.trim();
@@ -2624,7 +4073,7 @@ export class GameEngine implements GameEngineHandle {
             : topicId)
         : '';
 
-    // Reset focus, cutscene, and per-run systems
+    // Reset focus, cutscene, chest, feed, and per-run systems
     this.focusState = 'NORMAL';
     this.bossReadSlowTimer = 0;
     this.chargeElapsedSec = 0;
@@ -2636,11 +4085,43 @@ export class GameEngine implements GameEngineHandle {
     this.bgm?.setFocusLowpass(false);
     this.audio?.setFocusLowpass(false);
 
+    this.clearActiveChest();
+    this.restLoot = [];
+    this.restHeroStatus = null;
+    this.pendingWaveRebuttal = null;
+    this.rebuttalLoading = false;
+    this.activeWaveRebuttal = null;
+    this.activeWaveRebuttalBroken = false;
+    this.currentWaveUtterances = [];
+    this.combatFeed.length = 0;
+    this.waveMonstersTotal = 22;
+    this.waveMonstersSpawned = 0;
+    this.waveMonstersKilled = 0;
+    this.waveElitesRemainingToSpawn = 0;
+    this.waveCombatElapsedSec = 0;
+    this.waveDurationSec = BASE_WAVE_DURATION_SEC;
+    this.waveCleanupActive = false;
+    this.waveCleanupTimer = 0;
+    this.killsSinceMidLevelUp = 0;
+    this.validUtterancesSinceCard = 0;
+
     this.upgradeSystem.reset();
     this.inspirationSec = this.upgradeSystem.getModifiers().maxInspirationSec;
 
     this.combat.reset();
     this.combat.setMode(mode);
+    this.combat.setDifficultyModifiers({
+      fireRateMult: diffPreset.playerFireRateMult,
+      baseSpeechShieldReduction: diffPreset.baseSpeechShieldReduction,
+    });
+    this.combat.setBiomeModifiers({
+      coinMult: chosenLayer.biomeCoinMult ?? 1.0,
+      critBonus: chosenLayer.biomeCritBonus ?? 0,
+    });
+    this.syncEquipmentBonuses();
+    this.autoMove?.setSpeedMult(
+      diffPreset.playerSpeedMult * (chosenLayer.biomeMoveSpeedMult ?? 1.0)
+    );
     this.wowSystem?.reset();
     this.aiQueue?.reset();
     this.fx?.clear();
@@ -2661,23 +4142,77 @@ export class GameEngine implements GameEngineHandle {
     this.wowBannerType = null;
     this.wowBannerTimer = 0;
 
+    this.runDirector.setWaveIntermissionMode(true);
     this.runDirector.startRun({
       mode,
       topicId,
       topicTitle,
       freeDurationSec,
+      difficulty: this.difficulty,
+      mapId: this.mapId,
       startFloor,
       heroId: this.heroId,
     });
 
     if (mode === 'topic') {
+      this.adhdSystem.disable();
       this.prefetchTopicPrep(topicId, topicTitle);
+      const openingPrep = getFallbackTopicPrep(topicId, this.locale);
+      const openingArg = openingPrep.arguments[0];
+      if (openingArg) {
+        this.activeWaveRebuttal = {
+          wave: 1,
+          isBossWave: false,
+          speakerName: '⚔ 开场辩题立场',
+          rebuttalText: openingArg.text,
+          counterKeywords: openingArg.counterKeywords,
+          source: 'fallback',
+        };
+      }
     } else {
       this.topicPrep = null;
+      const randomSeed = pickRandomAdhdSeed();
+      const seedWord =
+        opts.adhdSeedWord?.trim() ||
+        (this.locale === 'en-US' ? randomSeed.wordEn : randomSeed.wordZh);
+      const seedEmoji = opts.adhdSeedEmoji?.trim() || randomSeed.emoji;
+      this.adhdSystem.reset({
+        seedWord,
+        seedEmoji,
+        seedDomain:
+          this.locale === 'en-US' ? randomSeed.domainEn : randomSeed.domainZh,
+        locale: this.locale,
+      });
     }
 
+    // V1.2: Both Topic & Endless use the single chosen map arena (no floor switching!)
+    this.currentLayerConfig = chosenLayer;
+    this.clearArenaMonstersAndProjectiles();
+    this.stage.switchLayer(chosenLayer);
+    this.lighting?.setLayerConfig(chosenLayer);
+    this.lighting?.setBossShieldPressure(false);
+    this.autoMove?.setWalkPolygon(chosenLayer.walkPolygon);
+    this.spawner?.setLayer(chosenLayer, 1);
+    this.bgm?.setBossIntensity(false);
     this.bgm?.switchTrack(BGM_BATTLE_URL);
-    this.enterFloor(startFloor, { resetPlayerHp: true });
+
+    const center = polygonCenter(chosenLayer.walkPolygon);
+    this.player.reset(center.x, center.y);
+    this.activeVoice?.setMode('active');
+
+    this.pushCombatFeed({
+      kind: 'system',
+      title:
+        mode === 'topic'
+          ? `${diffPreset.labelZh} · ${chosenLayer.name}`
+          : `⚡ ADHD 起点：${this.adhdSystem.getSnapshot()?.seedEmoji ?? '⚡'} ${this.adhdSystem.getSeedWord()}`,
+      body:
+        mode === 'topic'
+          ? `辩论议题：「${topicTitle}」 · 连续割草开箱论战！`
+          : '顺着逻辑往远处发散联想，越远分越高；生硬硬跳会激怒怪群！',
+      accentHex: diffPreset.accentHex,
+    });
+
     if (this.player) {
       this.camera.triggerRunIntro(this.player.x, this.player.y);
       const introCam = this.camera.getTransform();
@@ -2689,6 +4224,157 @@ export class GameEngine implements GameEngineHandle {
       this.audio?.playZoomWhoosh(true);
     }
     this.pushSnapshotNow();
+  }
+
+  dismissStatusPreview(): void {
+    if (
+      this.destroyed ||
+      this.runDirector.phase !== 'WAVE_REST' ||
+      this.intermissionSubStage !== 'STATUS_PREVIEW'
+    ) {
+      return;
+    }
+    this.audio?.unlock();
+    this.statusPreviewTimer = 0;
+    this.camera.setChestFocus(false);
+    this.audio?.playZoomWhoosh(false);
+    this.intermissionSubStage = 'REBUTTAL_PREP';
+    this.pushSnapshotNow();
+  }
+
+  skipWaveRest(): void {
+    if (this.destroyed || this.runDirector.phase !== 'WAVE_REST') {
+      return;
+    }
+    this.audio?.unlock();
+    if (this.intermissionSubStage === 'CHEST_APPROACH') {
+      this.startChestCelebration();
+      return;
+    }
+    if (this.intermissionSubStage === 'CHEST_CELEBRATE') {
+      this.chestCelebrateTimer = 0;
+      this.enterStatusPreviewAfterCelebrate();
+      return;
+    }
+    if (this.intermissionSubStage === 'STATUS_PREVIEW') {
+      this.dismissStatusPreview();
+      return;
+    }
+    if (this.intermissionSubStage === 'REBUTTAL_PREP') {
+      this.enterBlacksmithShop();
+      return;
+    }
+    if (this.intermissionSubStage === 'BLACKSMITH_SHOP') {
+      this.finishBlacksmithAndStartWave(false);
+      return;
+    }
+    const res = this.runDirector.finishWaveRest();
+    if (res.phaseChanged && res.startNextWave) {
+      this.beginWaveCombat(this.runDirector.wave);
+    }
+  }
+
+  buyBlacksmithOffer(slotIndex: number): void {
+    if (
+      this.destroyed ||
+      this.runDirector.phase !== 'WAVE_REST' ||
+      this.intermissionSubStage !== 'BLACKSMITH_SHOP' ||
+      !this.combat ||
+      !this.player
+    ) {
+      return;
+    }
+    const res = this.equipmentSystem.buyOffer(
+      slotIndex,
+      this.combat.collectedCoins
+    );
+    if (!res.ok || !res.item) return;
+
+    this.audio?.unlock();
+    if (res.netCost > 0) {
+      this.combat.spendCoins(res.netCost);
+    }
+    this.syncEquipmentBonuses();
+    this.audio?.playShopBuy();
+    this.lighting?.triggerGoldFlash(0.32);
+    this.fx?.spawnSparks(
+      this.player.x,
+      this.player.y - 16,
+      ['#FFD166', '#FFF8E7', '#9BE0D8'],
+      18,
+      1.25
+    );
+    this.pushCombatFeed(
+      {
+        kind: 'loot',
+        title: `⚒ 装备「${res.item.nameZh}」`,
+        body: `消耗 ${res.netCost}G · 战力 ${res.item.gearPower}`,
+        accentHex: '#FFD166',
+      },
+      3800
+    );
+
+    const bsSnap = this.equipmentSystem.getSnapshot();
+    if (bsSnap) {
+      const effectiveRem = bsSnap.remainingSec + this.blacksmithBonusTimeSec;
+      // Extend timer once to 3.0s if player bought with <2.5s left
+      if (effectiveRem < 2.5 && !this.blacksmithExtendedOnce) {
+        this.blacksmithExtendedOnce = true;
+        this.blacksmithBonusTimeSec += Math.max(0, 3.0 - effectiveRem);
+      }
+      // If all 3 offers are sold, auto-launch combat after 0.8s!
+      if (bsSnap.offers.length > 0 && bsSnap.offers.every((o) => o.sold)) {
+        this.blacksmithAllSoldTimer = 0.8;
+      }
+    }
+
+    this.pushSnapshotNow();
+  }
+
+  rerollBlacksmithOffers(): void {
+    if (
+      this.destroyed ||
+      this.runDirector.phase !== 'WAVE_REST' ||
+      this.intermissionSubStage !== 'BLACKSMITH_SHOP' ||
+      !this.combat
+    ) {
+      return;
+    }
+    const res = this.equipmentSystem.rerollOffers({
+      completedWave: Math.max(1, this.intermissionCompletedWave),
+      difficulty: this.difficulty,
+      biomeId: this.currentLayerConfig.biomeId,
+      runCoins: this.combat.collectedCoins,
+    });
+    if (!res.ok) return;
+
+    this.audio?.unlock();
+    if (res.cost > 0) {
+      this.combat.spendCoins(res.cost);
+    }
+    this.audio?.playShopBuy();
+    this.pushSnapshotNow();
+  }
+
+  setAutoBuyEquipment(enabled: boolean): void {
+    this.equipmentSystem.setAutoBuyEnabled(enabled);
+    this.pushSnapshotNow();
+  }
+
+  debugTriggerChestRest(): void {
+    if (this.destroyed || !this.ready || this.tutorial.isActive()) return;
+    if (
+      this.runDirector.phase !== 'COMBAT' &&
+      this.runDirector.phase !== 'BOSS'
+    ) {
+      return;
+    }
+    this.audio?.unlock();
+    const restRes = this.runDirector.completeCurrentWave();
+    this.onEnterWaveRest(
+      restRes.completedWave ?? this.runDirector.wave,
+      restRes.nextWave ?? this.runDirector.wave + 1
+    );
   }
 
   pickUpgrade(index: number): void {
@@ -3156,6 +4842,7 @@ export class GameEngine implements GameEngineHandle {
     this.byokConfig = { ...this.byokConfig, ...config };
     this.activeVoice?.setByokConfig?.(this.byokConfig);
     this.aiQueue?.setByokConfig(this.byokConfig);
+    this.adhdSystem.setByokConfig(this.byokConfig);
   }
 
   setSpaceFocusHold(holding: boolean): void {
@@ -3279,6 +4966,21 @@ export class GameEngine implements GameEngineHandle {
       ownedUpgrades: this.upgradeSystem.getOwnedSnapshot(),
       wowHighlights: this.combat?.getWowHighlights() ?? [],
       utterances: this.combat?.getUtteranceLogShort() ?? [],
+      adhdSeedWord: this.adhdSystem.isActive()
+        ? this.adhdSystem.getSeedWord()
+        : undefined,
+      adhdChain: this.adhdSystem.isActive()
+        ? this.adhdSystem.getChainLabels()
+        : undefined,
+      adhdMaxDrift: this.adhdSystem.isActive()
+        ? this.adhdSystem.getMaxDrift()
+        : undefined,
+      adhdDomainsCount: this.adhdSystem.isActive()
+        ? (this.adhdSystem.getSnapshot()?.domainsVisited.length ?? 1)
+        : undefined,
+      adhdRouteSummary: this.adhdSystem.isActive()
+        ? this.adhdSystem.getRouteSummary()
+        : undefined,
     };
   }
 
@@ -3506,7 +5208,8 @@ export class GameEngine implements GameEngineHandle {
       mode: this.runDirector.mode,
       topicId: this.runDirector.topicId || 'sweet_vs_salty_tofu',
       freeDurationSec: this.runDirector.freeDurationSec,
-      startFloor: 1,
+      difficulty: this.difficulty,
+      mapId: this.mapId,
     });
   }
 
@@ -3538,9 +5241,11 @@ export class GameEngine implements GameEngineHandle {
       m.destroy();
     }
     this.monsters.length = 0;
+    this.clearActiveChest();
 
     this.aiQueue?.destroy();
     this.aiQueue = null;
+    this.adhdSystem.destroy();
 
     this.wowSystem?.reset();
     this.wowSystem = null;

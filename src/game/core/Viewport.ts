@@ -39,6 +39,38 @@ export function computeIntegerViewport(
 }
 
 /**
+ * Computes 16:9 full-viewport responsive pixel-sharp dimensions (paired with
+ * CSS `image-rendering: pixelated`) so the 640x360 battlefield fills the user's
+ * browser window cleanly without snapping down to 1x and leaving huge borders.
+ */
+export function computeResponsiveViewport(
+  containerWidth: number,
+  containerHeight: number,
+  logicalWidth = LOGICAL_WIDTH,
+  logicalHeight = LOGICAL_HEIGHT
+): ViewportMetrics {
+  const safeW = Math.max(320, Math.floor(containerWidth));
+  const safeH = Math.max(180, Math.floor(containerHeight));
+  const ratio = logicalWidth / logicalHeight;
+
+  let displayWidth = safeW;
+  let displayHeight = Math.floor(displayWidth / ratio);
+  if (displayHeight > safeH) {
+    displayHeight = safeH;
+    displayWidth = Math.floor(displayHeight * ratio);
+  }
+
+  const scale = Math.max(1, Number((displayWidth / logicalWidth).toFixed(3)));
+  return {
+    scale,
+    displayWidth,
+    displayHeight,
+    containerWidth: safeW,
+    containerHeight: safeH,
+  };
+}
+
+/**
  * Syncs `--px` CSS variable on the target root element so React HUD
  * elements sized via `calc(N * var(--px))` stay pixel-locked with the canvas.
  */

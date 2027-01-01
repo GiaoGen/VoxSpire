@@ -129,15 +129,16 @@ describe('ShopSystem & V1.1-P3 Progression/Catalogs', () => {
     expect(shop.getRerollCost()).toBe(18);
   });
 
-  it('scales unbounded hero leveling past Lv.10 without cap', () => {
+  it('scales unbounded hero leveling past Lv.10 without mid-combat MaxHP inflation', () => {
     const lv1 = computeHeroLevelStats(1, 12, 100);
     const lv10 = computeHeroLevelStats(10, 12, 100);
     const lv20 = computeHeroLevelStats(20, 12, 100);
 
     expect(lv1.atkMult).toBeCloseTo(1.0);
-    expect(lv10.atkMult).toBeCloseTo(2.35);
-    expect(lv20.atkMult).toBeCloseTo(3.85);
-    expect(lv20.maxHp).toBe(100 + 19 * 15);
+    expect(lv10.atkMult).toBeCloseTo(1.9);
+    expect(lv20.atkMult).toBeCloseTo(2.9);
+    // V1.3: mid-combat leveling does NOT inflate MaxHP (only intermission Tree Heart Nourishment + Armor does)
+    expect(lv20.maxHp).toBe(100);
     expect(lv20.attackCadenceMult).toBeLessThanOrEqual(1.8);
     expect(lv20.critChanceBonus).toBeLessThanOrEqual(0.35);
 
@@ -193,8 +194,8 @@ describe('ShopSystem & V1.1-P3 Progression/Catalogs', () => {
     });
   });
 
-  it('registers all 13 ecological monsters and all 18 bespoke class weapons', () => {
-    expect(Object.keys(MONSTER_CONFIGS)).toHaveLength(13);
+  it('registers all 27 ecological monsters and all 18 bespoke class weapons', () => {
+    expect(Object.keys(MONSTER_CONFIGS)).toHaveLength(27);
     for (const cfg of Object.values(MONSTER_CONFIGS)) {
       expect(cfg.maxHp).toBeGreaterThan(0);
       expect(cfg.moveSpeed).toBeGreaterThan(0);

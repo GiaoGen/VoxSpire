@@ -14,11 +14,11 @@ export const ENGINE_CONSTANTS = {
   /** Minimum horizontal delta before flipping facing direction (hysteresis) */
   FACING_HYSTERESIS_PX: 6,
   /** Hero invulnerability window after taking damage */
-  HERO_INVULN_SEC: 0.6,
+  HERO_INVULN_SEC: 0.45,
   /** Hero speech shield grace window after stopping speech */
   SPEECH_SHIELD_GRACE_SEC: 0.3,
-  /** Speech shield incoming damage reduction (30%) */
-  SPEECH_SHIELD_REDUCTION: 0.3,
+  /** Speech shield incoming damage reduction (20%, aligned with Standard difficulty) */
+  SPEECH_SHIELD_REDUCTION: 0.2,
   /** Hero death slow-mo scale & duration */
   DEATH_SLOWMO_SCALE: 0.25,
   DEATH_SLOWMO_SEC: 0.6,
@@ -42,12 +42,13 @@ export const ENGINE_CONSTANTS = {
   LIGHT_SILENCE_SHRINK_DELAY_SEC: 3.0,
   LIGHT_SILENCE_RADIUS: 56,
   /** Coin magnet pickup radius */
-  COIN_MAGNET_RADIUS: 62,
+  COIN_MAGNET_RADIUS: 92,
   COIN_COLLECT_RADIUS: 14,
   /** Bottom HUD safe zone margin inside logical canvas */
   HUD_BOTTOM_SAFE_Y: 304,
-  /** Knight passive heal on high-density crit */
+  /** Knight passive heal on high-density crit & internal cooldown */
   KNIGHT_CRIT_HEAL: 5,
+  KNIGHT_CRIT_HEAL_ICD_SEC: 3.5,
   /** Ranger combo stacks needed for screen-piercing golden feather arrow */
   RANGER_GOLDEN_COMBO: 5,
   /** Stage 2: Space Focus Slow-Mo & Breathless Chant (屏息咏唱) */

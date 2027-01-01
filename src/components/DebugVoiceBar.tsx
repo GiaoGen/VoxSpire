@@ -469,6 +469,14 @@ export default function DebugVoiceBar({ engineRef }: DebugVoiceBarProps) {
           >
             30怪压测
           </button>
+          <button
+            type="button"
+            onClick={() => engineRef.current?.debugTriggerChestRest()}
+            className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 text-[11px] text-[#FFD166] hover:bg-[#563A2B]"
+            title="一键进入波间开箱与红色倒计时休整流程"
+          >
+            🎁测宝箱
+          </button>
         </div>
 
         {/* Live Switchers */}

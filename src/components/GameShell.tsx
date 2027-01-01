@@ -19,7 +19,8 @@ export default function GameShell() {
   const hydrated = useMetaStore((s) => s.hydrated);
   const tutorialCompleted = useMetaStore((s) => s.tutorialCompleted);
   const selectedHeroId = useMetaStore((s) => s.selectedHeroId);
-  const weaponLevels = useMetaStore((s) => s.weaponLevels);
+  const selectedMapId = useMetaStore((s) => s.selectedMapId);
+  const selectedDifficulty = useMetaStore((s) => s.selectedDifficulty);
   const settings = useMetaStore((s) => s.settings);
 
   const [stage, setStage] = useState<AppViewStage | null>(null);
@@ -88,12 +89,13 @@ export default function GameShell() {
   const handleStartRun = useCallback((opts: RunStartOptions) => {
     const meta = useMetaStore.getState();
     const heroId: HeroId = opts.heroId ?? meta.selectedHeroId;
-    const level = opts.weaponLevel ?? meta.weaponLevels[heroId] ?? 1;
     const enrichedOpts: RunStartOptions = {
       ...opts,
       heroId,
-      weaponLevel: level,
-      weaponTier: opts.weaponTier ?? getWeaponTierForLevel(level),
+      difficulty: opts.difficulty ?? meta.selectedDifficulty,
+      mapId: opts.mapId ?? meta.selectedMapId,
+      weaponLevel: 1,
+      weaponTier: 1,
       locale: opts.locale ?? meta.settings.locale,
       isTutorial: false,
     };
@@ -123,17 +125,19 @@ export default function GameShell() {
     const meta = useMetaStore.getState();
     const heroId: HeroId =
       activeRunOpts?.heroId ?? lastResult?.heroId ?? meta.selectedHeroId;
-    const updatedLevel = meta.weaponLevels[heroId] ?? 1;
     const nextOpts: RunStartOptions = {
       mode: activeRunOpts?.mode ?? lastResult?.mode ?? 'free',
       topicId: activeRunOpts?.topicId ?? lastResult?.topicId,
       customTopicTitle: activeRunOpts?.customTopicTitle,
       freeDurationSec: activeRunOpts?.freeDurationSec ?? 0,
+      adhdSeedWord: undefined, // Roll a fresh random ADHD seed word on replay!
+      adhdSeedEmoji: undefined,
       heroId,
-      weaponLevel: updatedLevel,
-      weaponTier: getWeaponTierForLevel(updatedLevel),
+      difficulty: activeRunOpts?.difficulty ?? meta.selectedDifficulty,
+      mapId: activeRunOpts?.mapId ?? meta.selectedMapId,
+      weaponLevel: 1,
+      weaponTier: 1,
       locale: meta.settings.locale,
-      startFloor: 1,
       isTutorial: false,
     };
 
@@ -176,10 +180,8 @@ export default function GameShell() {
     );
   }
 
-  const tutorialHeroLevel = weaponLevels[selectedHeroId] ?? 1;
-  const runHeroId: HeroId = activeRunOpts?.heroId ?? selectedHeroId;
-  const runWeaponLevel =
-    activeRunOpts?.weaponLevel ?? weaponLevels[runHeroId] ?? 1;
+  const tutorialHeroLevel = 1;
+  const runWeaponLevel = 1;
 
   return (
     <div className="relative min-h-screen w-full bg-[#141A16] text-[#F4E6CC]">
@@ -253,10 +255,11 @@ export default function GameShell() {
               mode: 'free',
               freeDurationSec: 0,
               heroId: selectedHeroId,
-              weaponLevel: tutorialHeroLevel,
-              weaponTier: getWeaponTierForLevel(tutorialHeroLevel),
+              difficulty: selectedDifficulty,
+              mapId: selectedMapId,
+              weaponLevel: 1,
+              weaponTier: 1,
               locale: settings.locale,
-              startFloor: 1,
             }
           }
           weaponLevel={runWeaponLevel}

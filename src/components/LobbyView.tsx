@@ -4,12 +4,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import LeaderboardPanel from '@/components/LeaderboardPanel';
+import {
+  pickRandomAdhdSeed,
+  type AdhdSeedWord,
+} from '@/config/adhdSeeds';
 import { HERO_CONFIGS, HERO_LIST } from '@/config/characters';
+import {
+  DIFFICULTY_LIST,
+  getDifficultyPreset,
+} from '@/config/difficulty';
+import { SELECTABLE_MAPS } from '@/config/layers';
 import { ENDLESS_BOARD_KEY } from '@/config/leaderboard';
 import { FREE_DURATION_OPTIONS } from '@/config/run';
 import { DEBATE_TOPICS } from '@/config/topics';
 import { WEAPON_RARITY_META, getWeaponsForHero } from '@/config/weapons';
 import type {
+  DifficultyId,
   FreeDurationOption,
   GameMode,
   HeroId,
@@ -17,12 +27,7 @@ import type {
   WeaponTier,
 } from '@/game/core/types';
 import type { LocaleCode } from '@/locales/types';
-import {
-  getNextWeaponUpgradeCost,
-  getWeaponAtkMultiplier,
-  getWeaponTierForLevel,
-  useMetaStore,
-} from '@/store/useMetaStore';
+import { useMetaStore } from '@/store/useMetaStore';
 import { MicMeter, type MicMeterError } from '@/voice/MicMeter';
 
 export interface LobbyViewProps {
@@ -44,24 +49,6 @@ const FIRE_Y = 74;
 // Hero standing beside the campfire facing right
 const HERO_X = 76;
 const HERO_Y = 118;
-
-const EVOLUTION_LABELS: Record<
-  HeroId,
-  { lv3Fx: string; lv5Fx: string }
-> = {
-  acorn_knight: {
-    lv3Fx: '强化琥珀月牙剑气',
-    lv5Fx: '双重裂空圣树光刃',
-  },
-  firefly_weaver: {
-    lv3Fx: '双发追踪萤火能量球',
-    lv5Fx: '三连螺旋星轨星爆',
-  },
-  feather_ranger: {
-    lv3Fx: '疾风二连穿透羽箭',
-    lv5Fx: '三矢齐发 + 金羽重箭',
-  },
-};
 
 interface EmberParticle {
   x: number;
@@ -127,15 +114,17 @@ export default function LobbyView({
   onOpenSettings,
 }: LobbyViewProps) {
   const coins = useMetaStore((s) => s.coins);
-  const weaponLevels = useMetaStore((s) => s.weaponLevels);
   const bestScore = useMetaStore((s) => s.bestScore);
   const playerName = useMetaStore((s) => s.playerName);
   const runHistory = useMetaStore((s) => s.runHistory);
   const selectedHeroId = useMetaStore((s) => s.selectedHeroId);
+  const selectedMapId = useMetaStore((s) => s.selectedMapId);
+  const selectedDifficulty = useMetaStore((s) => s.selectedDifficulty);
   const settings = useMetaStore((s) => s.settings);
   const setSelectedHero = useMetaStore((s) => s.setSelectedHero);
+  const setSelectedMap = useMetaStore((s) => s.setSelectedMap);
+  const setSelectedDifficulty = useMetaStore((s) => s.setSelectedDifficulty);
   const setPlayerName = useMetaStore((s) => s.setPlayerName);
-  const upgradeHeroWeapon = useMetaStore((s) => s.upgradeHeroWeapon);
   const updateSettings = useMetaStore((s) => s.updateSettings);
 
   const [activeTab, setActiveTab] = useState<'camp' | 'leaderboard'>('camp');
@@ -147,17 +136,16 @@ export default function LobbyView({
   const [customTopicTitle, setCustomTopicTitle] = useState('');
   const [freeDurationSec, setFreeDurationSec] =
     useState<FreeDurationOption>(0);
+  const [adhdSeed, setAdhdSeed] = useState<AdhdSeedWord>(() =>
+    pickRandomAdhdSeed()
+  );
+  const [customAdhdWord, setCustomAdhdWord] = useState('');
 
   // Showcase attack preview trigger (starts at 0 so initial mount idles calmly)
   const [previewTrigger, setPreviewTrigger] = useState<{
     nonce: number;
     fromUpgrade: boolean;
   }>({ nonce: 0, fromUpgrade: false });
-
-  const [upgradeNotice, setUpgradeNotice] = useState<{
-    text: string;
-    tone: 'gold' | 'leaf' | 'crimson';
-  } | null>(null);
 
   // MicMeter test state
   const micMeterRef = useRef<MicMeter | null>(null);
@@ -170,22 +158,8 @@ export default function LobbyView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const heroConfig = HERO_CONFIGS[selectedHeroId] ?? HERO_CONFIGS.acorn_knight;
-  const currentWeaponLevel = Math.max(
-    1,
-    Math.min(5, weaponLevels[selectedHeroId] ?? 1)
-  );
-  const currentWeaponTier = getWeaponTierForLevel(currentWeaponLevel);
-  const currentAtkMult = getWeaponAtkMultiplier(currentWeaponLevel);
-  const currentEffectiveAtk = Math.round(heroConfig.baseAtk * currentAtkMult);
-  const nextUpgradeCost = getNextWeaponUpgradeCost(currentWeaponLevel);
-  const nextEffectiveAtk =
-    currentWeaponLevel < 5
-      ? Math.round(
-          heroConfig.baseAtk * getWeaponAtkMultiplier(currentWeaponLevel + 1)
-        )
-      : currentEffectiveAtk;
-  const canAffordUpgrade =
-    nextUpgradeCost !== null && coins >= nextUpgradeCost;
+  const currentWeaponTier = 1 as WeaponTier;
+  const activeDifficultyPreset = getDifficultyPreset(selectedDifficulty);
 
   const hasByokKey = Boolean(
     settings.byok?.apiKey && settings.byok.apiKey.trim().length > 0
@@ -219,13 +193,6 @@ export default function LobbyView({
       stopMicTest();
     };
   }, [stopMicTest]);
-
-  // Auto-clear blacksmith notice after 3.2s
-  useEffect(() => {
-    if (!upgradeNotice) return;
-    const timer = window.setTimeout(() => setUpgradeNotice(null), 3200);
-    return () => window.clearTimeout(timer);
-  }, [upgradeNotice]);
 
   const handleToggleMicTest = async () => {
     if (micBusy) return;
@@ -268,35 +235,9 @@ export default function LobbyView({
 
   const handleSelectHero = (heroId: HeroId) => {
     setSelectedHero(heroId);
-    setUpgradeNotice(null);
     setPreviewTrigger((prev) => ({
       nonce: prev.nonce + 1,
       fromUpgrade: false,
-    }));
-  };
-
-  const handleUpgradeWeapon = () => {
-    if (nextUpgradeCost === null) return;
-    const res = upgradeHeroWeapon(selectedHeroId);
-    if (!res.ok) {
-      setUpgradeNotice({
-        text: `金币不足，还差 ${Math.max(0, nextUpgradeCost - coins)} 金币`,
-        tone: 'crimson',
-      });
-      return;
-    }
-    const newTier = getWeaponTierForLevel(res.newLevel);
-    const evolvedName = heroConfig.weaponNames[newTier];
-    const isEvolution = res.newLevel === 3 || res.newLevel === 5;
-    setUpgradeNotice({
-      text: isEvolution
-        ? `★ 武器进化解锁！${evolvedName}（Lv.${res.newLevel}）`
-        : `锻造成功！${heroConfig.name} 武器升至 Lv.${res.newLevel}`,
-      tone: isEvolution ? 'gold' : 'leaf',
-    });
-    setPreviewTrigger((prev) => ({
-      nonce: prev.nonce + 1,
-      fromUpgrade: true,
     }));
   };
 
@@ -307,6 +248,7 @@ export default function LobbyView({
   const handleStartRun = () => {
     stopMicTest();
     const trimmedCustom = customTopicTitle.trim();
+    const trimmedAdhd = customAdhdWord.trim();
     onStartRun({
       mode,
       topicId: mode === 'topic' ? topicId : undefined,
@@ -315,9 +257,17 @@ export default function LobbyView({
           ? trimmedCustom
           : undefined,
       freeDurationSec: mode === 'free' ? freeDurationSec : undefined,
+      adhdSeedWord:
+        mode === 'free'
+          ? trimmedAdhd || (isEn ? adhdSeed.wordEn : adhdSeed.wordZh)
+          : undefined,
+      adhdSeedEmoji:
+        mode === 'free' ? (trimmedAdhd ? '⚡' : adhdSeed.emoji) : undefined,
       heroId: selectedHeroId,
-      weaponLevel: currentWeaponLevel,
-      weaponTier: currentWeaponTier,
+      difficulty: selectedDifficulty,
+      mapId: selectedMapId,
+      weaponLevel: 1,
+      weaponTier: 1,
       locale: settings.locale,
     });
   };
@@ -1034,11 +984,7 @@ export default function LobbyView({
                   </span>
                   <span className="text-[#B8946A]">·</span>
                   <span className="text-[#FFD166]">
-                    Lv.{currentWeaponLevel}{' '}
-                    {heroConfig.weaponNames[currentWeaponTier].replace(
-                      /^Lv\.\d+\s*/,
-                      ''
-                    )}
+                    {heroConfig.title} · 局内开箱获取 6 把专属武器
                   </span>
                 </div>
 
@@ -1062,11 +1008,7 @@ export default function LobbyView({
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               {HERO_LIST.map((hero) => {
                 const isSelected = hero.id === selectedHeroId;
-                const lv = Math.max(1, Math.min(5, weaponLevels[hero.id] ?? 1));
-                const tier = getWeaponTierForLevel(lv);
-                const effAtk = Math.round(
-                  hero.baseAtk * getWeaponAtkMultiplier(lv)
-                );
+                const starterWeapon = getWeaponsForHero(hero.id)[0];
 
                 return (
                   <button
@@ -1109,9 +1051,6 @@ export default function LobbyView({
                             <div className="font-pixel-8 text-[10px] text-[#DFC9A4]">
                               {hero.title}
                             </div>
-                            <div className="mt-0.5 font-pixel-8 text-[10px] text-[#FFD166]">
-                              武器 Lv.{lv}/5
-                            </div>
                           </div>
                         </div>
                       </div>
@@ -1128,7 +1067,9 @@ export default function LobbyView({
                           />
                           HP {hero.maxHp}
                         </span>
-                        <span className="text-[#FFD166]">ATK {effAtk}</span>
+                        <span className="text-[#FFD166]">
+                          ATK {hero.baseAtk}
+                        </span>
                       </div>
 
                       {/* Passive */}
@@ -1140,23 +1081,25 @@ export default function LobbyView({
                       </p>
                     </div>
 
-                    {/* Weapon name footer */}
-                    <div className="mt-2 flex items-center justify-between gap-1.5 border border-[#3B2621] bg-[#141A16]/85 px-2 py-1">
-                      <span className="truncate font-pixel-8 text-[10px] text-[#FFF1B8]">
-                        {hero.weaponNames[tier]}
-                      </span>
-                      <img
-                        src={`/assets/${hero.weaponTextures[tier]}.png`}
-                        alt={hero.weaponNames[tier]}
-                        className="pixel-art h-4 w-auto shrink-0"
-                      />
-                    </div>
+                    {/* Starter weapon footer */}
+                    {starterWeapon && (
+                      <div className="mt-2 flex items-center justify-between gap-1.5 border border-[#3B2621] bg-[#141A16]/85 px-2 py-1">
+                        <span className="truncate font-pixel-8 text-[10px] text-[#FFF1B8]">
+                          初始：{starterWeapon.nameZh}
+                        </span>
+                        <img
+                          src={starterWeapon.iconPath}
+                          alt={starterWeapon.nameZh}
+                          className="pixel-art h-4 w-auto shrink-0"
+                        />
+                      </div>
+                    )}
                   </button>
                 );
               })}
             </div>
 
-            {/* Blacksmith Workbench Panel (木匠台铁匠铺) */}
+            {/* V1.2 Hero 6-Weapon Arsenal Showcase (Replaces Blacksmith — fair roguelite chest drops) */}
             <div
               className="border-2 border-[#8A6244] bg-[#2A1A14]/95 p-3"
               style={{
@@ -1166,160 +1109,75 @@ export default function LobbyView({
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5A3D30] pb-2">
                 <div className="flex items-center gap-2">
                   <span className="border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-8 text-[10px] text-[#FFD166]">
-                    木匠台铁匠铺
+                    武器图鉴
                   </span>
                   <span className="text-sm text-[#FFF1B8]">
-                    {heroConfig.name} ·{' '}
-                    {heroConfig.weaponNames[currentWeaponTier]}
+                    {heroConfig.name} · 局内宝箱可获得 6 把专属武器
                   </span>
                 </div>
-                <span className="font-pixel-8 text-xs text-[#FFD166]">
-                  Lv.{currentWeaponLevel}/5
+                <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
+                  每波休整自动开箱成长
                 </span>
               </div>
 
-              <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                {/* Weapon Visual + Evolution Milestones */}
-                <div className="flex flex-1 flex-col gap-2">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-12 w-16 shrink-0 items-center justify-center border-2 border-[#5A3D30] bg-[#141A16]">
-                      <img
-                        src={`/assets/${heroConfig.weaponTextures[currentWeaponTier]}.png`}
-                        alt={heroConfig.weaponNames[currentWeaponTier]}
-                        className="pixel-art max-h-9 max-w-14 object-contain"
-                      />
-                    </div>
-
-                    <div className="text-xs">
-                      <div className="text-[#F4E6CC]">
-                        当前有效攻击：
-                        <strong className="text-[#FFD166]">
-                          {currentEffectiveAtk}
-                        </strong>
-                        {currentWeaponLevel < 5 && (
-                          <span className="ml-2 text-[#B5CF6A]">
-                            → 下级 {nextEffectiveAtk} (+12%)
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 flex flex-wrap gap-1.5 font-pixel-8 text-[10px]">
-                        <span
-                          className={`border px-1.5 py-0.5 ${
-                            currentWeaponLevel >= 3
-                              ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7]'
-                              : 'border-[#5A3D30] bg-[#141A16] text-[#B8946A]'
-                          }`}
-                        >
-                          {currentWeaponLevel >= 3 ? '✓ ' : ''}Lv.3 进阶形态 ·{' '}
-                          {EVOLUTION_LABELS[selectedHeroId].lv3Fx}
-                        </span>
-                        <span
-                          className={`border px-1.5 py-0.5 ${
-                            currentWeaponLevel >= 5
-                              ? 'border-[#FFD166] bg-[#6B3320] text-[#FFF1B8]'
-                              : 'border-[#5A3D30] bg-[#141A16] text-[#B8946A]'
-                          }`}
-                        >
-                          {currentWeaponLevel >= 5 ? '★ ' : ''}Lv.5 终极形态 ·{' '}
-                          {EVOLUTION_LABELS[selectedHeroId].lv5Fx}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Upgrade Action Button */}
-                <div className="flex shrink-0 flex-col items-stretch sm:items-end">
-                  {nextUpgradeCost === null ? (
+              <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {heroArsenal.map((w) => {
+                  const rm = WEAPON_RARITY_META[w.rarity];
+                  return (
                     <button
+                      key={w.id}
                       type="button"
-                      disabled
-                      className="cursor-not-allowed border-2 border-[#FFD166] bg-[#3E2A20] px-4 py-2 text-xs text-[#FFD166] opacity-90"
+                      onClick={() =>
+                        setPreviewTrigger((prev) => ({
+                          nonce: prev.nonce + 1,
+                          fromUpgrade: false,
+                        }))
+                      }
+                      className="flex cursor-pointer flex-col justify-between border-2 bg-[#141A16]/92 p-2 text-left transition-colors hover:bg-[#1F2A22]"
+                      style={{ borderColor: rm.borderHex }}
                     >
-                      ★ 已满级 Lv.5 MAX
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={!canAffordUpgrade}
-                        onClick={handleUpgradeWeapon}
-                        className={`flex items-center justify-center gap-1.5 border-2 px-4 py-2 text-xs transition-colors ${
-                          canAffordUpgrade
-                            ? 'cursor-pointer border-[#FFD166] bg-[#B25A2E] text-[#FFF8E7] hover:bg-[#E07A3A] active:translate-y-px'
-                            : 'cursor-not-allowed border-[#5A3D30] bg-[#1F2A22] text-[#B8946A] opacity-70'
-                        }`}
-                      >
-                        <img
-                          src="/assets/ui/icon_coin.png"
-                          alt=""
-                          width={14}
-                          height={14}
-                          className="pixel-art shrink-0"
-                        />
-                        <span>升级武器 · 消耗 {nextUpgradeCost} 金币</span>
-                      </button>
-                      {!canAffordUpgrade && (
-                        <span className="mt-1 font-pixel-8 text-[10px] text-[#F08A6E]">
-                          金币不足（还差 {nextUpgradeCost - coins}）
-                        </span>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {upgradeNotice && (
-                <div
-                  className={`mt-2 border px-2.5 py-1 text-xs ${
-                    upgradeNotice.tone === 'gold'
-                      ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
-                      : upgradeNotice.tone === 'leaf'
-                        ? 'border-[#B5CF6A] bg-[#1E3A2A] text-[#FFF8E7]'
-                        : 'border-[#D9584E] bg-[#6A2430]/75 text-[#FFF8E7]'
-                  }`}
-                >
-                  {upgradeNotice.text}
-                </div>
-              )}
-
-              {/* V1.1 Hero 6-Weapon Arsenal Preview Strip */}
-              <div className="mt-2.5 border-t border-[#5A3D30] pt-2">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="font-pixel-8 text-[9px] text-[#DFC9A4]">
-                    ✦ 局内商店可解锁 · {heroConfig.name} 专属武器库（6 把）
-                  </span>
-                  <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                    每把独立弹道与打击特效
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                  {heroArsenal.map((w) => {
-                    const rm = WEAPON_RARITY_META[w.rarity];
-                    return (
-                      <div
-                        key={w.id}
-                        title={`${w.nameZh}（${rm.labelZh}）· ${w.vfxTagZh} — ${w.descriptionZh}`}
-                        className="flex flex-col items-center border bg-[#141A16]/90 px-1.5 py-1 text-center"
-                        style={{ borderColor: rm.borderHex }}
-                      >
-                        <img
-                          src={w.iconPath}
-                          alt={w.nameZh}
-                          width={22}
-                          height={22}
-                          className="pixel-art h-5 w-5 object-contain"
-                        />
-                        <span
-                          className="mt-0.5 w-full truncate font-pixel-8 text-[9px]"
-                          style={{ color: rm.textHex }}
+                      <div className="flex items-center gap-2">
+                        <div
+                          className="flex h-9 w-9 shrink-0 items-center justify-center border bg-[#1F2A22]"
+                          style={{ borderColor: rm.borderHex }}
                         >
-                          {w.nameZh}
-                        </span>
+                          <img
+                            src={w.iconPath}
+                            alt={w.nameZh}
+                            width={26}
+                            height={26}
+                            className="pixel-art h-6 w-6 object-contain"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div
+                            className="truncate text-xs"
+                            style={{ color: rm.textHex }}
+                          >
+                            {isEn ? w.nameEn : w.nameZh}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1 font-pixel-8 text-[9px]">
+                            <span
+                              className="border px-1"
+                              style={{
+                                borderColor: rm.borderHex,
+                                color: rm.textHex,
+                              }}
+                            >
+                              {isEn ? rm.labelEn : rm.labelZh}
+                            </span>
+                            <span className="truncate text-[#DFC9A4]">
+                              {isEn ? w.vfxTagEn : w.vfxTagZh}
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
+                      <p className="mt-1.5 line-clamp-2 text-[10px] leading-snug text-[#B8946A]">
+                        {isEn ? w.descriptionEn : w.descriptionZh}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </section>
@@ -1348,9 +1206,9 @@ export default function LobbyView({
                           : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
                       }`}
                     >
-                      <div className="text-xs sm:text-sm">⚔ 议题闯关</div>
+                      <div className="text-xs sm:text-sm">⚔ 议题辩论</div>
                       <div className="mt-0.5 font-pixel-8 text-[10px] text-[#B8946A]">
-                        4层严苛积分 + 立绘过场
+                        3 轮肉鸽辩论 · 休整大字反驳
                       </div>
                     </button>
 
@@ -1363,9 +1221,9 @@ export default function LobbyView({
                           : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
                       }`}
                     >
-                      <div className="text-xs sm:text-sm">🔥 无尽生存</div>
+                      <div className="text-xs sm:text-sm">⚡ ADHD 模式</div>
                       <div className="mt-0.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
-                        单场景冲分 · 冲击总榜
+                        随机起词 · 逻辑发散越远越爽
                       </div>
                     </button>
                   </div>
@@ -1454,10 +1312,53 @@ export default function LobbyView({
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2">
-                    <div className="font-pixel-8 text-[10px] tracking-wider text-[#B5CF6A]">
-                      自由攀登时长 · DURATION
+                    {/* ADHD Random Seed Word Card + Reroll Button */}
+                    <div className="border-2 border-[#B5CF6A] bg-[#141A16]/95 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-pixel-8 text-[10px] tracking-wider text-[#B5CF6A]">
+                          ⚡ 本局随机起点词 · SEED WORD
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdhdSeed((prev) => pickRandomAdhdSeed(prev.id));
+                            setCustomAdhdWord('');
+                          }}
+                          className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                        >
+                          🎲 换一词
+                        </button>
+                      </div>
+
+                      <div className="mt-2 flex items-center gap-2">
+                        <span className="text-xl leading-none">
+                          {customAdhdWord.trim() ? '⚡' : adhdSeed.emoji}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-base text-[#FFF1B8]">
+                            {customAdhdWord.trim() ||
+                              (isEn ? adhdSeed.wordEn : adhdSeed.wordZh)}
+                          </div>
+                          {!customAdhdWord.trim() && (
+                            <div className="mt-0.5 font-pixel-8 text-[9px] text-[#B8946A]">
+                              联想方向提示：{adhdSeed.starterHintZh}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        maxLength={20}
+                        value={customAdhdWord}
+                        onChange={(e) => setCustomAdhdWord(e.target.value)}
+                        placeholder="或输入任意自定义起点词（留空用上方随机词）..."
+                        className="mt-2 w-full border border-[#5A3D30] bg-[#1F2A22] px-2 py-1 text-[11px] text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
+                      />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+
+                    {/* Optional Session Duration */}
+                    <div className="grid grid-cols-4 gap-1.5">
                       {FREE_DURATION_OPTIONS.map((opt) => {
                         const active = freeDurationSec === opt.value;
                         return (
@@ -1465,29 +1366,79 @@ export default function LobbyView({
                             key={opt.value}
                             type="button"
                             onClick={() => setFreeDurationSec(opt.value)}
-                            className={`cursor-pointer border-2 px-3 py-2.5 text-center transition-colors ${
+                            className={`cursor-pointer border px-2 py-1.5 text-center transition-colors ${
                               active
                                 ? 'border-[#FFD166] bg-[#2C5234] text-[#FFF1B8]'
                                 : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
                             }`}
                           >
-                            <div className="text-sm">
+                            <div className="text-[11px]">
                               {isEn ? opt.labelEn : opt.labelZh}
-                            </div>
-                            <div className="mt-0.5 font-pixel-8 text-[10px] text-[#B5CF6A]">
-                              {opt.value === 0
-                                ? '无尽攀登 · 随时下树'
-                                : '倒计时可续时'}
                             </div>
                           </button>
                         );
                       })}
                     </div>
-                    <p className="border border-[#3B2621] bg-[#141A16]/80 p-2.5 text-xs leading-relaxed text-[#DFC9A4]">
-                      🔥 无尽生存不限定话题：聊聊日常、讲段子或练口语，开口即发声波弹！分数越高、内容越有深度，实时战功分与 AI 加分飙升越快，每跨过分数节点自动升级并开启金币兑换商店！
+
+                    <p className="border border-[#3B2621] bg-[#141A16]/80 p-2 text-[11px] leading-relaxed text-[#DFC9A4]">
+                      ⚡ 从起点词出发，用<strong className="text-[#FFD166]">说得通的逻辑</strong>越聊越远，跨界越远分越高！生硬硬跳会触发<strong className="text-[#F08A6E]">逻辑断层激怒怪群</strong>；下一句巧妙圆回来直接拿<strong className="text-[#F7B3BE]">神级圆场双倍分 + 技能卡</strong>！
                     </p>
                   </div>
                 )}
+
+                {/* Difficulty / Intensity Selector */}
+                <div className="border-t border-[#3B2621] pt-2.5">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="font-pixel-8 text-[10px] tracking-wider text-[#FFD166]">
+                      战斗强度 · INTENSITY
+                    </span>
+                    <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
+                      得分 ×{activeDifficultyPreset.scoreMult.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {DIFFICULTY_LIST.map((preset) => {
+                      const active = selectedDifficulty === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedDifficulty(preset.id as DifficultyId)
+                          }
+                          className={`cursor-pointer border-2 px-2 py-1.5 text-left transition-colors ${
+                            active
+                              ? 'text-[#FFF8E7]'
+                              : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
+                          }`}
+                          style={
+                            active
+                              ? {
+                                  borderColor: preset.accentHex,
+                                  backgroundColor: preset.bgHex,
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="text-[11px] leading-tight">
+                            {isEn ? preset.labelEn : preset.labelZh}
+                          </div>
+                          <div
+                            className="mt-0.5 font-pixel-8 text-[9px]"
+                            style={{ color: preset.accentHex }}
+                          >
+                            {preset.badgeZh} · 休整 {preset.restDurationSec}s
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-snug text-[#DFC9A4]">
+                    {isEn
+                      ? activeDifficultyPreset.descEn
+                      : activeDifficultyPreset.descZh}
+                  </p>
+                </div>
 
                 {/* Language Toggle */}
                 <div className="border-t border-[#3B2621] pt-2.5">
@@ -1522,6 +1473,79 @@ export default function LobbyView({
                     >
                       English (en-US)
                     </button>
+                  </div>
+                </div>
+
+                {/* V1.3 3 Large Biome Ecology Map Cards (Below Language Toggle) */}
+                <div className="border-t border-[#3B2621] pt-2.5">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="font-pixel-8 text-[10px] tracking-wider text-[#B5CF6A]">
+                      生态对战地图 · BIOME ARENA（3 大生态）
+                    </span>
+                    <span className="font-pixel-8 text-[10px] text-[#DFC9A4]">
+                      专属怪群 · 专属首领
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {SELECTABLE_MAPS.map((map) => {
+                      const active = selectedMapId === map.id;
+                      return (
+                        <button
+                          key={map.id}
+                          type="button"
+                          onClick={() => setSelectedMap(map.id)}
+                          className={`group flex cursor-pointer items-stretch gap-2.5 overflow-hidden border-2 p-1.5 text-left transition-colors ${
+                            active
+                              ? 'border-[#FFD166] bg-[#3E2A20]/95'
+                              : 'border-[#3B2621] bg-[#141A16]/95 hover:border-[#8A6244]'
+                          }`}
+                          style={
+                            active
+                              ? {
+                                  boxShadow:
+                                    'inset 0 0 0 1px #8A6244, 3px 3px 0 #2A1A14',
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="relative h-16 w-24 shrink-0 overflow-hidden border border-[#5A3D30] bg-[#141A16]">
+                            <img
+                              src={map.thumbPath}
+                              alt={map.nameZh}
+                              className="pixel-art h-full w-full object-cover opacity-85 group-hover:opacity-100"
+                            />
+                            {active && (
+                              <span className="absolute top-0.5 left-0.5 border border-[#FFD166] bg-[#3E2A20]/95 px-1 font-pixel-8 text-[8px] leading-none text-[#FFD166]">
+                                ★ 已选
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              <span
+                                className={`text-xs font-bold leading-none ${
+                                  active ? 'text-[#FFF1B8]' : 'text-[#F4E6CC]'
+                                }`}
+                              >
+                                {isEn ? map.nameEn : map.nameZh}
+                              </span>
+                              <span
+                                className={`border px-1.5 py-0.5 font-pixel-8 text-[9px] leading-none ${
+                                  active
+                                    ? 'border-[#FFD166] bg-[#2A1A14] text-[#FFD166]'
+                                    : 'border-[#5A3D30] bg-[#1F2A22] text-[#B5CF6A]'
+                                }`}
+                              >
+                                {map.tagZh}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-[10px] leading-snug text-[#DFC9A4]">
+                              {map.ecologyDescZh}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

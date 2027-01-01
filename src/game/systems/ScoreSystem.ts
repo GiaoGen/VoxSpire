@@ -5,9 +5,11 @@ import {
 import type { ContentEvalResult } from '@/combat-math/contentValue';
 import type {
   DensityResult,
+  FeverSnapshot,
   GameMode,
   MonsterId,
   ScoreBonusPopupSnapshot,
+  ScoreBurstEvent,
 } from '@/game/core/types';
 
 export interface ScoreSnapshot {
@@ -20,16 +22,39 @@ export interface ScoreSnapshot {
   avgContentQuality: number;
   validUtteranceCount: number;
   recentBonusPopup: ScoreBonusPopupSnapshot | null;
+  lastScoreBurst: ScoreBurstEvent | null;
+  fever: FeverSnapshot;
 }
 
 const SPEECH_COMBO_TIMEOUT_SEC = 12.0;
 const BONUS_POPUP_DURATION_SEC = 2.4;
+const SCORE_BURST_DURATION_SEC = 2.6;
+
+const FEVER_CHARGE_NORMAL = 0.18;
+const FEVER_CHARGE_CRIT = 0.28;
+const FEVER_DECAY_PER_SEC = 0.045;
+const FEVER_BASE_DURATION_SEC = 8.0;
+const FEVER_SCORE_MULT = 1.25;
+
+const TIER_ACCENTS: Readonly<Record<1 | 2 | 3, string>> = {
+  1: '#F5E6C4',
+  2: '#FFD166',
+  3: '#FF7A59',
+};
+
+function isLegendTierTag(tag: string): boolean {
+  return /神级|圆场|传说|妙语|boss/i.test(tag);
+}
 
 /**
- * V1.1 Real-time weighted scoring system:
+ * V1.1 / V1.3 Real-time weighted scoring system:
  * totalScore = combatScore (0ms kills/breaks/boss)
  *            + fluencyScore (0ms instant language density score)
  *            + aiContentScore (async delayed AI / offline content valuation bonus)
+ *
+ * V1.3 adds:
+ * - 3-tier ScoreBurstEvent emission (`tier: 1 | 2 | 3`)
+ * - Speech Flow Fever state machine (1.0 charge -> 8.0s + feverExtendSec @ 1.25x score)
  */
 export class ScoreSystem {
   private combatScore = 0;
@@ -45,6 +70,16 @@ export class ScoreSystem {
   private activePopup: ScoreBonusPopupSnapshot | null = null;
   private popupRemainingSec = 0;
 
+  private burstUid = 0;
+  private lastScoreBurst: ScoreBurstEvent | null = null;
+  private burstRemainingSec = 0;
+
+  private feverCharge = 0;
+  private feverActive = false;
+  private feverRemainingSec = 0;
+  private feverTotalSec = FEVER_BASE_DURATION_SEC;
+  private feverExtendSec = 0;
+
   reset(): void {
     this.combatScore = 0;
     this.fluencyScore = 0;
@@ -55,9 +90,37 @@ export class ScoreSystem {
     this.contentEvalHistory = [];
     this.activePopup = null;
     this.popupRemainingSec = 0;
+    this.lastScoreBurst = null;
+    this.burstRemainingSec = 0;
+    this.feverCharge = 0;
+    this.feverActive = false;
+    this.feverRemainingSec = 0;
+    this.feverTotalSec = FEVER_BASE_DURATION_SEC;
+    this.feverExtendSec = 0;
   }
 
-  update(effectiveDt: number, rawDt: number): void {
+  setFeverExtendSec(sec: number): void {
+    this.feverExtendSec = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  }
+
+  isFeverActive(): boolean {
+    return this.feverActive;
+  }
+
+  getFeverMult(): number {
+    return this.feverActive ? FEVER_SCORE_MULT : 1.0;
+  }
+
+  getFeverSnapshot(): FeverSnapshot {
+    return {
+      charge: Number(this.feverCharge.toFixed(4)),
+      active: this.feverActive,
+      remainingSec: Number(this.feverRemainingSec.toFixed(3)),
+      totalSec: Number(this.feverTotalSec.toFixed(3)),
+    };
+  }
+
+  update(effectiveDt: number, rawDt: number, speaking = false): void {
     const safeEff = Math.max(0, effectiveDt);
     const safeRaw = Math.max(0, rawDt);
 
@@ -69,12 +132,56 @@ export class ScoreSystem {
       }
     }
 
+    if (this.feverActive) {
+      this.feverRemainingSec = Math.max(0, this.feverRemainingSec - safeEff);
+      if (this.feverRemainingSec <= 0) {
+        this.feverActive = false;
+        this.feverRemainingSec = 0;
+        this.feverCharge = 0;
+      }
+    } else if (this.feverCharge > 0 && !speaking) {
+      this.feverCharge = Math.max(
+        0,
+        this.feverCharge - FEVER_DECAY_PER_SEC * safeEff
+      );
+    }
+
     if (this.popupRemainingSec > 0) {
       this.popupRemainingSec = Math.max(0, this.popupRemainingSec - safeRaw);
       if (this.popupRemainingSec <= 0) {
         this.activePopup = null;
       }
     }
+
+    if (this.burstRemainingSec > 0) {
+      this.burstRemainingSec = Math.max(0, this.burstRemainingSec - safeRaw);
+      if (this.burstRemainingSec <= 0) {
+        this.lastScoreBurst = null;
+      }
+    }
+  }
+
+  private emitScoreBurst(
+    delta: number,
+    tag: string,
+    opts?: { forceTier3?: boolean; accentHex?: string }
+  ): void {
+    if (delta <= 0) return;
+    const tier: 1 | 2 | 3 =
+      opts?.forceTier3 || delta >= 350 || isLegendTierTag(tag)
+        ? 3
+        : delta >= 100
+          ? 2
+          : 1;
+    this.lastScoreBurst = {
+      id: `burst_${++this.burstUid}`,
+      delta,
+      tier,
+      tag,
+      accentHex: opts?.accentHex ?? TIER_ACCENTS[tier],
+      createdAtMs: Date.now(),
+    };
+    this.burstRemainingSec = SCORE_BURST_DURATION_SEC;
   }
 
   getTotalScore(): number {
@@ -119,7 +226,7 @@ export class ScoreSystem {
   }
 
   /**
-   * 0ms combat kill score scaled by stage/threat multiplier.
+   * 0ms combat kill score scaled by stage/threat multiplier and active Fever.
    */
   recordKill(
     kind: MonsterId | string,
@@ -132,8 +239,14 @@ export class ScoreSystem {
     } else if (opts?.isElite) {
       base = Math.max(base, 180);
     }
-    const gained = Math.round(base * stageMult);
+    const gained = Math.round(base * stageMult * this.getFeverMult());
     this.combatScore += gained;
+    const tag = opts?.isBoss
+      ? 'BOSS 击破'
+      : opts?.isElite
+        ? '精英击破'
+        : '击杀';
+    this.emitScoreBurst(gained, tag, { forceTier3: Boolean(opts?.isBoss) });
     return gained;
   }
 
@@ -141,18 +254,22 @@ export class ScoreSystem {
    * 0ms defense break / boss shield break bonus.
    */
   recordDefenseBreak(stageMult = 1): number {
-    const gained = Math.round(120 * Math.max(1, stageMult));
+    const gained = Math.round(
+      120 * Math.max(1, stageMult) * this.getFeverMult()
+    );
     this.combatScore += gained;
+    this.emitScoreBurst(gained, '破防重击');
     return gained;
   }
 
   /**
    * 0ms instant language density score when STT returns a valid utterance (V1.1 §3.1 ②).
    * Fillers / invalid utterances yield 0 points.
+   * Charges Speech Flow Fever (+0.18 normal, +0.28 crit) and auto-triggers 8.0s+ Fever at 1.0.
    */
   recordUtteranceDensity(
     density: DensityResult,
-    opts?: { isCharged?: boolean }
+    opts?: { isCharged?: boolean; feverExtendSec?: number }
   ): number {
     if (!density.isValid || density.contentUnits.length <= 0) {
       return 0;
@@ -161,6 +278,25 @@ export class ScoreSystem {
     this.speechCombo += 1;
     this.silenceTimerSec = 0;
 
+    let justTriggeredFever = false;
+    if (!this.feverActive) {
+      const gain = density.isCrit ? FEVER_CHARGE_CRIT : FEVER_CHARGE_NORMAL;
+      this.feverCharge = Math.min(1, this.feverCharge + gain);
+      if (this.feverCharge >= 1) {
+        const extend = Math.max(
+          0,
+          opts?.feverExtendSec !== undefined
+            ? opts.feverExtendSec
+            : this.feverExtendSec
+        );
+        this.feverTotalSec = FEVER_BASE_DURATION_SEC + extend;
+        this.feverRemainingSec = this.feverTotalSec;
+        this.feverActive = true;
+        this.feverCharge = 1;
+        justTriggeredFever = true;
+      }
+    }
+
     const comboMult = this.getComboMult();
     const instantLangScore = Math.round(
       density.contentUnits.length *
@@ -168,44 +304,70 @@ export class ScoreSystem {
         (0.6 + 0.8 * density.noveltyRatio) *
         (density.isCrit ? 1.35 : 1.0) *
         (opts?.isCharged ? 1.25 : 1.0) *
-        comboMult
+        comboMult *
+        this.getFeverMult()
     );
 
     this.fluencyScore += instantLangScore;
+    const tag = justTriggeredFever
+      ? '语流沸腾！'
+      : density.isCrit
+        ? '高密暴击'
+        : '语流输出';
+    this.emitScoreBurst(instantLangScore, tag);
     return instantLangScore;
   }
 
   /**
+   * Alias for recordUtteranceDensity for V1.3 instant utterance scoring ergonomics.
+   */
+  recordUtteranceInstant(
+    density: DensityResult,
+    opts?: { isCharged?: boolean; feverExtendSec?: number }
+  ): number {
+    return this.recordUtteranceDensity(density, opts);
+  }
+
+  /**
    * Async delayed AI / offline content valuation bonus (V1.1 §3.1 ③).
-   * Emits a golden HUD popup when aiBonus > 0.
+   * Emits a golden HUD popup and tiered score burst when aiBonus > 0.
    */
   applyAiContentEval(
     evalData: ContentEvalResult,
     mode: GameMode
   ): { bonus: number; popup: ScoreBonusPopupSnapshot | null } {
     this.contentEvalHistory.push(evalData);
-    const bonus = computeAiContentBonus(evalData.totalQuality, mode);
-    if (bonus <= 0) {
+    const rawBonus = computeAiContentBonus(evalData.totalQuality, mode);
+    if (rawBonus <= 0) {
       return { bonus: 0, popup: null };
     }
 
+    const bonus = Math.round(rawBonus * this.getFeverMult());
     this.aiContentScore += bonus;
+    const tag = evalData.highlightTag || '内容加分';
     const popup: ScoreBonusPopupSnapshot = {
       id: ++this.popupUid,
       points: bonus,
-      tag: evalData.highlightTag || '内容加分',
+      tag,
       quality: evalData.totalQuality,
     };
     this.activePopup = popup;
     this.popupRemainingSec = BONUS_POPUP_DURATION_SEC;
+    this.emitScoreBurst(bonus, tag, {
+      forceTier3: evalData.totalQuality >= 92 || isLegendTierTag(tag),
+    });
     return { bonus, popup };
   }
 
   /**
-   * Debug / tutorial helper to inject score directly with a visible popup.
+   * Debug / tutorial / special event helper to inject score directly with a visible popup & burst.
    */
-  addBonusScore(points: number, tag = '奖励分'): number {
-    const safe = Math.max(0, Math.round(points));
+  addBonusScore(
+    points: number,
+    tag = '奖励分',
+    opts?: { forceTier3?: boolean }
+  ): number {
+    const safe = Math.max(0, Math.round(points * this.getFeverMult()));
     if (safe <= 0) return 0;
     this.aiContentScore += safe;
     this.activePopup = {
@@ -215,6 +377,9 @@ export class ScoreSystem {
       quality: 85,
     };
     this.popupRemainingSec = BONUS_POPUP_DURATION_SEC;
+    this.emitScoreBurst(safe, tag, {
+      forceTier3: Boolean(opts?.forceTier3) || isLegendTierTag(tag),
+    });
     return safe;
   }
 
@@ -229,6 +394,8 @@ export class ScoreSystem {
       avgContentQuality: this.getAvgContentQuality(),
       validUtteranceCount: this.validUtteranceCount,
       recentBonusPopup: this.activePopup,
+      lastScoreBurst: this.lastScoreBurst,
+      fever: this.getFeverSnapshot(),
     };
   }
 }

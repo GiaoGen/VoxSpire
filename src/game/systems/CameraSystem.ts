@@ -6,6 +6,7 @@ export type CameraMode =
   | 'RUN_INTRO'
   | 'SPACE_CHARGE'
   | 'RELEASE_SNAP'
+  | 'CHEST_FOCUS'
   | 'HIGHLIGHT_PULSE';
 
 export interface CameraTransform {
@@ -84,6 +85,12 @@ export class CameraSystem {
   private introFocusX = CENTER_X;
   private introFocusY = CENTER_Y;
 
+  // Priority 1.5: Chest opening celebration zoom-in
+  private chestFocusActive = false;
+  private chestFocusX = CENTER_X;
+  private chestFocusY = CENTER_Y;
+  private chestFocusZoom = 1.48;
+
   // Priority 3: Highlight Pulse
   private highlightActive = false;
   private highlightPriority: 'major' | 'ambient' = 'ambient';
@@ -145,6 +152,10 @@ export class CameraSystem {
     this.releaseSnapAge = 0;
     this.introActive = false;
     this.introAge = 0;
+    this.chestFocusActive = false;
+    this.chestFocusX = CENTER_X;
+    this.chestFocusY = CENTER_Y;
+    this.chestFocusZoom = 1.48;
     this.highlightActive = false;
     this.highlightAge = 0;
     this.highlightCooldownSec = 0;
@@ -182,6 +193,23 @@ export class CameraSystem {
     this._focusY = this.introFocusY;
     this._mode = this.motionMode === 'off' ? 'OVERVIEW' : 'RUN_INTRO';
     this.recomputeOffsets();
+  }
+
+  /** Priority 1.5: Smooth cinematic close-up when hero opens a Treasure Chest */
+  setChestFocus(
+    active: boolean,
+    focusX?: number,
+    focusY?: number,
+    zoom = 1.48
+  ): void {
+    this.chestFocusActive = active;
+    if (active && focusX !== undefined && focusY !== undefined) {
+      this.chestFocusX = focusX;
+      this.chestFocusY = focusY;
+      this.chestFocusZoom = clamp(zoom, 1.15, 1.65);
+      this.introActive = false;
+      this.highlightActive = false;
+    }
   }
 
   /** Priority 1: Space Charge dynamic zoom (1.26x -> 1.42x) */
@@ -353,6 +381,12 @@ export class CameraSystem {
       this._focusY += (CENTER_Y - this._focusY) * focusT;
       this.recomputeOffsets();
       return this.getTransform();
+    } else if (this.chestFocusActive) {
+      this._mode = 'CHEST_FOCUS';
+      targetZoom = this.applyMotionCap(this.chestFocusZoom);
+      targetFocusX = this.chestFocusX;
+      targetFocusY = this.chestFocusY;
+      lerpSpeed = 4.8;
     } else if (this.introActive) {
       this._mode = 'RUN_INTRO';
       if (liveHeroPos) {

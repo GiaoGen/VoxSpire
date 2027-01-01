@@ -50,6 +50,9 @@ function SettingsModalDialog({
   const [autoCastCards, setAutoCastCards] = useState(
     () => settings.autoCastCards
   );
+  const [autoBuyEquipment, setAutoBuyEquipment] = useState(
+    () => settings.autoBuyEquipment
+  );
   const [showDebugBar, setShowDebugBar] = useState(() => settings.showDebugBar);
   const [cameraMotion, setCameraMotion] = useState<CameraMotionMode>(
     () => settings.cameraMotion ?? 'standard'
@@ -109,6 +112,7 @@ function SettingsModalDialog({
       bgmVolume: Math.max(0, Math.min(1, bgmPercent / 100)),
       sfxVolume: Math.max(0, Math.min(1, sfxPercent / 100)),
       autoCastCards,
+      autoBuyEquipment,
       showDebugBar,
       cameraMotion,
       byok: nextByok,
@@ -145,6 +149,7 @@ function SettingsModalDialog({
     setBgmPercent(Math.round(fresh.bgmVolume * 100));
     setSfxPercent(Math.round(fresh.sfxVolume * 100));
     setAutoCastCards(fresh.autoCastCards);
+    setAutoBuyEquipment(fresh.autoBuyEquipment);
     setShowDebugBar(fresh.showDebugBar);
     setCameraMotion(fresh.cameraMotion);
     setApiKey(fresh.byok.apiKey);
@@ -314,6 +319,34 @@ function SettingsModalDialog({
                   {showDebugBar ? '开 ON' : '关 OFF'}
                 </span>
               </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoBuyEquipment}
+                onClick={() => setAutoBuyEquipment((v) => !v)}
+                className={`flex cursor-pointer items-center justify-between border-2 px-3 py-2 text-left transition-colors sm:col-span-2 ${
+                  autoBuyEquipment
+                    ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF8E7]'
+                    : 'border-[#5A3D30] bg-[#1F2A22] text-[#DFC9A4]'
+                }`}
+              >
+                <div>
+                  <div>🤖 铁匠铺倒计时结束自动代购最优装备</div>
+                  <div className="font-pixel-8 text-[10px] text-[#DFC9A4]">
+                    10 秒树心铁匠铺结束时自动购入最高战力提升装备
+                  </div>
+                </div>
+                <span
+                  className={`border px-1.5 py-0.5 font-pixel-8 text-[10px] ${
+                    autoBuyEquipment
+                      ? 'border-[#FFD166] bg-[#563A2B] text-[#FFF1B8]'
+                      : 'border-[#3B2621] bg-[#141A16] text-[#B8946A]'
+                  }`}
+                >
+                  {autoBuyEquipment ? '开 ON' : '关 OFF'}
+                </span>
+              </button>
             </div>
 
             {/* V1.1-P5 Camera Motion Accessibility Selector */}
@@ -430,7 +463,7 @@ function SettingsModalDialog({
                   value={sttModel}
                   onChange={(e) => setSttModel(e.target.value)}
                   placeholder="FunAudioLLM/SenseVoiceSmall"
-                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
+                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
                 />
               </div>
 
@@ -444,7 +477,7 @@ function SettingsModalDialog({
                   value={llmModelFast}
                   onChange={(e) => setLlmModelFast(e.target.value)}
                   placeholder="Qwen/Qwen2.5-14B-Instruct"
-                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
+                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
                 />
               </div>
 
@@ -458,7 +491,7 @@ function SettingsModalDialog({
                   value={llmModelSmart}
                   onChange={(e) => setLlmModelSmart(e.target.value)}
                   placeholder="deepseek-ai/DeepSeek-V3"
-                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
+                  className="w-full border-2 border-[#5A3D30] bg-[#1F2A22] px-2.5 py-1.5 text-xs text-[#FFF8E7] placeholder-[#7A5638] focus:border-[#FFD166] focus:outline-none"
                 />
               </div>
             </div>
