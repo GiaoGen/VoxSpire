@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { getDifficultyPreset } from '@/config/difficulty';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 
 const PIXEL_SCORE_SHADOW =
@@ -97,6 +98,7 @@ interface ActiveBurstView {
 
 export default function ScoreDisplay() {
   const snapshot = useGameStore((s) => s.snapshot);
+  const { isEn, t } = useT();
   const targetScore = Math.max(0, Math.floor(snapshot.score));
   const lastScoreBurst = snapshot.lastScoreBurst;
 
@@ -288,7 +290,7 @@ export default function ScoreDisplay() {
 
   return (
     <div
-      aria-label="实时总分"
+      aria-label={t('score.aria')}
       className="pointer-events-none absolute top-1 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center select-none"
     >
       <style>{SCORE_KEYFRAMES_CSS}</style>
@@ -299,7 +301,7 @@ export default function ScoreDisplay() {
 
         <span
           key={burstView ? `score-anim-${burstView.nonce}` : 'score-steady'}
-          className="inline-block font-pixel-12 text-2xl tracking-wider text-[#FFD166] sm:text-3xl"
+          className="font-pixel-tabular inline-block text-2xl tracking-wider text-[#FFD166] sm:text-3xl"
           style={{
             textShadow: PIXEL_SCORE_SHADOW,
             ...scoreAnimationStyle,
@@ -315,12 +317,12 @@ export default function ScoreDisplay() {
             style={{ textShadow: PIXEL_SUB_SHADOW }}
           >
             {feverActive && (
-              <span className="animate-pulse font-pixel-12 text-[11px] text-[#FFF1B8] sm:text-xs">
-                🔥 沸腾 ×1.25
+              <span className="font-pixel-tabular animate-pulse text-[11px] text-[#FFF1B8] sm:text-xs">
+                {t('score.feverMult')}
               </span>
             )}
             {hasCombo && (
-              <span className="font-pixel-8 text-[10px] text-[#F5A84A] sm:text-[11px]">
+              <span className="font-pixel-tabular text-[11px] text-[#F5A84A]">
                 ×{snapshot.comboMult.toFixed(1)}
               </span>
             )}
@@ -328,35 +330,41 @@ export default function ScoreDisplay() {
         )}
       </div>
 
-      {/* Ultra-thin 10px Status Sub-line */}
+      {/* Ultra-thin Status Sub-line */}
       <div
-        className="mt-0.5 flex items-center gap-1 whitespace-nowrap font-pixel-8 text-[10px] leading-none text-[#DFC9A4]"
+        className="mt-0.5 flex items-center gap-1 whitespace-nowrap font-pixel-12 text-[11px] leading-none text-[#DFC9A4]"
         style={{ textShadow: PIXEL_SUB_SHADOW }}
       >
         {adhd ? (
           <>
-            <span className="text-[#B5CF6A]">{waveText}</span>
+            <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
+              {waveText}
+            </span>
             <span className="text-[#8A6244]">·</span>
-            <span className="max-w-[128px] truncate text-[#FFF1B8]">
+            <span className="max-w-[140px] truncate text-[#FFF1B8]">
               {adhd.seedEmoji} {adhd.currentNode}
             </span>
             <span className="text-[#8A6244]">·</span>
-            <span className="text-[#A9D8EC]">跨度{adhd.currentDrift}%</span>
+            <span className="font-pixel-tabular text-[#A9D8EC]">
+              {t('score.drift', { pct: adhd.currentDrift })}
+            </span>
             {adhd.streak >= 2 && (
               <>
                 <span className="text-[#8A6244]">·</span>
-                <span className="text-[#FFD166]">{adhd.streak}连跳</span>
+                <span className="font-pixel-tabular text-[#FFD166]">
+                  {t('score.streak', { count: adhd.streak })}
+                </span>
               </>
             )}
             {snapshot.remainingTimeSec !== null && (
               <>
                 <span className="text-[#8A6244]">·</span>
                 <span
-                  className={
+                  className={`font-pixel-tabular ${
                     snapshot.isFinalCountdown
                       ? 'animate-pulse text-[#F08A6E]'
                       : 'text-[#A9D8EC]'
-                  }
+                  }`}
                 >
                   ⏱{formatShortTimer(snapshot.remainingTimeSec)}
                 </span>
@@ -365,11 +373,13 @@ export default function ScoreDisplay() {
           </>
         ) : (
           <>
-            <span className="text-[#B5CF6A]">{waveText}</span>
+            <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
+              {waveText}
+            </span>
             {snapshot.runPhase === 'COMBAT' && (
               <>
                 <span className="text-[#8A6244]">·</span>
-                <span className="text-[#F4E6CC]">
+                <span className="font-pixel-tabular text-[#F4E6CC]">
                   {formatShortTimer(snapshot.waveTimeRemainingSec)}
                 </span>
               </>
@@ -378,11 +388,11 @@ export default function ScoreDisplay() {
               <>
                 <span className="text-[#8A6244]">·</span>
                 <span
-                  className={
+                  className={`font-pixel-tabular ${
                     snapshot.isFinalCountdown
                       ? 'animate-pulse text-[#F08A6E]'
                       : 'text-[#A9D8EC]'
-                  }
+                  }`}
                 >
                   ⏱{formatShortTimer(snapshot.remainingTimeSec)}
                 </span>
@@ -390,7 +400,7 @@ export default function ScoreDisplay() {
             )}
             <span className="text-[#8A6244]">·</span>
             <span style={{ color: diffPreset.accentHex }}>
-              {diffPreset.badgeZh}
+              {isEn ? diffPreset.badgeEn : diffPreset.badgeZh}
             </span>
           </>
         )}

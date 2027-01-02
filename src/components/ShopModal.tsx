@@ -4,25 +4,31 @@
 import React from 'react';
 import { getWeaponDef, WEAPON_RARITY_META } from '@/config/weapons';
 import type { GameEngineHandle } from '@/game/core/types';
+import { type MessageKey } from '@/locales/i18n';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 
 interface ShopModalProps {
   engineRef: React.RefObject<GameEngineHandle | null>;
 }
 
-const VOICE_NUM_HINTS_ZH = ['买一', '买二', '买三', '买四'] as const;
-const VOICE_NUM_HINTS_EN = ['Buy 1', 'Buy 2', 'Buy 3', 'Buy 4'] as const;
+const VOICE_NUM_KEYS: readonly MessageKey[] = [
+  'shop.voiceBuy1',
+  'shop.voiceBuy2',
+  'shop.voiceBuy3',
+  'shop.voiceBuy4',
+];
 
 export default function ShopModal({ engineRef }: ShopModalProps) {
   const snapshot = useGameStore((s) => s.snapshot);
   const runSetupOpen = useGameStore((s) => s.runSetupOpen);
+  const { isEn, t, pickL } = useT();
 
   const shop = snapshot.shop;
   if (runSetupOpen || snapshot.runPhase !== 'SHOP_OPEN' || !shop || !shop.open) {
     return null;
   }
 
-  const isEn = snapshot.locale === 'en-US';
   const equippedWeapon = getWeaponDef(snapshot.weaponId);
   const canAffordHone = snapshot.coins >= shop.honeLevelCost;
   const canAffordReroll = snapshot.coins >= shop.rerollCost;
@@ -32,7 +38,7 @@ export default function ShopModal({ engineRef }: ShopModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={isEn ? 'Forest Gold Exchange Shop' : '树灵金币兑换商店'}
+      aria-label={t('shop.aria')}
       className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#141A16]/88 p-2 text-[#F4E6CC] sm:p-3"
     >
       <div
@@ -106,9 +112,7 @@ export default function ShopModal({ engineRef }: ShopModalProps) {
             const name = isEn ? slot.nameEn : slot.nameZh;
             const desc = isEn ? slot.descEn : slot.descZh;
             const tag = isEn ? slot.tagEn : slot.tagZh;
-            const voiceHint = isEn
-              ? VOICE_NUM_HINTS_EN[idx]
-              : VOICE_NUM_HINTS_ZH[idx];
+            const voiceHint = t(VOICE_NUM_KEYS[idx] ?? 'shop.voiceBuy1');
 
             return (
               <button
@@ -173,28 +177,28 @@ export default function ShopModal({ engineRef }: ShopModalProps) {
                   <div className="truncate text-xs font-bold leading-tight text-[#FFF1B8] group-hover:text-[#FFD166]">
                     {name}
                   </div>
-                  <div className="mt-0.5 truncate font-pixel-8 text-[8px] leading-none text-[#9BE0D8]">
+                  <div className="mt-0.5 truncate font-pixel-12 text-[11px] leading-snug text-[#9BE0D8]">
                     {tag}
                   </div>
                 </div>
 
                 {/* Description */}
-                <p className="mt-1.5 min-h-[30px] text-[10px] leading-snug text-[#DFC9A4]">
+                <p className="mt-1.5 min-h-[30px] font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
                   {desc}
                 </p>
 
                 {/* Price Footer */}
                 <div className="mt-2 flex w-full items-center justify-between border-t border-[#3B2621] pt-1.5">
-                  <span className="font-pixel-8 text-[8px] leading-none text-[#86AE4C]">
-                    「{voiceHint}」
+                  <span className="font-pixel-12 text-[11px] leading-none text-[#86AE4C]">
+                    {pickL(`“${voiceHint}”`, `「${voiceHint}」`)}
                   </span>
                   {slot.sold ? (
                     <span className="font-pixel-8 text-[9px] leading-none text-[#B5CF6A]">
-                      {isEn ? 'SOLD' : '✓ 已购'}
+                      {t('common.sold')}
                     </span>
                   ) : slot.price === 0 ? (
                     <span className="border border-[#FFD166] bg-[#2C5234] px-1.5 py-0.5 font-pixel-8 text-[9px] leading-none text-[#FFD166]">
-                      {isEn ? 'FREE' : '免费领'}
+                      {t('common.free')}
                     </span>
                   ) : (
                     <span
@@ -236,14 +240,15 @@ export default function ShopModal({ engineRef }: ShopModalProps) {
                   ? 'cursor-pointer border-[#C2973F] bg-[#3E2A20] text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#563A2B] active:translate-y-px'
                   : 'cursor-not-allowed border-[#3B2621] bg-[#141A16] text-[#7A5638]'
               }`}
-              title="按 U 或说「磨砺升级」：消耗金币无限提升角色等级（+15% ATK, +15 MaxHP）"
+              title={t('shop.honeTitle')}
             >
               <span>
-                {isEn
-                  ? `Hone Lv.${snapshot.heroLevel}→${snapshot.heroLevel + 1} (U)`
-                  : `⚔ 磨砺升级 Lv.${snapshot.heroLevel}→${snapshot.heroLevel + 1} (U)`}
+                {t('shop.honeBtn', {
+                  from: snapshot.heroLevel,
+                  to: snapshot.heroLevel + 1,
+                })}
               </span>
-              <span className="flex items-center gap-0.5 font-pixel-8 text-[10px] text-[#FFD166]">
+              <span className="flex items-center gap-0.5 font-pixel-tabular text-[11px] text-[#FFD166]">
                 <img
                   src="/assets/ui/icon_coin.png"
                   alt=""
@@ -265,10 +270,10 @@ export default function ShopModal({ engineRef }: ShopModalProps) {
                   ? 'cursor-pointer border-[#5F94B8] bg-[#253C4F] text-[#E4F6FA] hover:border-[#FFD166] hover:text-[#FFF1B8] active:translate-y-px'
                   : 'cursor-not-allowed border-[#3B2621] bg-[#141A16] text-[#7A5638]'
               }`}
-              title="按 R 或说「刷新」：刷新 4 格货架商品"
+              title={t('shop.rerollTitle')}
             >
-              <span>{isEn ? 'Reroll (R)' : '↻ 刷新货架 (R)'}</span>
-              <span className="flex items-center gap-0.5 font-pixel-8 text-[10px] text-[#FFD166]">
+              <span>{t('shop.rerollBtn')}</span>
+              <span className="flex items-center gap-0.5 font-pixel-tabular text-[11px] text-[#FFD166]">
                 <img
                   src="/assets/ui/icon_coin.png"
                   alt=""
@@ -288,12 +293,12 @@ export default function ShopModal({ engineRef }: ShopModalProps) {
             className="cursor-pointer border-2 border-[#FFD166] bg-[#2C5234] px-3.5 py-1.5 text-xs font-bold leading-none text-[#FFF8E7] hover:bg-[#3F6E3A] active:translate-y-px"
             style={{ boxShadow: '2px 2px 0 #141A16' }}
           >
-            {isEn ? 'Continue Fighting (Space / Enter)' : '▶ 继续战斗 (Space / Enter)'}
+            {t('shop.continueBtn')}
           </button>
         </div>
 
         {/* Voice Control Hint Footer */}
-        <div className="mt-2 flex items-center justify-center gap-1.5 border border-[#3B2621] bg-[#141A16]/90 px-2 py-1 text-[10px] text-[#B5CF6A]">
+        <div className="mt-2 flex items-center justify-center gap-1.5 border border-[#3B2621] bg-[#141A16]/90 px-2 py-1 font-pixel-12 text-[11px] text-[#B5CF6A]">
           <img
             src="/assets/ui/icon_mic.png"
             alt=""
@@ -302,9 +307,7 @@ export default function ShopModal({ engineRef }: ShopModalProps) {
             className="pixel-art shrink-0"
           />
           <span>
-            {isEn
-              ? `Voice Ready · Say "Buy 1-4", "Reroll", "Level Up", or "Continue" · Score ${snapshot.score.toLocaleString()}`
-              : `语音直控已开启 · 说「买一~四」「刷新」「磨砺升级」「继续」 · 当前总分 ${snapshot.score.toLocaleString()}`}
+            {t('shop.voiceHint', { score: snapshot.score.toLocaleString() })}
           </span>
         </div>
       </div>

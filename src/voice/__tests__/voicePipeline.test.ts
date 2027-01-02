@@ -5,6 +5,7 @@ import {
   ECHO_GUARD_FRAMES,
   ECHO_GUARD_MULT,
   MAX_CHARGE_FRAMES,
+  MAX_SEGMENT_FRAMES,
   MIN_OPEN_THRESHOLD,
   NOISE_FLOOR_MAX,
   NOISE_FLOOR_MIN,
@@ -159,7 +160,7 @@ describe('VadEngine', () => {
     }
   });
 
-  it('prepends 200ms pre-roll on speech start and emits segment after 450ms silence', () => {
+  it('prepends 200ms pre-roll on speech start and emits segment after 650ms silence', () => {
     const vad = new VadEngine();
 
     // Feed 25 quiet frames tagged with their index so we verify exact 200ms pre-roll (frames 5..24)
@@ -176,14 +177,14 @@ describe('VadEngine', () => {
       expect(res.segment).toBeNull();
     }
 
-    // 44 frames of silence should not cut yet
+    // 64 frames of silence should not cut yet
     for (let i = 0; i < SILENCE_CUT_FRAMES - 1; i += 1) {
       const res = vad.processFrame(makeConstantFrame(0.004), 0.004);
       expect(res.speaking).toBe(true);
       expect(res.segment).toBeNull();
     }
 
-    // 45th frame of silence triggers segment emission
+    // 65th frame of silence triggers segment emission
     const cut = vad.processFrame(makeConstantFrame(0.004), 0.004);
     expect(cut.speaking).toBe(false);
     expect(cut.segment).not.toBeNull();
@@ -220,11 +221,11 @@ describe('VadEngine', () => {
     expect(emitted).toBeNull();
   });
 
-  it('splits continuous speech >= 5000ms at the lowest-RMS frame inside the 300ms search window', () => {
+  it('splits continuous speech >= 9000ms at the lowest-RMS frame inside the 300ms search window', () => {
     const vad = new VadEngine();
 
-    // Speak continuously for 500 frames (5000ms)
-    for (let i = 0; i < 500; i += 1) {
+    // Speak continuously for MAX_SEGMENT_FRAMES (900 frames = 9000ms)
+    for (let i = 0; i < MAX_SEGMENT_FRAMES; i += 1) {
       const res = vad.processFrame(makeConstantFrame(0.1), 0.1);
       expect(res.segment).toBeNull();
     }
@@ -240,11 +241,11 @@ describe('VadEngine', () => {
     }
 
     expect(cutSegment).not.toBeNull();
-    // Index 499 is the 500th frame (searchStart); 12 frames later is frame 512 => 5120ms or 5130ms
-    expect(cutSegment!.durationMs).toBeGreaterThanOrEqual(5000);
-    expect(cutSegment!.durationMs).toBeLessThanOrEqual(5300);
-    // Exact dip cut: 500 frames before loop + 12th loop frame (0-indexed) => 513 frames = 5130ms
-    expect(cutSegment!.durationMs).toBe(5130);
+    // Index 899 is the 900th frame (searchStart); 12 frames later is frame 912 => 9130ms
+    expect(cutSegment!.durationMs).toBeGreaterThanOrEqual(9000);
+    expect(cutSegment!.durationMs).toBeLessThanOrEqual(9300);
+    // Exact dip cut: 900 frames before loop + 12th loop frame (0-indexed) => 913 frames = 9130ms
+    expect(cutSegment!.durationMs).toBe(9130);
   });
 
   it('enforces 150ms (15 frames) echo protection raising open threshold by 1.8x', () => {
@@ -292,7 +293,7 @@ describe('VadEngine', () => {
       expect(res.speaking).toBe(i >= SPEECH_START_FRAMES - 1);
     }
 
-    // End with 450ms silence
+    // End with 650ms silence
     let cutSegment = null;
     for (let i = 0; i < SILENCE_CUT_FRAMES; i += 1) {
       const res = vad.processFrame(makeConstantFrame(0.004), 0.004);

@@ -2,6 +2,7 @@ import {
   computeGearItemLevel,
   GEAR_SLOT_LIST,
   generateGearItem,
+  getGearAffixLabel,
   getGuaranteedShopRarity,
   getNextRarity,
   getRarityRank,
@@ -18,6 +19,7 @@ import type {
   GearSlot,
   GearStats,
 } from '@/game/core/types';
+import { pickL } from '@/locales/i18n';
 import type { LocaleCode } from '@/locales/types';
 
 export const BLACKSMITH_DURATION_SEC = 10.0;
@@ -35,6 +37,7 @@ export interface OpenBlacksmithOptions {
   difficulty: DifficultyId;
   biomeId?: BiomeId;
   runCoins: number;
+  locale?: LocaleCode;
 }
 
 export interface RerollBlacksmithOptions {
@@ -42,6 +45,7 @@ export interface RerollBlacksmithOptions {
   difficulty?: DifficultyId;
   biomeId?: BiomeId;
   runCoins: number;
+  locale?: LocaleCode;
 }
 
 export interface BuyOfferResult {
@@ -67,22 +71,23 @@ export function computeArmorDamageReduction(armor: number): number {
 
 interface StatDiffSpec {
   readonly key: keyof GearStats;
-  readonly label: string;
+  readonly labelEn: string;
+  readonly labelZh: string;
   readonly isPct: boolean;
   readonly prefixPlus: boolean;
 }
 
 const STAT_DIFF_SPECS: readonly StatDiffSpec[] = [
-  { key: 'armor', label: '护甲', isPct: false, prefixPlus: true },
-  { key: 'maxHpBonus', label: '生命', isPct: false, prefixPlus: true },
-  { key: 'moveSpeedPct', label: '移速', isPct: true, prefixPlus: true },
-  { key: 'dodgeAgilityPct', label: '闪避灵巧', isPct: true, prefixPlus: true },
-  { key: 'atkPct', label: '攻击', isPct: true, prefixPlus: true },
-  { key: 'fireRatePct', label: '攻速', isPct: true, prefixPlus: true },
-  { key: 'critChance', label: '暴击率', isPct: true, prefixPlus: true },
-  { key: 'critDmg', label: '暴击伤害', isPct: true, prefixPlus: true },
-  { key: 'killHealAmount', label: '击杀回血', isPct: false, prefixPlus: true },
-  { key: 'coinBonusPct', label: '金币加成', isPct: true, prefixPlus: true },
+  { key: 'armor', labelEn: 'Armor', labelZh: '护甲', isPct: false, prefixPlus: true },
+  { key: 'maxHpBonus', labelEn: 'Max HP', labelZh: '生命', isPct: false, prefixPlus: true },
+  { key: 'moveSpeedPct', labelEn: 'Move Spd', labelZh: '移速', isPct: true, prefixPlus: true },
+  { key: 'dodgeAgilityPct', labelEn: 'Agility', labelZh: '闪避灵巧', isPct: true, prefixPlus: true },
+  { key: 'atkPct', labelEn: 'ATK', labelZh: '攻击', isPct: true, prefixPlus: true },
+  { key: 'fireRatePct', labelEn: 'Fire Rate', labelZh: '攻速', isPct: true, prefixPlus: true },
+  { key: 'critChance', labelEn: 'Crit Rate', labelZh: '暴击率', isPct: true, prefixPlus: true },
+  { key: 'critDmg', labelEn: 'Crit DMG', labelZh: '暴击伤害', isPct: true, prefixPlus: true },
+  { key: 'killHealAmount', labelEn: 'Kill Heal', labelZh: '击杀回血', isPct: false, prefixPlus: true },
+  { key: 'coinBonusPct', labelEn: 'Gold Bonus', labelZh: '金币加成', isPct: true, prefixPlus: true },
 ];
 
 function formatStatVal(val: number, spec: StatDiffSpec): string {
@@ -94,7 +99,8 @@ function formatStatVal(val: number, spec: StatDiffSpec): string {
 
 function buildStatDiffs(
   equipped: GearItem | undefined,
-  candidate: GearItem
+  candidate: GearItem,
+  locale: LocaleCode
 ): Array<{ label: string; deltaText: string; positive: boolean }> {
   const diffs: Array<{ label: string; deltaText: string; positive: boolean }> =
     [];
@@ -104,41 +110,48 @@ function buildStatDiffs(
     const newVal = candidate.stats[spec.key] ?? 0;
     if (oldVal === 0 && newVal === 0) continue;
 
+    const label = pickL(locale, spec.labelEn, spec.labelZh);
     if (oldVal === 0) {
       diffs.push({
-        label: spec.label,
+        label,
         deltaText: formatStatVal(newVal, spec),
         positive: newVal > 0,
       });
     } else if (Math.abs(newVal - oldVal) > 1e-6) {
       diffs.push({
-        label: spec.label,
+        label,
         deltaText: `${formatStatVal(oldVal, spec)} → ${formatStatVal(newVal, spec)}`,
         positive: newVal > oldVal,
       });
     } else {
       diffs.push({
-        label: spec.label,
-        deltaText: `${formatStatVal(newVal, spec)} (持平)`,
+        label,
+        deltaText: pickL(
+          locale,
+          `${formatStatVal(newVal, spec)} (Even)`,
+          `${formatStatVal(newVal, spec)} (持平)`
+        ),
         positive: true,
       });
     }
   }
 
+  const affixHeading = pickL(locale, 'Affix', '词条');
   if (candidate.affix) {
     const sameAffix = equipped?.affix?.id === candidate.affix.id;
     const affixImproved =
       !sameAffix ||
       candidate.affix.value >= (equipped?.affix?.value ?? 0);
     diffs.push({
-      label: '词条',
-      deltaText: candidate.affix.labelZh,
+      label: affixHeading,
+      deltaText: getGearAffixLabel(candidate.affix, locale),
       positive: affixImproved,
     });
   } else if (equipped?.affix) {
+    const lostLabel = getGearAffixLabel(equipped.affix, locale);
     diffs.push({
-      label: '词条',
-      deltaText: `失去：${equipped.affix.labelZh}`,
+      label: affixHeading,
+      deltaText: pickL(locale, `Lost: ${lostLabel}`, `失去：${lostLabel}`),
       positive: false,
     });
   }
@@ -152,6 +165,7 @@ function buildStatDiffs(
  */
 export class EquipmentSystem {
   private readonly rng: () => number;
+  private locale: LocaleCode = 'en-US';
   private equipped: Partial<Record<GearSlot, GearItem>> = {};
   private shopOpen = false;
   private offers: BlacksmithOffer[] = [];
@@ -185,6 +199,24 @@ export class EquipmentSystem {
     this.playerActedThisVisit = false;
     this.boughtAnyThisVisit = false;
     this.lastVisitContext = null;
+  }
+
+  setLocale(locale: LocaleCode): void {
+    this.locale = locale;
+    if (this.shopOpen && this.offers.length > 0) {
+      this.offers = this.offers.map((offer) => ({
+        ...offer,
+        statDiffs: buildStatDiffs(
+          this.equipped[offer.item.slot],
+          offer.item,
+          this.locale
+        ),
+      }));
+    }
+  }
+
+  getLocale(): LocaleCode {
+    return this.locale;
   }
 
   isShopOpen(): boolean {
@@ -223,6 +255,9 @@ export class EquipmentSystem {
   }
 
   openBlacksmith(opts: OpenBlacksmithOptions): BlacksmithShopSnapshot {
+    if (opts.locale) {
+      this.locale = opts.locale;
+    }
     this.shopOpen = true;
     this.remainingSec = this.totalSec;
     this.rerollCost = computeBlacksmithRerollCost(opts.completedWave);
@@ -278,6 +313,9 @@ export class EquipmentSystem {
     const difficulty =
       opts.difficulty ?? this.lastVisitContext?.difficulty ?? 'standard';
     const biomeId = opts.biomeId ?? this.lastVisitContext?.biomeId;
+    if (opts.locale) {
+      this.locale = opts.locale;
+    }
 
     this.rerollUsed = true;
     this.playerActedThisVisit = true;
@@ -389,7 +427,11 @@ export class EquipmentSystem {
 
     const bought = this.buyOffer(best.slotIndex, runCoins);
     if (bought.ok && bought.item) {
-      this.lastAutoBoughtName = bought.item.nameZh;
+      this.lastAutoBoughtName = pickL(
+        this.locale,
+        bought.item.nameEn,
+        bought.item.nameZh
+      );
     }
     return {
       ...bought,
@@ -526,7 +568,7 @@ export class EquipmentSystem {
    */
   matchVoiceCommand(
     text: string,
-    locale: LocaleCode = 'zh-CN'
+    locale: LocaleCode = this.locale
   ): BlacksmithVoiceAction | null {
     if (!this.shopOpen) return null;
     const raw = text.trim().toLowerCase();
@@ -602,9 +644,9 @@ export class EquipmentSystem {
         return 1;
       if (/(买三|买3|第三|第3|选三|选3|三号|3号|右边)/.test(raw)) return 2;
       const compact = raw.replace(/[\s,.;:!?，。！？、~～"'“”‘’()（）]/g, '');
-      if (compact === '一' || compact === '1') return 0;
-      if (compact === '二' || compact === '两' || compact === '2') return 1;
-      if (compact === '三' || compact === '3') return 2;
+      if (/^(?:一|1)$/.test(compact)) return 0;
+      if (/^(?:二|两|2)$/.test(compact)) return 1;
+      if (/^(?:三|3)$/.test(compact)) return 2;
       return null;
     };
 
@@ -643,7 +685,7 @@ export class EquipmentSystem {
       : 0;
     const netPrice = Math.max(0, item.price - tradeInRefund);
     const powerDelta = item.gearPower - (current?.gearPower ?? 0);
-    const statDiffs = buildStatDiffs(current, item);
+    const statDiffs = buildStatDiffs(current, item, this.locale);
 
     return {
       slotIndex,

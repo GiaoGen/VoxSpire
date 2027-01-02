@@ -3,9 +3,13 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { AuthModal } from '@/components/AuthModal';
 import { LeaderboardModal } from '@/components/LeaderboardPanel';
+import { QuotaBadge } from '@/components/QuotaBadge';
+import { UpgradeModal } from '@/components/UpgradeModal';
 import {
   ADHD_SEED_WORDS,
+  getAdhdSeedsForLocale,
   pickRandomAdhdSeed,
   type AdhdSeedWord,
 } from '@/config/adhdSeeds';
@@ -15,11 +19,11 @@ import {
   getDifficultyPreset,
 } from '@/config/difficulty';
 import { SELECTABLE_MAPS } from '@/config/layers';
-import { ENDLESS_BOARD_KEY } from '@/config/leaderboard';
+import { ENDLESS_BOARD_KEY, LEADERBOARD_LIMITS } from '@/config/leaderboard';
 import { FREE_DURATION_OPTIONS } from '@/config/run';
 import {
-  DEBATE_TOPICS,
   getTopicById,
+  getTopicsForLocale,
   pickRandomTopic,
   type TopicDef,
 } from '@/config/topics';
@@ -38,7 +42,9 @@ import type {
   WeaponId,
   WeaponTier,
 } from '@/game/core/types';
+import { t as translateForLocale, type LocaleId } from '@/locales/i18n';
 import type { LocaleCode } from '@/locales/types';
+import { useT } from '@/locales/useT';
 import { useMetaStore } from '@/store/useMetaStore';
 import { MicMeter, type MicMeterError } from '@/voice/MicMeter';
 
@@ -110,14 +116,14 @@ interface StarburstRing {
   duration: number;
 }
 
-function getMicErrorNotice(code: string): string {
+function getMicErrorNotice(code: string, locale: LocaleId): string {
   switch (code) {
     case 'MIC_PERMISSION_DENIED':
-      return '麦克风权限被拒绝：请在地址栏允许麦克风，或直接开局用「模拟发言」！';
+      return translateForLocale(locale, 'lobby.micErrDenied');
     case 'MIC_NOT_FOUND':
-      return '未检测到麦克风设备：请检查耳机/麦连接，或直接开局切换「模拟发言」。';
+      return translateForLocale(locale, 'lobby.micErrNotFound');
     default:
-      return '当前环境暂不支持麦克风采集：可直接开局使用「模拟发言」完整游玩。';
+      return translateForLocale(locale, 'lobby.micErrUnsupported');
   }
 }
 
@@ -126,7 +132,6 @@ interface WeaponDetailModalProps {
   activeWeaponId: WeaponId;
   heroName: string;
   heroAccentHex: string;
-  isEn: boolean;
   onSelectWeapon: (weaponId: WeaponId) => void;
   onClose: () => void;
   onPreviewAttack: () => void;
@@ -137,11 +142,11 @@ function WeaponDetailModal({
   activeWeaponId,
   heroName,
   heroAccentHex,
-  isEn,
   onSelectWeapon,
   onClose,
   onPreviewAttack,
 }: WeaponDetailModalProps) {
+  const { isEn, t } = useT();
   const activeIdx = Math.max(
     0,
     weapons.findIndex((w) => w.id === activeWeaponId)
@@ -211,7 +216,7 @@ function WeaponDetailModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭武器介绍"
+            aria-label={t('lobby.weaponCloseAria')}
             className="cursor-pointer border border-[#5A3D30] bg-[#141A16] px-2 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
           >
             ✕
@@ -245,39 +250,35 @@ function WeaponDetailModal({
             {/* Key Attributes */}
             <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs">
               <div className="flex items-center justify-between border-b border-[#3B2621] pb-1">
-                <span className="font-pixel-8 text-[10px] text-[#B8946A]">
-                  {isEn ? 'CLASS' : '专属职业'}
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  {t('lobby.weaponClass')}
                 </span>
                 <span style={{ color: heroAccentHex }}>{heroName}</span>
               </div>
               <div className="flex items-center justify-between border-b border-[#3B2621] pb-1">
-                <span className="font-pixel-8 text-[10px] text-[#B8946A]">
-                  {isEn ? 'SIGNATURE VFX' : '攻击特效'}
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  {t('lobby.weaponVfx')}
                 </span>
                 <span className="text-[#FFF1B8]">
                   {isEn ? weapon.vfxTagEn : weapon.vfxTagZh}
                 </span>
               </div>
               <div className="flex items-center justify-between border-b border-[#3B2621] pb-1">
-                <span className="font-pixel-8 text-[10px] text-[#B8946A]">
-                  {isEn ? 'DMG MULT' : '伤害倍率'}
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  {t('lobby.weaponDmgMult')}
                 </span>
-                <span className="font-pixel-8 text-[11px] text-[#FFD166]">
+                <span className="font-pixel-tabular text-xs text-[#FFD166]">
                   ×{weapon.damageMult.toFixed(2)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="font-pixel-8 text-[10px] text-[#B8946A]">
-                  {isEn ? 'ACQUIRE' : '局内获取'}
+                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  {t('lobby.weaponAcquire')}
                 </span>
                 <span className="text-[#B5CF6A]">
                   {weapon.shopPrice === 0
-                    ? isEn
-                      ? 'Starter Gear'
-                      : '初始默认装备'
-                    : isEn
-                      ? `Chest / ${weapon.shopPrice}G`
-                      : `波间宝箱 / 商店 ${weapon.shopPrice} 金`}
+                    ? t('lobby.weaponAcquireDefault')
+                    : t('lobby.weaponAcquireShop', { price: weapon.shopPrice })}
                 </span>
               </div>
             </div>
@@ -286,9 +287,9 @@ function WeaponDetailModal({
           {/* Description Parchment */}
           <div className="border-2 border-[#3B2621] bg-[#141A16]/95 p-3">
             <div className="font-pixel-8 text-[9px] tracking-wider text-[#B8946A]">
-              {isEn ? 'ARSENAL CHRONICLE' : '武器图鉴说明'}
+              {t('lobby.weaponChronicle')}
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#FFF8E7]">
+            <p className="mt-1.5 font-pixel-12 text-xs leading-relaxed text-[#FFF8E7]">
               {isEn ? weapon.descriptionEn : weapon.descriptionZh}
             </p>
           </div>
@@ -364,14 +365,14 @@ function WeaponDetailModal({
               }}
               className="cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-3 py-1 text-xs text-[#FFF1B8] hover:bg-[#563A2B] active:translate-y-px"
             >
-              ⚔ 演武预览
+              {t('lobby.previewAttack')}
             </button>
             <button
               type="button"
               onClick={onClose}
               className="cursor-pointer border-2 border-[#5A3D30] bg-[#141A16] px-3 py-1 text-xs text-[#DFC9A4] hover:border-[#B8946A] hover:text-[#FFF8E7]"
             >
-              关闭
+              {t('common.close')}
             </button>
           </div>
         </div>
@@ -399,21 +400,41 @@ export default function LobbyView({
   const setSelectedDifficulty = useMetaStore((s) => s.setSelectedDifficulty);
   const setPlayerName = useMetaStore((s) => s.setPlayerName);
   const updateSettings = useMetaStore((s) => s.updateSettings);
+  const { locale, isEn, t, pickL } = useT();
 
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [leaderboardBoardKey, setLeaderboardBoardKey] =
     useState<string>(ENDLESS_BOARD_KEY);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [quotaRefreshKey, setQuotaRefreshKey] = useState(0);
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [mode, setMode] = useState<GameMode>('topic');
-  const [activeTopic, setActiveTopic] = useState<TopicDef>(
-    () => DEBATE_TOPICS[0]
+  const [selectedTopic, setSelectedTopic] = useState<TopicDef>(
+    () => getTopicsForLocale(settings.locale)[0]
   );
   const [freeDurationSec, setFreeDurationSec] =
     useState<FreeDurationOption>(0);
-  const [adhdSeed, setAdhdSeed] = useState<AdhdSeedWord>(() =>
-    pickRandomAdhdSeed()
+  const [selectedAdhdSeed, setSelectedAdhdSeed] = useState<AdhdSeedWord>(() =>
+    pickRandomAdhdSeed(undefined, settings.locale)
   );
   const [inspectWeaponId, setInspectWeaponId] = useState<WeaponId | null>(null);
+
+  const localeTopics = getTopicsForLocale(locale);
+  const activeTopic = localeTopics.some((item) => item.id === selectedTopic.id)
+    ? selectedTopic
+    : localeTopics[0];
+  const localeSeeds = getAdhdSeedsForLocale(locale);
+  const adhdSeed = localeSeeds.some((item) => item.id === selectedAdhdSeed.id)
+    ? selectedAdhdSeed
+    : localeSeeds[0];
+
+  // Keep <html lang> synced when LobbyView renders standalone or switches locale
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
 
   // Showcase attack preview trigger (starts at 0 so initial mount idles calmly)
   const [previewTrigger, setPreviewTrigger] = useState<{
@@ -437,7 +458,6 @@ export default function LobbyView({
   const activeMapSpec =
     SELECTABLE_MAPS.find((m) => m.id === selectedMapId) ?? SELECTABLE_MAPS[0];
 
-  const isEn = settings.locale === 'en-US';
   const lastRun = runHistory.length > 0 ? runHistory[0] : null;
   const heroArsenal = getWeaponsForHero(selectedHeroId);
 
@@ -515,8 +535,16 @@ export default function LobbyView({
     }));
   };
 
-  const handleLocaleChange = (locale: LocaleCode) => {
-    updateSettings({ locale });
+  const handleLocaleChange = (nextLocale: LocaleCode) => {
+    updateSettings({ locale: nextLocale });
+    const nextTopics = getTopicsForLocale(nextLocale);
+    if (!nextTopics.some((item) => item.id === activeTopic.id)) {
+      setSelectedTopic(pickRandomTopic(undefined, nextLocale));
+    }
+    const nextSeeds = getAdhdSeedsForLocale(nextLocale);
+    if (!nextSeeds.some((item) => item.id === adhdSeed.id)) {
+      setSelectedAdhdSeed(pickRandomAdhdSeed(undefined, nextLocale));
+    }
   };
 
   const openLeaderboard = useCallback((boardKey: string) => {
@@ -538,7 +566,7 @@ export default function LobbyView({
       mapId: selectedMapId,
       weaponLevel: 1,
       weaponTier: 1,
-      locale: settings.locale,
+      locale,
     });
   };
 
@@ -556,9 +584,9 @@ export default function LobbyView({
             : undefined);
         const matchedTopic =
           (candidateId ? getTopicById(candidateId) : undefined) ??
-          DEBATE_TOPICS[0];
+          getTopicsForLocale(locale)[0];
         if (matchedTopic) {
-          setActiveTopic(matchedTopic);
+          setSelectedTopic(matchedTopic);
         }
       } else if (target.adhdSeedWord?.trim()) {
         const normalized = target.adhdSeedWord.trim().toLowerCase();
@@ -568,7 +596,7 @@ export default function LobbyView({
             item.wordEn.toLowerCase() === normalized
         );
         if (matchedSeed) {
-          setAdhdSeed(matchedSeed);
+          setSelectedAdhdSeed(matchedSeed);
         }
       }
 
@@ -587,10 +615,10 @@ export default function LobbyView({
           mapId: selectedMapId,
           weaponLevel: 1,
           weaponTier: 1,
-          locale: settings.locale,
+          locale,
         });
       } else {
-        const fallbackSeed = pickRandomAdhdSeed();
+        const fallbackSeed = pickRandomAdhdSeed(undefined, locale);
         onStartRun({
           mode: 'free',
           freeDurationSec: 0,
@@ -603,7 +631,7 @@ export default function LobbyView({
           mapId: selectedMapId,
           weaponLevel: 1,
           weaponTier: 1,
-          locale: settings.locale,
+          locale,
         });
       }
     },
@@ -615,7 +643,7 @@ export default function LobbyView({
       selectedHeroId,
       selectedDifficulty,
       selectedMapId,
-      settings.locale,
+      locale,
       isEn,
     ]
   );
@@ -1128,7 +1156,7 @@ export default function LobbyView({
     : 0;
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden bg-[#141A16] text-[#F4E6CC] lg:flex lg:h-screen lg:items-center lg:justify-center lg:overflow-hidden">
+    <div className="relative min-h-screen w-full overflow-x-hidden bg-[#141A16] text-[#F4E6CC] min-[900px]:flex min-[900px]:h-screen min-[900px]:items-center min-[900px]:justify-center min-[900px]:overflow-hidden">
       {/* Integer-crisp L0 Campfire pixel backdrop behind forest veil */}
       <div
         aria-hidden="true"
@@ -1148,36 +1176,36 @@ export default function LobbyView({
       />
 
       {/* Zero-scroll desktop shell: fits 720px–900px strictly within h-screen, centered on 1080p+ */}
-      <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1260px] flex-col gap-2 px-3 py-2 sm:px-4 lg:h-full lg:min-h-0 lg:max-h-[860px]">
+      <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1260px] flex-col gap-2 px-3 py-2 sm:px-4 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:max-h-[860px]">
         {/* Row 1: Compact Single-Line Top Header Bar (~44px) */}
         <header
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-2 border-[#5A3D30] bg-[#1F2A22]/95 px-3 py-1.5"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-2 border-[#5A3D30] bg-[#1F2A22]/95 px-3 py-1.5 min-[900px]:flex-nowrap"
           style={{
             boxShadow: 'inset 0 0 0 1px #3B2621, 3px 3px 0 #2A1A14',
           }}
         >
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-sm tracking-wide text-[#FFF1B8] sm:text-base">
-              言灵之树 · VoxSpire
+          <div className="flex shrink-0 items-center gap-2">
+            <h1 className="whitespace-nowrap text-sm tracking-wide text-[#FFF1B8] sm:text-base">
+              {t('brand.name')}
             </h1>
-            <span className="hidden border border-[#3F6E3A] bg-[#1E3A2A] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#B5CF6A] sm:inline-block">
-              L0 树下营地
+            <span className="hidden whitespace-nowrap border border-[#3F6E3A] bg-[#1E3A2A] px-1.5 py-0.5 font-pixel-12 text-[11px] leading-none text-[#B5CF6A] xl:inline-block">
+              {t('brand.campTag')}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 min-[900px]:flex-nowrap">
             {/* Editable Player Nickname */}
-            <div className="flex items-center gap-1 border-2 border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-xs">
+            <div className="flex shrink-0 items-center gap-1 border-2 border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-xs">
               <label
                 htmlFor="lobby-player-name"
                 className="font-pixel-8 text-[9px] text-[#B8946A]"
               >
-                代号
+                {t('lobby.callsign')}
               </label>
               <input
                 id="lobby-player-name"
                 type="text"
-                maxLength={16}
+                maxLength={LEADERBOARD_LIMITS.MAX_PLAYER_NAME_CHARS}
                 value={nameDraft ?? playerName}
                 onChange={(e) => setNameDraft(e.target.value)}
                 onBlur={handleCommitPlayerName}
@@ -1186,29 +1214,78 @@ export default function LobbyView({
                     e.currentTarget.blur();
                   }
                 }}
-                className="w-20 bg-transparent text-xs text-[#FFF1B8] focus:outline-none sm:w-24"
-                title="点击修改你的排行榜玩家代号"
+                className="w-20 bg-transparent text-xs text-[#FFF1B8] focus:outline-none xl:w-24"
+                title={t('lobby.editCallsignTitle')}
               />
             </div>
 
             {/* Coin Balance */}
-            <div className="flex items-center gap-1 border-2 border-[#8A6244] bg-[#2A1A14] px-2 py-0.5 text-xs text-[#FFD166]">
+            <div className="flex shrink-0 items-center gap-1 border-2 border-[#8A6244] bg-[#2A1A14] px-2 py-0.5 text-xs text-[#FFD166]">
               <img
                 src="/assets/ui/icon_coin.png"
-                alt="松果币"
+                alt={t('lobby.pineCoinAlt')}
                 width={14}
                 height={14}
                 className="pixel-art shrink-0"
               />
-              <span>{coins}</span>
+              <span className="font-pixel-tabular">{coins}</span>
             </div>
 
             {/* Personal Best Score */}
-            <div className="border-2 border-[#3F6E3A] bg-[#1E3A2A] px-2 py-0.5 text-xs text-[#FFF8E7]">
-              最高{' '}
-              <strong className="text-[#FFD166]">
+            <div className="shrink-0 whitespace-nowrap border-2 border-[#3F6E3A] bg-[#1E3A2A] px-2 py-0.5 text-xs text-[#FFF8E7]">
+              <span className="font-pixel-8 text-[9px] text-[#B5CF6A]">
+                {t('lobby.bestScore')}
+              </span>{' '}
+              <strong className="font-pixel-tabular text-[#FFD166]">
                 {bestScore.toLocaleString()}
               </strong>
+            </div>
+
+            {/* Account Tier / Quota Pill */}
+            <QuotaBadge
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onOpenUpgrade={() => setUpgradeModalOpen(true)}
+              refreshKey={quotaRefreshKey}
+            />
+
+            {/* Lightweight Pricing Link */}
+            <Link
+              href="/pricing"
+              className="shrink-0 whitespace-nowrap border-2 border-[#4A6152] bg-[#1C251F] px-2 py-0.5 font-pixel-12 text-xs text-[#E6C26E] transition-colors hover:border-[#E6C26E] hover:bg-[#232E27]"
+            >
+              {pickL('Pricing', '定价')}
+            </Link>
+
+            {/* EN | 中 Language Toggle Pill */}
+            <div
+              role="group"
+              aria-label="Language switch"
+              className="flex shrink-0 items-center border-2 border-[#5A3D30] bg-[#141A16]"
+            >
+              <button
+                type="button"
+                onClick={() => handleLocaleChange('en-US')}
+                aria-pressed={isEn}
+                className={`cursor-pointer px-2 py-0.5 font-pixel-8 text-[10px] leading-snug transition-colors ${
+                  isEn
+                    ? 'bg-[#3E2A20] text-[#FFD166]'
+                    : 'text-[#B8946A] hover:text-[#FFF1B8]'
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => handleLocaleChange('zh-CN')}
+                aria-pressed={!isEn}
+                className={`cursor-pointer border-l border-[#3B2621] px-2 py-0.5 text-[11px] leading-snug transition-colors ${
+                  !isEn
+                    ? 'bg-[#3E2A20] text-[#FFD166]'
+                    : 'text-[#B8946A] hover:text-[#FFF1B8]'
+                }`}
+              >
+                {pickL('中', '中')}
+              </button>
             </div>
 
             {/* Replay Tutorial */}
@@ -1217,7 +1294,7 @@ export default function LobbyView({
               onClick={onReplayTutorial}
               className="cursor-pointer border-2 border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-xs text-[#DFC9A4] transition-colors hover:border-[#B5CF6A] hover:text-[#FFF8E7] active:translate-y-px"
             >
-              重玩教学
+              {t('lobby.replayTutorial')}
             </button>
 
             {/* Settings */}
@@ -1233,23 +1310,15 @@ export default function LobbyView({
                 height={12}
                 className="pixel-art shrink-0"
               />
-              <span>设置</span>
+              <span>{t('lobby.settings')}</span>
             </button>
-
-            {/* Style Gallery */}
-            <Link
-              href="/dev/style"
-              className="border-2 border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-xs text-[#A9D8EC] transition-colors hover:border-[#A9D8EC] hover:text-[#E4F6FA]"
-            >
-              画廊
-            </Link>
           </div>
         </header>
 
         {/* Row 2: Main 12-Column Workspace (fills remaining desktop viewport with zero scroll) */}
-        <main className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12">
+        <main className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 min-[900px]:grid-cols-12">
           {/* LEFT COLUMN (7 cols): Campfire Showcase + Right 6-Weapon Icon Dock + 3 Hero Cards + 1-Line Last Run */}
-          <section className="flex min-h-0 flex-col gap-2 lg:col-span-7">
+          <section className="flex min-h-0 flex-col gap-2 min-[900px]:col-span-7">
             {/* Zone L1: Full-Bleed Campfire Hero Showcase with 6 Weapon Icons Floating Directly on Right */}
             <div
               className="relative min-h-[210px] flex-1 overflow-hidden border-2 border-[#8A6244] bg-[#141A16]"
@@ -1268,18 +1337,20 @@ export default function LobbyView({
                     fromUpgrade: false,
                   }))
                 }
-                title="点击播放招牌攻击演武"
+                title={t('lobby.previewAttackTitle')}
                 className="block h-full w-full cursor-pointer object-cover"
                 style={{ imageRendering: 'pixelated' }}
               />
 
               {/* Top-Left Hero Tag */}
-              <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5 border border-[#5A3D30] bg-[#141A16]/82 px-2 py-0.5 text-[11px]">
+              <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5 border border-[#5A3D30] bg-[#141A16]/82 px-2 py-0.5 text-xs">
                 <span style={{ color: heroConfig.accentHex }}>
                   {isEn ? heroConfig.nameEn : heroConfig.name}
                 </span>
                 <span className="text-[#B8946A]">·</span>
-                <span className="text-[#FFD166]">{heroConfig.title}</span>
+                <span className="text-[#FFD166]">
+                  {isEn ? heroConfig.titleEn : heroConfig.title}
+                </span>
               </div>
 
               {/* Bottom-Left Preview Trigger (stays completely clear of the right weapon icons) */}
@@ -1291,20 +1362,21 @@ export default function LobbyView({
                     fromUpgrade: false,
                   }))
                 }
-                className="absolute bottom-2.5 left-2.5 z-10 cursor-pointer border border-[#8A6244] bg-[#2A1A14]/88 px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#3E2A20]"
+                className="absolute bottom-2.5 left-2.5 z-10 cursor-pointer border border-[#8A6244] bg-[#2A1A14]/88 px-2.5 py-0.5 font-pixel-12 text-[11px] text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#3E2A20]"
               >
-                ⚔ 演武预览
+                {t('lobby.previewAttack')}
               </button>
 
               {/* 6 Class Weapon Pixel Icons Floating Directly Over the Right Side of the Campfire Scene */}
               <div
-                aria-label="当前英雄专属武器（点击查看详情）"
+                aria-label={t('lobby.heroWeaponsAria')}
                 className="absolute top-1/2 right-3 z-10 grid -translate-y-1/2 grid-cols-2 gap-2"
               >
                 {heroArsenal.map((w) => {
                   const rm = WEAPON_RARITY_META[w.rarity];
                   const isLegendary = w.rarity === 'legendary';
                   const isEpic = w.rarity === 'epic';
+                  const weaponName = isEn ? w.nameEn : w.nameZh;
                   return (
                     <button
                       key={w.id}
@@ -1313,8 +1385,10 @@ export default function LobbyView({
                         e.stopPropagation();
                         setInspectWeaponId(w.id);
                       }}
-                      aria-label={`${isEn ? w.nameEn : w.nameZh}（点击查看武器详情）`}
-                      title={`${isEn ? w.nameEn : w.nameZh} · 点击查看详情`}
+                      aria-label={t('lobby.weaponDetailAria', {
+                        name: weaponName,
+                      })}
+                      title={t('lobby.weaponDetailTitle', { name: weaponName })}
                       className="group relative flex h-12 w-12 cursor-pointer items-center justify-center border-2 bg-[#141A16]/68 p-1.5 backdrop-blur-[1px] transition-all hover:-translate-y-0.5 hover:bg-[#1F2A22]/90 sm:h-[52px] sm:w-[52px]"
                       style={{
                         borderColor: rm.borderHex,
@@ -1327,7 +1401,7 @@ export default function LobbyView({
                     >
                       <img
                         src={w.iconPath}
-                        alt={isEn ? w.nameEn : w.nameZh}
+                        alt={weaponName}
                         width={36}
                         height={36}
                         className="pixel-art h-8 w-8 object-contain transition-transform group-hover:scale-110 sm:h-9 sm:w-9"
@@ -1349,6 +1423,14 @@ export default function LobbyView({
               {HERO_LIST.map((hero) => {
                 const isSelected = hero.id === selectedHeroId;
                 const starterWeapon = getWeaponsForHero(hero.id)[0];
+                const heroName = isEn ? hero.nameEn : hero.name;
+                const heroTitle = isEn ? hero.titleEn : hero.title;
+                const passiveName = isEn
+                  ? hero.passiveNameEn
+                  : hero.passiveName;
+                const passiveDesc = isEn
+                  ? hero.passiveDescEn
+                  : hero.passiveDesc;
 
                 return (
                   <button
@@ -1374,7 +1456,7 @@ export default function LobbyView({
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#5A3D30] bg-[#141A16]">
                           <img
                             src={`/assets/heroes/${hero.id}_idle0.png`}
-                            alt={hero.name}
+                            alt={heroName}
                             width={34}
                             height={34}
                             className="pixel-art"
@@ -1385,10 +1467,10 @@ export default function LobbyView({
                             className="truncate text-sm leading-tight"
                             style={{ color: hero.accentHex }}
                           >
-                            {isEn ? hero.nameEn : hero.name}
+                            {heroName}
                           </div>
-                          <div className="mt-0.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
-                            {hero.title}
+                          <div className="mt-0.5 truncate font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
+                            {heroTitle}
                           </div>
                         </div>
                       </div>
@@ -1411,23 +1493,29 @@ export default function LobbyView({
                       </div>
 
                       {/* Passive */}
-                      <p className="mt-1.5 line-clamp-2 text-[10px] leading-snug text-[#DFC9A4]">
+                      <p className="mt-1.5 line-clamp-2 font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
                         <span className="text-[#B5CF6A]">
-                          【{hero.passiveName}】
+                          {pickL(`[${passiveName}] `, `【${passiveName}】`)}
                         </span>
-                        {hero.passiveDesc}
+                        {passiveDesc}
                       </p>
                     </div>
 
                     {/* Starter weapon mini strip */}
                     {starterWeapon && (
                       <div className="mt-1.5 flex items-center justify-between gap-1 border border-[#3B2621] bg-[#141A16]/85 px-1.5 py-0.5">
-                        <span className="truncate font-pixel-8 text-[9px] text-[#FFF1B8]">
-                          初始：{isEn ? starterWeapon.nameEn : starterWeapon.nameZh}
+                        <span className="truncate font-pixel-12 text-[11px] leading-snug text-[#FFF1B8]">
+                          {t('lobby.starterWeapon', {
+                            name: isEn
+                              ? starterWeapon.nameEn
+                              : starterWeapon.nameZh,
+                          })}
                         </span>
                         <img
                           src={starterWeapon.iconPath}
-                          alt={starterWeapon.nameZh}
+                          alt={
+                            isEn ? starterWeapon.nameEn : starterWeapon.nameZh
+                          }
                           className="pixel-art h-3.5 w-auto shrink-0"
                         />
                       </div>
@@ -1442,24 +1530,26 @@ export default function LobbyView({
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-2 border-[#3B2621] bg-[#141A16]/92 px-3 py-1.5 text-[11px]">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <span className="font-pixel-8 text-[9px] text-[#B5CF6A]">
-                    上次攀登
+                    {t('lobby.lastRun')}
                   </span>
                   <span
                     className={`font-pixel-8 text-[9px] ${
                       lastRun.victory ? 'text-[#FFD166]' : 'text-[#F08A6E]'
                     }`}
                   >
-                    {lastRun.victory ? '✓ 凯旋' : '✦ 败退'}
+                    {lastRun.victory ? t('lobby.victory') : t('lobby.defeat')}
                   </span>
-                  <span className="truncate text-[#F4E6CC]">
+                  <span className="truncate font-pixel-12 text-[11px] text-[#F4E6CC]">
                     {lastRun.mode === 'topic'
                       ? `L${lastRun.maxFloor}`
-                      : `Wave ${lastRun.waveReached ?? lastRun.maxFloor}`}{' '}
+                      : `W${lastRun.waveReached ?? lastRun.maxFloor}`}{' '}
                     · Lv.{lastRun.heroLevel ?? 1} ·{' '}
-                    <strong className="text-[#FFD166]">
-                      {(lastRun.realtimeScore ?? 0).toLocaleString()} 分
-                    </strong>{' '}
-                    · 击杀 {lastRun.kills}
+                    <strong className="font-pixel-tabular text-[#FFD166]">
+                      {t('lobby.lastRunStats', {
+                        score: (lastRun.realtimeScore ?? 0).toLocaleString(),
+                        kills: lastRun.kills,
+                      })}
+                    </strong>
                   </span>
                 </div>
                 <button
@@ -1471,16 +1561,16 @@ export default function LobbyView({
                         : ENDLESS_BOARD_KEY
                     )
                   }
-                  className="shrink-0 cursor-pointer font-pixel-8 text-[10px] text-[#FFD166] hover:underline"
+                  className="shrink-0 cursor-pointer font-pixel-12 text-[11px] text-[#FFD166] hover:underline"
                 >
-                  🏆 查看榜单 →
+                  {t('lobby.viewLeaderboard')}
                 </button>
               </div>
             )}
           </section>
 
           {/* RIGHT COLUMN (5 cols): Mode + Symmetrical Topic/ADHD Card w/ Leaderboard CTA + Intensity/Lang + 3-Col Biome Grid */}
-          <section className="flex min-h-0 flex-col lg:col-span-5">
+          <section className="flex min-h-0 flex-col min-[900px]:col-span-5">
             <div
               className="flex min-h-0 flex-1 flex-col justify-between gap-2 border-2 border-[#5A3D30] bg-[#1F2A22]/95 p-2.5"
               style={{
@@ -1489,14 +1579,14 @@ export default function LobbyView({
             >
               {/* R1: Mode Toggle */}
               <div>
-                <div className="mb-1 flex items-center justify-between">
+                <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="font-pixel-8 text-[9px] tracking-wider text-[#B5CF6A]">
-                    攀登模式 · MODE
+                    {t('lobby.modeHeading')}
                   </span>
-                  <span className="font-pixel-8 text-[9px] text-[#B8946A]">
+                  <span className="truncate font-pixel-12 text-[11px] text-[#B8946A]">
                     {mode === 'topic'
-                      ? '官方精选议题 · 3轮论战'
-                      : '逻辑发散越远分越高'}
+                      ? t('mode.topic.sub')
+                      : t('mode.adhd.sub')}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -1509,9 +1599,11 @@ export default function LobbyView({
                         : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
                     }`}
                   >
-                    <div className="text-xs font-bold">⚔ 议题辩论</div>
-                    <div className="mt-0.5 font-pixel-8 text-[9px] text-[#B8946A]">
-                      自由表达 · 休整大字反驳
+                    <div className="text-xs font-bold">
+                      ⚔ {t('mode.topic.name')}
+                    </div>
+                    <div className="mt-0.5 line-clamp-1 font-pixel-12 text-[11px] leading-snug text-[#B8946A]">
+                      {t('mode.topic.desc')}
                     </div>
                   </button>
 
@@ -1524,9 +1616,11 @@ export default function LobbyView({
                         : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
                     }`}
                   >
-                    <div className="text-xs font-bold">⚡ ADHD 模式</div>
-                    <div className="mt-0.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
-                      随机起词 · 跨界神级圆场
+                    <div className="text-xs font-bold">
+                      ⚡ {t('mode.adhd.name')}
+                    </div>
+                    <div className="mt-0.5 line-clamp-1 font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
+                      {t('mode.adhd.desc')}
                     </div>
                   </button>
                 </div>
@@ -1537,21 +1631,23 @@ export default function LobbyView({
                 <div className="flex flex-col gap-2 border-2 border-[#FFD166]/90 bg-[#141A16]/95 p-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-pixel-8 text-[9px] tracking-wider text-[#FFD166]">
-                        ⚔ 官方推荐议题
+                      <span className="font-pixel-12 text-[11px] tracking-wide text-[#FFD166]">
+                        {t('lobby.officialTopic')}
                       </span>
-                      <span className="border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 font-pixel-8 text-[8px] text-[#DFC9A4]">
+                      <span className="border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 font-pixel-8 text-[8px] uppercase text-[#DFC9A4]">
                         {isEn ? activeTopic.categoryEn : activeTopic.categoryZh}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() =>
-                        setActiveTopic((prev) => pickRandomTopic(prev.id))
+                        setSelectedTopic((prev) =>
+                          pickRandomTopic(prev.id, locale)
+                        )
                       }
-                      className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                      className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-12 text-[11px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
                     >
-                      🎲 换一题
+                      {t('lobby.rerollTopic')}
                     </button>
                   </div>
 
@@ -1560,11 +1656,15 @@ export default function LobbyView({
                       {activeTopic.emoji}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-bold text-[#FFF1B8] sm:text-base">
+                      <div className="line-clamp-2 text-sm font-bold leading-snug text-[#FFF1B8] sm:text-base">
                         {isEn ? activeTopic.titleEn : activeTopic.titleZh}
                       </div>
-                      <div className="mt-0.5 truncate font-pixel-8 text-[9px] text-[#B8946A]">
-                        思考切入：{activeTopic.promptHintZh}
+                      <div className="mt-0.5 truncate font-pixel-12 text-[11px] leading-snug text-[#B8946A]">
+                        {t('lobby.thinkingAngles', {
+                          hint: isEn
+                            ? activeTopic.promptHintEn
+                            : activeTopic.promptHintZh,
+                        })}
                       </div>
                     </div>
                   </div>
@@ -1575,9 +1675,9 @@ export default function LobbyView({
                     className="flex w-full cursor-pointer items-center justify-center gap-2 border-2 border-[#FFD166] bg-[#3E2A20] px-3 py-1.5 text-xs font-bold text-[#FFF1B8] transition-colors hover:bg-[#563A2B] active:translate-y-px"
                     style={{ boxShadow: '2px 2px 0 #2A1A14' }}
                   >
-                    <span>🏆 排行榜</span>
-                    <span className="font-pixel-8 text-[9px] font-normal text-[#FFD166]">
-                      查看金句详情 &amp; ⚔ 挑战高分
+                    <span>{t('lobby.leaderboard')}</span>
+                    <span className="truncate font-pixel-12 text-[11px] font-normal text-[#FFD166]">
+                      {t('lobby.leaderboardTopicHint')}
                     </span>
                   </button>
                 </div>
@@ -1585,21 +1685,23 @@ export default function LobbyView({
                 <div className="flex flex-col gap-2 border-2 border-[#B5CF6A]/90 bg-[#141A16]/95 p-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-pixel-8 text-[9px] tracking-wider text-[#B5CF6A]">
-                        ⚡ 本局随机起点词
+                      <span className="font-pixel-12 text-[11px] tracking-wide text-[#B5CF6A]">
+                        {t('lobby.randomSeed')}
                       </span>
-                      <span className="border border-[#3F6E3A] bg-[#1E3A2A] px-1.5 py-0.5 font-pixel-8 text-[8px] text-[#E8F5B8]">
+                      <span className="border border-[#3F6E3A] bg-[#1E3A2A] px-1.5 py-0.5 font-pixel-8 text-[8px] uppercase text-[#E8F5B8]">
                         {isEn ? adhdSeed.domainEn : adhdSeed.domainZh}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() =>
-                        setAdhdSeed((prev) => pickRandomAdhdSeed(prev.id))
+                        setSelectedAdhdSeed((prev) =>
+                          pickRandomAdhdSeed(prev.id, locale)
+                        )
                       }
-                      className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                      className="cursor-pointer border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-12 text-[11px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
                     >
-                      🎲 换一词
+                      {t('lobby.rerollSeed')}
                     </button>
                   </div>
 
@@ -1611,8 +1713,12 @@ export default function LobbyView({
                       <div className="truncate text-sm font-bold text-[#FFF1B8] sm:text-base">
                         {isEn ? adhdSeed.wordEn : adhdSeed.wordZh}
                       </div>
-                      <div className="mt-0.5 truncate font-pixel-8 text-[9px] text-[#B8946A]">
-                        联想提示：{adhdSeed.starterHintZh}
+                      <div className="mt-0.5 truncate font-pixel-12 text-[11px] leading-snug text-[#B8946A]">
+                        {t('lobby.driftHints', {
+                          hint: isEn
+                            ? adhdSeed.starterHintEn
+                            : adhdSeed.starterHintZh,
+                        })}
                       </div>
                     </div>
                   </div>
@@ -1626,7 +1732,7 @@ export default function LobbyView({
                           key={opt.value}
                           type="button"
                           onClick={() => setFreeDurationSec(opt.value)}
-                          className={`cursor-pointer border px-1.5 py-1 text-center text-[10px] transition-colors ${
+                          className={`cursor-pointer border px-1.5 py-1 text-center font-pixel-12 text-[11px] transition-colors ${
                             active
                               ? 'border-[#FFD166] bg-[#2C5234] text-[#FFF1B8]'
                               : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4] hover:border-[#8A6244]'
@@ -1644,23 +1750,25 @@ export default function LobbyView({
                     className="flex w-full cursor-pointer items-center justify-center gap-2 border-2 border-[#B5CF6A] bg-[#2C5234] px-3 py-1.5 text-xs font-bold text-[#FFF8E7] transition-colors hover:bg-[#3F6E3A] active:translate-y-px"
                     style={{ boxShadow: '2px 2px 0 #141A16' }}
                   >
-                    <span>🏆 排行榜</span>
-                    <span className="font-pixel-8 text-[9px] font-normal text-[#E8F5B8]">
-                      查看思维路线 &amp; ⚔ 挑战起点词
+                    <span>{t('lobby.leaderboard')}</span>
+                    <span className="truncate font-pixel-12 text-[11px] font-normal text-[#E8F5B8]">
+                      {t('lobby.leaderboardAdhdHint')}
                     </span>
                   </button>
                 </div>
               )}
 
-              {/* R3: Intensity (3-Col) + Single-Row Language Toggle */}
+              {/* R3: Intensity (3-Col) + Single-Row Speech Language Toggle */}
               <div className="flex flex-col gap-1.5 border-t border-[#3B2621] pt-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-pixel-8 text-[9px] tracking-wider text-[#FFD166]">
-                    战斗强度 · INTENSITY
+                    {t('lobby.intensityHeading')}
                   </span>
-                  <span className="truncate font-pixel-8 text-[9px] text-[#B5CF6A]">
-                    得分 ×{activeDifficultyPreset.scoreMult.toFixed(2)} · 休整{' '}
-                    {activeDifficultyPreset.restDurationSec}s
+                  <span className="truncate font-pixel-12 text-[11px] text-[#B5CF6A]">
+                    {t('lobby.intensityMeta', {
+                      mult: activeDifficultyPreset.scoreMult.toFixed(2),
+                      sec: activeDifficultyPreset.restDurationSec,
+                    })}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
@@ -1692,68 +1800,74 @@ export default function LobbyView({
                           {isEn ? preset.labelEn : preset.labelZh}
                         </div>
                         <div
-                          className="mt-0.5 font-pixel-8 text-[8px]"
+                          className="mt-0.5 truncate font-pixel-12 text-[10px] leading-snug"
                           style={{ color: preset.accentHex }}
                         >
-                          {preset.badgeZh} · ×{preset.scoreMult.toFixed(2)}
+                          {isEn ? preset.badgeEn : preset.badgeZh} · ×
+                          {preset.scoreMult.toFixed(2)}
                         </div>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Inline Language Row */}
+                {/* Inline Speech Language Row */}
                 <div className="flex items-center justify-between gap-2 border border-[#3B2621] bg-[#141A16]/90 px-2 py-1">
-                  <span className="font-pixel-8 text-[9px] text-[#A9D8EC]">
-                    🌐 识别语言
+                  <span className="font-pixel-12 text-[11px] text-[#A9D8EC]">
+                    {t('lobby.voiceLanguage')}
                   </span>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => handleLocaleChange('zh-CN')}
+                      onClick={() => handleLocaleChange('en-US')}
                       className={`cursor-pointer border px-2.5 py-0.5 text-[11px] transition-colors ${
-                        settings.locale === 'zh-CN'
+                        isEn
                           ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
                           : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4] hover:border-[#8A6244]'
                       }`}
                     >
-                      简体中文
+                      {t('lobby.langEn')}
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleLocaleChange('en-US')}
+                      onClick={() => handleLocaleChange('zh-CN')}
                       className={`cursor-pointer border px-2.5 py-0.5 text-[11px] transition-colors ${
-                        settings.locale === 'en-US'
+                        !isEn
                           ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
                           : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4] hover:border-[#8A6244]'
                       }`}
                     >
-                      English
+                      {t('lobby.langZh')}
                     </button>
                   </div>
                 </div>
               </div>
 
-              {/* R4: 3-Column Biome Arena Visual Cards + Selected Biome 1-Line Ecology Summary */}
+              {/* R4: 3-Column Biome Arena Visual Cards + Selected Biome 2-Line Ecology Summary */}
               <div className="flex flex-col gap-1.5 border-t border-[#3B2621] pt-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-pixel-8 text-[9px] tracking-wider text-[#B5CF6A]">
-                    生态对战地图 · BIOME ARENA
+                    {t('lobby.biomeArena')}
                   </span>
-                  <span className="font-pixel-8 text-[9px] text-[#DFC9A4]">
-                    专属怪群 · 专属首领
+                  <span className="truncate font-pixel-12 text-[11px] text-[#DFC9A4]">
+                    {t('lobby.biomeSub')}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-3 gap-1.5">
                   {SELECTABLE_MAPS.map((map) => {
                     const active = selectedMapId === map.id;
+                    const mapName = isEn ? map.nameEn : map.nameZh;
+                    const mapTag = isEn ? map.tagEn : map.tagZh;
+                    const mapEcology = isEn
+                      ? map.ecologyDescEn
+                      : map.ecologyDescZh;
                     return (
                       <button
                         key={map.id}
                         type="button"
                         onClick={() => setSelectedMap(map.id)}
-                        title={map.ecologyDescZh}
+                        title={mapEcology}
                         className={`group flex cursor-pointer flex-col overflow-hidden border-2 text-left transition-colors ${
                           active
                             ? 'border-[#FFD166] bg-[#3E2A20]/95'
@@ -1763,7 +1877,7 @@ export default function LobbyView({
                         <div className="relative h-14 w-full overflow-hidden border-b border-[#5A3D30] bg-[#141A16]">
                           <img
                             src={map.thumbPath}
-                            alt={map.nameZh}
+                            alt={mapName}
                             className="pixel-art h-full w-full object-cover opacity-85 group-hover:opacity-100"
                           />
                           {active && (
@@ -1771,9 +1885,6 @@ export default function LobbyView({
                               ★
                             </span>
                           )}
-                          <span className="absolute right-0.5 bottom-0.5 border border-[#3B2621] bg-[#141A16]/88 px-1 font-pixel-8 text-[8px] leading-tight text-[#B5CF6A]">
-                            {map.tagZh.split('·')[1]?.trim() ?? map.tagZh}
-                          </span>
                         </div>
                         <div className="px-1.5 py-1">
                           <div
@@ -1781,10 +1892,10 @@ export default function LobbyView({
                               active ? 'text-[#FFF1B8]' : 'text-[#F4E6CC]'
                             }`}
                           >
-                            {isEn ? map.nameEn : map.nameZh}
+                            {mapName}
                           </div>
-                          <div className="mt-0.5 truncate font-pixel-8 text-[8px] text-[#DFC9A4]">
-                            {map.tagZh.split('·')[0]?.trim()}
+                          <div className="mt-0.5 truncate font-pixel-12 text-[10px] leading-snug text-[#B5CF6A]">
+                            {mapTag}
                           </div>
                         </div>
                       </button>
@@ -1794,11 +1905,15 @@ export default function LobbyView({
 
                 {/* Selected Biome Ecology Summary (compact 2-line max) */}
                 {activeMapSpec && (
-                  <p className="line-clamp-2 border border-[#3B2621] bg-[#141A16]/85 px-2 py-1 text-[10px] leading-snug text-[#DFC9A4]">
+                  <p className="line-clamp-2 border border-[#3B2621] bg-[#141A16]/85 px-2 py-1 font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
                     <span className="text-[#FFD166]">
-                      {isEn ? activeMapSpec.nameEn : activeMapSpec.nameZh}：
+                      {isEn
+                        ? `${activeMapSpec.nameEn}: `
+                        : `${activeMapSpec.nameZh}：`}
                     </span>
-                    {activeMapSpec.ecologyDescZh}
+                    {isEn
+                      ? activeMapSpec.ecologyDescEn
+                      : activeMapSpec.ecologyDescZh}
                   </p>
                 )}
               </div>
@@ -1833,13 +1948,17 @@ export default function LobbyView({
                 className="pixel-art shrink-0"
               />
               <span>
-                {micBusy ? '连接中...' : micTesting ? '停止测麦' : '测麦'}
+                {micBusy
+                  ? t('lobby.micConnecting')
+                  : micTesting
+                    ? t('lobby.micStopTest')
+                    : t('lobby.micTest')}
               </span>
             </button>
 
             {/* 12-Segment Pixel Volume Meter */}
             <div
-              aria-label="麦克风实时音量条"
+              aria-label={t('lobby.micMeterAria')}
               className="flex shrink-0 items-center gap-1 border-2 border-[#3B2621] bg-[#141A16] px-2 py-1"
             >
               {Array.from({ length: MIC_SEGMENTS }, (_, idx) => {
@@ -1861,15 +1980,15 @@ export default function LobbyView({
 
             {micErrorCode ? (
               <span className="min-w-0 flex-1 truncate border border-[#F08A6E] bg-[#6A2430]/80 px-2 py-0.5 text-[11px] text-[#FFF8E7]">
-                {getMicErrorNotice(micErrorCode)}
+                {getMicErrorNotice(micErrorCode, locale)}
               </span>
             ) : (
               <span className="truncate text-[11px] text-[#DFC9A4]">
                 {micTesting
                   ? litMicSegments >= 2
-                    ? '✓ 收音清晰，开口即可开火！'
-                    : '请对着麦克风说句话测试音量...'
-                  : '🎧 建议佩戴耳机，防止外放回声干扰识别'}
+                    ? t('lobby.micReady')
+                    : t('lobby.micSpeakPrompt')
+                  : `🎧 ${t('micGuide.headphoneTip')}`}
               </span>
             )}
           </div>
@@ -1883,7 +2002,7 @@ export default function LobbyView({
               boxShadow: 'inset 0 0 0 1px #FFF1B8, 3px 3px 0 #2A1A14',
             }}
           >
-            🌿 开始攀登
+            {t('lobby.startRun')}
           </button>
         </footer>
       </div>
@@ -1895,7 +2014,6 @@ export default function LobbyView({
           activeWeaponId={inspectWeaponId}
           heroName={isEn ? heroConfig.nameEn : heroConfig.name}
           heroAccentHex={heroConfig.accentHex}
-          isEn={isEn}
           onSelectWeapon={setInspectWeaponId}
           onClose={() => setInspectWeaponId(null)}
           onPreviewAttack={() =>
@@ -1914,6 +2032,18 @@ export default function LobbyView({
         initialBoardKey={leaderboardBoardKey}
         isEn={isEn}
         onChallenge={handleChallengeFromModal}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthSuccess={() => setQuotaRefreshKey((k) => k + 1)}
+      />
+
+      <UpgradeModal
+        open={upgradeModalOpen}
+        onClose={() => setUpgradeModalOpen(false)}
+        reason="upgrade"
       />
     </div>
   );

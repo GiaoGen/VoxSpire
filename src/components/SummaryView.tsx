@@ -3,10 +3,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { evaluateRunContentSummary } from '@/combat-math/contentValue';
+import { AuthModal } from '@/components/AuthModal';
 import { LeaderboardModal } from '@/components/LeaderboardPanel';
 import { WOW_REWARD_MAP } from '@/config/cards';
 import { HERO_CONFIGS } from '@/config/characters';
 import {
+  LEADERBOARD_LIMITS,
   getBoardKeyForRun,
   getBoardSpec,
   sanitizeAdhdRoute,
@@ -32,6 +34,8 @@ import type {
   WeaponId,
   WowHighlightItem,
 } from '@/game/core/types';
+import { t as translateForLocale, type LocaleId, type MessageKey } from '@/locales/i18n';
+import { useT } from '@/locales/useT';
 import { useMetaStore } from '@/store/useMetaStore';
 import { downloadPosterPng } from '@/utils/exportPoster';
 
@@ -53,8 +57,7 @@ interface GradeStyleSpec {
   bgHex: string;
   textHex: string;
   innerHex: string;
-  labelZh: string;
-  labelEn: string;
+  labelKey: MessageKey;
 }
 
 const GRADE_STYLES: Record<SummaryApiResponse['grade'], GradeStyleSpec> = {
@@ -63,32 +66,28 @@ const GRADE_STYLES: Record<SummaryApiResponse['grade'], GradeStyleSpec> = {
     bgHex: '#3E2A20',
     textHex: '#FFD166',
     innerHex: '#FFF1B8',
-    labelZh: '传世言灵',
-    labelEn: 'LEGENDARY VOICE',
+    labelKey: 'summary.gradeS',
   },
   A: {
     borderHex: '#B5CF6A',
     bgHex: '#1E3A2A',
     textHex: '#B5CF6A',
     innerHex: '#E8F5B8',
-    labelZh: '林冠妙语',
-    labelEn: 'CANOPY ORATOR',
+    labelKey: 'summary.gradeA',
   },
   B: {
     borderHex: '#A9D8EC',
     bgHex: '#253C4F',
     textHex: '#A9D8EC',
     innerHex: '#E4F6FA',
-    labelZh: '清风论道',
-    labelEn: 'BREEZE SPEAKER',
+    labelKey: 'summary.gradeB',
   },
   C: {
     borderHex: '#DFC9A4',
     bgHex: '#3B2621',
     textHex: '#F4E6CC',
     innerHex: '#DFC9A4',
-    labelZh: '初探言林',
-    labelEn: 'FOREST INITIATE',
+    labelKey: 'summary.gradeC',
   },
 };
 
@@ -165,39 +164,19 @@ function computeLocalFallbackSummary(
   });
 
   const finalScore = (result.realtimeScore ?? 0) + settlementBonusPoints;
-  const isEn = result.locale === 'en-US';
-  let comment: string;
-  if (isEn) {
-    switch (grade) {
-      case 'S':
-        comment = `S-rank with ${finalScore.toLocaleString()} pts! Razor-sharp rhetoric and unforgettable lines!`;
-        break;
-      case 'A':
-        comment = `A-rank with ${finalScore.toLocaleString()} pts! Strong momentum and crisp counter-arguments.`;
-        break;
-      case 'B':
-        comment = `B-rank with ${finalScore.toLocaleString()} pts! Add vivid analogies to spark even bigger bonuses.`;
-        break;
-      default:
-        comment = `C-rank with ${finalScore.toLocaleString()} pts! Speak fuller ideas to boost your content score!`;
-        break;
-    }
-  } else {
-    switch (grade) {
-      case 'S':
-        comment = `S 级斩获 ${finalScore.toLocaleString()} 分！金句频出、逻辑锋利，整座密林为你回响！`;
-        break;
-      case 'A':
-        comment = `A 级拿下 ${finalScore.toLocaleString()} 分！观点鲜明且破防果断，距离传世评阶一步之遥！`;
-        break;
-      case 'B':
-        comment = `B 级获得 ${finalScore.toLocaleString()} 分！多用类比与具体细节就能引爆更高内容加分！`;
-        break;
-      default:
-        comment = `C 级收获 ${finalScore.toLocaleString()} 分！试着把句子说得更完整丰富，总分会立刻翻倍！`;
-        break;
-    }
-  }
+  const commentLocale: LocaleId =
+    result.locale === 'zh-CN' ? 'zh-CN' : 'en-US';
+  const commentKey: MessageKey =
+    grade === 'S'
+      ? 'summary.commentS'
+      : grade === 'A'
+        ? 'summary.commentA'
+        : grade === 'B'
+          ? 'summary.commentB'
+          : 'summary.commentC';
+  const comment = translateForLocale(commentLocale, commentKey, {
+    score: finalScore.toLocaleString(),
+  });
 
   const highlightIds: string[] = [];
   if (result.wowHighlights.length > 0) {
@@ -333,10 +312,53 @@ export default function SummaryView({
   >('idle');
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [dimsPopoverOpen, setDimsPopoverOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [isGuest, setIsGuest] = useState(true);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+
+    void fetch('/api/billing/me', {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then((res) =>
+        res.ok
+          ? (res.json() as Promise<{
+              authenticated?: boolean;
+              tier?: string;
+              entitlement?: { tier?: string } | null;
+            }>)
+          : null
+      )
+      .then((data) => {
+        if (cancelled || !data) return;
+        const resolvedTier = data.entitlement?.tier ?? data.tier;
+        if (
+          data.authenticated === true ||
+          (data.authenticated !== false &&
+            resolvedTier &&
+            resolvedTier !== 'guest')
+        ) {
+          setIsGuest(false);
+        }
+      })
+      .catch(() => {
+        // Silent fallback to guest mode
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, []);
 
   const storedPlayerName = useMetaStore((s) => s.playerName);
   const guestId = useMetaStore((s) => s.guestId);
   const setPlayerName = useMetaStore((s) => s.setPlayerName);
+  const { locale, isEn, t, pickL } = useT();
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [boardRankInfo, setBoardRankInfo] = useState<{
     rank: number;
@@ -432,7 +454,6 @@ export default function SummaryView({
   const effectiveSummary = apiSummary ?? localFallback;
   const gradeStyle = GRADE_STYLES[effectiveSummary.grade];
   const hero = HERO_CONFIGS[result.heroId];
-  const isEn = result.locale === 'en-US';
   const boardKey = getBoardKeyForRun(result.mode, result.topicId);
   const boardSpec = getBoardSpec(boardKey);
   const finalWeaponDef =
@@ -630,16 +651,10 @@ export default function SummaryView({
 
   const isTopicVictory = result.victory && !result.settledEarly;
   const headline = isTopicVictory
-    ? isEn
-      ? '🏆 SUMMIT VICTORY!'
-      : '🏆 登顶凯旋！'
+    ? t('summary.victoryTitle')
     : result.settledEarly || result.victory
-      ? isEn
-        ? '🌿 SAFE DESCENT'
-        : '🌿 满载下树结算'
-      : isEn
-        ? '🍂 VOICE RESTED'
-        : '🍂 言灵暂歇';
+      ? t('summary.settledTitle')
+      : t('summary.defeatTitle');
 
   const noveltyPct = Math.round(
     Math.max(0, Math.min(1, result.avgNoveltyRatio)) * 100
@@ -650,6 +665,7 @@ export default function SummaryView({
     setPosterState('exporting');
     try {
       await downloadPosterPng(result, effectiveSummary, {
+        locale,
         rank: boardRankInfo?.rank,
         isNewRecord: boardRankInfo?.isNewRecord,
         playerName: storedPlayerName,
@@ -688,7 +704,7 @@ export default function SummaryView({
       />
 
       <section
-        aria-label="攀登金句战报"
+        aria-label={t('summary.aria')}
         className="relative z-10 w-full max-w-[1040px] border-2 border-[#FFD166] bg-[#1F2A22]/96 p-1"
         style={{ boxShadow: '6px 6px 0 #2A1A14' }}
       >
@@ -706,7 +722,7 @@ export default function SummaryView({
               >
                 <img
                   src={`/assets/heroes/${result.heroId}_idle0.png`}
-                  alt={hero.name}
+                  alt={isEn ? hero.nameEn : hero.name}
                   width={44}
                   height={44}
                   className="pixel-art"
@@ -718,10 +734,12 @@ export default function SummaryView({
                   <span className="font-pixel-8 text-[9px] tracking-widest text-[#B5CF6A]">
                     VOXSPIRE CHRONICLE
                   </span>
-                  <span className="border border-[#C2973F] bg-[#3E2A20] px-1.5 py-0.5 text-[10px] text-[#FFF1B8]">
-                    {result.mode === 'topic' ? '⚔ 议题辩论' : '⚡ ADHD 漫游'}
+                  <span className="border border-[#C2973F] bg-[#3E2A20] px-1.5 py-0.5 text-[11px] text-[#FFF1B8]">
+                    {result.mode === 'topic'
+                      ? `⚔ ${t('mode.topic.name')}`
+                      : `⚡ ${t('mode.adhd.name')}`}
                   </span>
-                  <span className="border border-[#3B2621] bg-[#141A16] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
+                  <span className="font-pixel-tabular border border-[#3B2621] bg-[#141A16] px-1.5 py-0.5 text-[11px] text-[#DFC9A4]">
                     ⏱ {formatDuration(result.durationSec)}
                   </span>
                 </div>
@@ -732,14 +750,16 @@ export default function SummaryView({
 
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                   {result.mode === 'topic' && result.topicTitle && (
-                    <span className="max-w-[260px] truncate border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-[#FFD166]">
+                    <span className="max-w-[280px] truncate border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 text-[#FFD166]">
                       {result.topicTitle}
                     </span>
                   )}
                   {result.mode === 'free' && result.adhdSeedWord && (
                     <span className="border border-[#B5CF6A] bg-[#1E3A2A] px-2 py-0.5 text-[#B5CF6A]">
-                      起点：{result.adhdSeedWord} · 跨度{' '}
-                      {result.adhdMaxDrift ?? 0}%
+                      {t('summary.seedDrift', {
+                        seed: result.adhdSeedWord,
+                        drift: result.adhdMaxDrift ?? 0,
+                      })}
                     </span>
                   )}
                   <span className="border border-[#5A3D30] bg-[#141A16] px-1.5 py-0.5 text-[#F4E6CC]">
@@ -775,7 +795,7 @@ export default function SummaryView({
                   <span className="font-pixel-8 text-[9px] text-[#DFC9A4]">
                     FINAL SCORE
                   </span>
-                  <strong className="font-pixel-12 text-2xl leading-none text-[#FFD166] sm:text-3xl">
+                  <strong className="font-pixel-tabular text-2xl leading-none text-[#FFD166] sm:text-3xl">
                     {finalScore.toLocaleString()}
                   </strong>
                   <span className="inline-flex items-center gap-1 border border-[#C2973F] bg-[#2A1A14] px-1.5 py-0.5 text-xs text-[#FFD166]">
@@ -786,18 +806,23 @@ export default function SummaryView({
                       height={13}
                       className="pixel-art shrink-0"
                     />
-                    <span>+{displayedMetaCoins}</span>
+                    <span className="font-pixel-tabular">
+                      +{displayedMetaCoins}
+                    </span>
                   </span>
                 </div>
 
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[#DFC9A4]">
                   <span>
-                    战功 <strong className="text-[#FFF8E7]">{realtimeScore.toLocaleString()}</strong>
+                    {t('summary.combatScore')}{' '}
+                    <strong className="font-pixel-tabular text-[#FFF8E7]">
+                      {realtimeScore.toLocaleString()}
+                    </strong>
                   </span>
                   <span className="text-[#86AE4C]">+</span>
                   <span>
-                    内容加分{' '}
-                    <strong className="text-[#B5CF6A]">
+                    {t('summary.contentBonus')}{' '}
+                    <strong className="font-pixel-tabular text-[#B5CF6A]">
                       +{settlementBonusPts.toLocaleString()}
                     </strong>
                   </span>
@@ -807,17 +832,17 @@ export default function SummaryView({
                   <button
                     type="button"
                     onClick={() => setLeaderboardOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-1 border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
-                    title={isEn ? 'Open Leaderboard' : '点击查看排行榜与挑战高手'}
+                    className="inline-flex cursor-pointer items-center gap-1 border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-12 text-[11px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                    title={t('summary.openLeaderboardTitle')}
                   >
-                    <span>
+                    <span className="max-w-[180px] truncate">
                       🏆 {isEn ? boardSpec.shortEn : boardSpec.shortZh}{' '}
                       {boardRankInfo && boardRankInfo.rank > 0
                         ? `#${boardRankInfo.rank}`
                         : '...'}
                     </span>
                     {boardRankInfo?.isNewRecord && (
-                      <span className="bg-[#B25A2E] px-1 text-[9px] text-[#FFF8E7]">
+                      <span className="bg-[#B25A2E] px-1 font-pixel-8 text-[9px] text-[#FFF8E7]">
                         ★NEW
                       </span>
                     )}
@@ -828,12 +853,12 @@ export default function SummaryView({
                       htmlFor="summary-player-name"
                       className="font-pixel-8 text-[9px] text-[#B8946A]"
                     >
-                      代号
+                      {t('lobby.callsign')}
                     </label>
                     <input
                       id="summary-player-name"
                       type="text"
-                      maxLength={16}
+                      maxLength={LEADERBOARD_LIMITS.MAX_PLAYER_NAME_CHARS}
                       value={nameDraft ?? storedPlayerName}
                       onChange={(e) => setNameDraft(e.target.value)}
                       onBlur={handleCommitPlayerName}
@@ -842,7 +867,7 @@ export default function SummaryView({
                           e.currentTarget.blur();
                         }
                       }}
-                      className="w-20 bg-transparent text-xs text-[#FFF1B8] focus:outline-none"
+                      className="w-24 bg-transparent text-xs text-[#FFF1B8] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -850,8 +875,10 @@ export default function SummaryView({
 
               {/* Giant Pixel Grade Seal */}
               <div
-                aria-label={`综合评级 ${effectiveSummary.grade}`}
-                className="flex h-[84px] w-[84px] shrink-0 flex-col items-center justify-center border-2 p-1 text-center"
+                aria-label={t('summary.gradeAria', {
+                  grade: effectiveSummary.grade,
+                })}
+                className="flex h-[84px] w-[88px] shrink-0 flex-col items-center justify-center border-2 p-1 text-center"
                 style={{
                   borderColor: gradeStyle.borderHex,
                   backgroundColor: gradeStyle.bgHex,
@@ -868,10 +895,10 @@ export default function SummaryView({
                   {effectiveSummary.grade}
                 </span>
                 <span
-                  className="mt-1 font-pixel-8 text-[8px] leading-none"
+                  className="mt-1 w-full truncate font-pixel-12 text-[10px] leading-none"
                   style={{ color: gradeStyle.innerHex }}
                 >
-                  {isEn ? gradeStyle.labelEn : gradeStyle.labelZh}
+                  {t(gradeStyle.labelKey)}
                 </span>
               </div>
             </div>
@@ -883,15 +910,15 @@ export default function SummaryView({
             <div className="relative border border-[#5A3D30] bg-[#141A16]/90 px-3 py-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="font-pixel-8 text-[10px] text-[#FFD166]">
-                    ✦ 树灵点评
+                  <span className="font-pixel-12 text-[11px] text-[#FFD166]">
+                    {t('summary.spiritReview')}
                   </span>
-                  <span className="border border-[#3B2621] bg-[#1F2A22] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#B5CF6A]">
+                  <span className="border border-[#3B2621] bg-[#1F2A22] px-1.5 py-0.5 font-pixel-12 text-[11px] text-[#B5CF6A]">
                     {summarySource === 'loading'
-                      ? 'AI 评议中...'
+                      ? t('summary.aiJudging')
                       : summarySource === 'llm'
-                        ? 'AI 精评'
-                        : '林间评议'}
+                        ? t('summary.aiTag')
+                        : t('summary.localTag')}
                   </span>
                 </div>
 
@@ -901,16 +928,18 @@ export default function SummaryView({
                     onClick={() => setDimsPopoverOpen((v) => !v)}
                     onMouseEnter={() => setDimsPopoverOpen(true)}
                     onMouseLeave={() => setDimsPopoverOpen(false)}
-                    className="cursor-pointer border border-[#5A3D30] bg-[#1F2A22] px-2 py-0.5 font-pixel-8 text-[9px] text-[#9BE0D8] hover:border-[#FFD166] hover:text-[#FFD166]"
+                    className="cursor-pointer border border-[#5A3D30] bg-[#1F2A22] px-2 py-0.5 font-pixel-12 text-[11px] text-[#9BE0D8] hover:border-[#FFD166] hover:text-[#FFD166]"
                   >
-                    📊 内容价值 {effectiveSummary.contentValuationScore}/100 ▾
+                    {t('summary.contentValuation', {
+                      score: effectiveSummary.contentValuationScore,
+                    })}
                   </button>
                 )}
               </div>
 
               <p className="mt-1 line-clamp-2 text-xs leading-snug text-[#FFF1B8] sm:text-[13px]">
                 {summarySource === 'loading'
-                  ? '正在聆听本局言灵回响，计算内容价值额外加分...'
+                  ? t('summary.evaluatingSpeech')
                   : effectiveSummary.comment}
               </p>
 
@@ -922,22 +951,27 @@ export default function SummaryView({
                   onMouseEnter={() => setDimsPopoverOpen(true)}
                   onMouseLeave={() => setDimsPopoverOpen(false)}
                 >
-                  <div className="mb-1.5 font-pixel-8 text-[9px] text-[#FFD166]">
-                    ✦ 内容四维评分明细
+                  <div className="mb-1.5 font-pixel-12 text-[11px] text-[#FFD166]">
+                    {t('summary.dimensionsTitle')}
                   </div>
                   <div className="space-y-1.5">
                     {(
                       [
-                        ['信息密度', dims.density, '#9BE0D8'],
-                        ['思维深度', dims.depth, '#FFD166'],
-                        ['连贯论证', dims.coherence, '#B5CF6A'],
-                        ['机智亮点', dims.wit, '#F08A6E'],
+                        [t('summary.dimDensity'), dims.density, '#9BE0D8'],
+                        [t('summary.dimDepth'), dims.depth, '#FFD166'],
+                        [t('summary.dimCoherence'), dims.coherence, '#B5CF6A'],
+                        [t('summary.dimWit'), dims.wit, '#F08A6E'],
                       ] as const
                     ).map(([label, val, color]) => (
                       <div key={label}>
-                        <div className="flex items-center justify-between text-[10px]">
+                        <div className="flex items-center justify-between text-[11px]">
                           <span className="text-[#DFC9A4]">{label}</span>
-                          <span style={{ color }}>{val}</span>
+                          <span
+                            className="font-pixel-tabular"
+                            style={{ color }}
+                          >
+                            {val}
+                          </span>
                         </div>
                         <div className="mt-0.5 h-1.5 w-full bg-[#141A16]">
                           <div
@@ -952,7 +986,7 @@ export default function SummaryView({
                     ))}
                   </div>
                   {effectiveSummary.bonusReason && (
-                    <div className="mt-2 border-t border-[#3B2621] pt-1.5 text-[10px] leading-snug text-[#9BE0D8]">
+                    <div className="mt-2 border-t border-[#3B2621] pt-1.5 font-pixel-12 text-[11px] leading-snug text-[#9BE0D8]">
                       ✦ {effectiveSummary.bonusReason}
                     </div>
                   )}
@@ -963,10 +997,12 @@ export default function SummaryView({
             {/* 1×5 Compact Micro-Stats Strip (~38px) */}
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
               <div className="flex items-center justify-between border border-[#5A3D30] bg-[#141A16] px-2.5 py-1.5">
-                <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                  {result.mode === 'topic' ? '抵达层级' : '最高波次'}
+                <span className="font-pixel-12 text-[11px] text-[#B8946A]">
+                  {result.mode === 'topic'
+                    ? t('summary.maxFloor')
+                    : t('summary.maxWave')}
                 </span>
-                <strong className="text-xs text-[#FFD166] sm:text-sm">
+                <strong className="font-pixel-tabular text-xs text-[#FFD166] sm:text-sm">
                   {result.mode === 'topic'
                     ? `L${result.maxFloor}`
                     : `W${result.waveReached ?? result.maxFloor}`}
@@ -975,36 +1011,36 @@ export default function SummaryView({
 
               <div className="flex items-center justify-between border border-[#3B2621] bg-[#141A16] px-2.5 py-1.5">
                 <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                  击杀
+                  {t('common.kills')}
                 </span>
-                <strong className="text-xs text-[#B5CF6A] sm:text-sm">
+                <strong className="font-pixel-tabular text-xs text-[#B5CF6A] sm:text-sm">
                   {result.kills}
                 </strong>
               </div>
 
               <div className="flex items-center justify-between border border-[#3B2621] bg-[#141A16] px-2.5 py-1.5">
                 <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                  破防
+                  {t('common.breaks')}
                 </span>
-                <strong className="text-xs text-[#F5A84A] sm:text-sm">
+                <strong className="font-pixel-tabular text-xs text-[#F5A84A] sm:text-sm">
                   {result.defenseBreaks}
                 </strong>
               </div>
 
               <div className="flex items-center justify-between border border-[#3B2621] bg-[#141A16] px-2.5 py-1.5">
                 <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                  Wow 金句
+                  {t('common.wow')}
                 </span>
-                <strong className="text-xs text-[#F7B3BE] sm:text-sm">
+                <strong className="font-pixel-tabular text-xs text-[#F7B3BE] sm:text-sm">
                   {result.wowCount}
                 </strong>
               </div>
 
               <div className="col-span-2 flex items-center justify-between border border-[#3B2621] bg-[#141A16] px-2.5 py-1.5 sm:col-span-1">
                 <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                  新意度
+                  {t('common.novelty')}
                 </span>
-                <strong className="text-xs text-[#9BE0D8] sm:text-sm">
+                <strong className="font-pixel-tabular text-xs text-[#9BE0D8] sm:text-sm">
                   {noveltyPct}%
                 </strong>
               </div>
@@ -1015,12 +1051,14 @@ export default function SummaryView({
           <div className="mt-2.5">
             {hasAdhdRoute && (
               <div className="mb-2 border border-[#B5CF6A] bg-[#1E3A2A]/75 px-3 py-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-1 font-pixel-8 text-[9px] text-[#B5CF6A]">
-                  <span>⚡ 本局 ADHD 思维漫游路线图</span>
+                <div className="flex flex-wrap items-center justify-between gap-1 font-pixel-12 text-[11px] text-[#B5CF6A]">
+                  <span>{t('summary.adhdTrailTitle')}</span>
                   <span className="text-[#FFD166]">
-                    跳跃 {Math.max(0, (result.adhdChain?.length ?? 1) - 1)} 阶 ·
-                    跨度 {result.adhdMaxDrift ?? 0}% · 跨越{' '}
-                    {result.adhdDomainsCount ?? 1} 领域
+                    {t('summary.adhdTrailStats', {
+                      jumps: Math.max(0, (result.adhdChain?.length ?? 1) - 1),
+                      drift: result.adhdMaxDrift ?? 0,
+                      domains: result.adhdDomainsCount ?? 1,
+                    })}
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[#FFF1B8]">
@@ -1049,13 +1087,15 @@ export default function SummaryView({
             )}
 
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <h2 className="font-pixel-8 text-[10px] tracking-wider text-[#FFD166]">
-                ✦ 本局精选金句（{quoteCards.length || 1}）
+              <h2 className="font-pixel-12 text-[11px] tracking-wider text-[#FFD166]">
+                {t('summary.featuredQuotes', {
+                  count: quoteCards.length || 1,
+                })}
               </h2>
-              <span className="hidden text-[10px] text-[#B8946A] sm:inline">
+              <span className="hidden font-pixel-12 text-[11px] text-[#B8946A] sm:inline">
                 {boardRankInfo?.storage === 'postgres'
-                  ? '☁ 战绩已同步云端榜 · 点「查看排行榜」可挑战高手'
-                  : '💾 战绩已入榜 · 点「查看排行榜」可赏析高手金句并挑战'}
+                  ? t('summary.syncedCloud')
+                  : t('summary.savedLocal')}
               </span>
             </div>
 
@@ -1080,7 +1120,7 @@ export default function SummaryView({
                           {rewardSpec ? (
                             <img
                               src={rewardSpec.iconPath}
-                              alt={rewardSpec.name}
+                              alt={isEn ? rewardSpec.nameEn : rewardSpec.name}
                               width={18}
                               height={18}
                               className="pixel-art shrink-0"
@@ -1099,14 +1139,12 @@ export default function SummaryView({
                               ? isEn
                                 ? rewardSpec.badgeEn
                                 : rewardSpec.badge
-                              : isEn
-                                ? '💬 Memorable Line'
-                                : '💬 本局回响'}
+                              : t('summary.runEcho')}
                           </span>
                         </div>
                         {rewardSpec && (
-                          <span className="shrink-0 border border-[#5A3D30] bg-[#3E2A20] px-1 py-0.5 font-pixel-8 text-[8px] text-[#FFD166]">
-                            {rewardSpec.name}
+                          <span className="shrink-0 border border-[#5A3D30] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-12 text-[10px] text-[#FFD166]">
+                            {isEn ? rewardSpec.nameEn : rewardSpec.name}
                           </span>
                         )}
                       </div>
@@ -1116,7 +1154,7 @@ export default function SummaryView({
                           hasAdhdRoute ? 'line-clamp-3' : 'line-clamp-4'
                         }`}
                       >
-                        「{item.quoteText}」
+                        {pickL(`“${item.quoteText}”`, `「${item.quoteText}」`)}
                       </p>
                     </article>
                   );
@@ -1127,13 +1165,33 @@ export default function SummaryView({
                 className="border-2 border-[#5A3D30] bg-[#F4E6CC] px-3.5 py-3 text-xs leading-relaxed text-[#3B2621]"
                 style={{ boxShadow: '3px 3px 0 #141A16' }}
               >
-                「言灵之树已记录本次攀登足迹——下次试着用精妙类比、犀利反驳或生动故事唤醒传说 Wow 金句卡！」
+                {t('summary.emptyQuoteFallback')}
               </div>
             )}
           </div>
 
+          {/* Compact Guest Conversion Strip (Guest-only, zero-scroll safe) */}
+          {isGuest && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border border-[#E6C26E] bg-[#151D17] px-3 py-1.5">
+              <span className="font-pixel-12 text-xs text-[#EAE3D2]">
+                ✦{' '}
+                {pickL(
+                  `Save Your ${effectiveSummary.grade}-Rank & Claim 3 Free Daily Runs`,
+                  `保存你的 ${effectiveSummary.grade} 级战绩并领取每日 3 局免费云语音`
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="shrink-0 cursor-pointer border border-[#E6C26E] bg-[#232E27] px-2.5 py-0.5 font-pixel-12 text-xs font-bold text-[#E6C26E] transition-colors hover:bg-[#2F3E34] active:translate-y-px"
+              >
+                {pickL('→ Sign in with Google', '→ 使用 Google 登录')}
+              </button>
+            </div>
+          )}
+
           {/* ZONE D: Primary Action Row (~52px) */}
-          <div className="mt-3 flex flex-col gap-2 border-t-2 border-[#3B2621] pt-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mt-2.5 flex flex-col gap-2 border-t-2 border-[#3B2621] pt-2.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -1149,12 +1207,12 @@ export default function SummaryView({
                 style={{ boxShadow: '3px 3px 0 #141A16' }}
               >
                 {posterState === 'exporting'
-                  ? '⏳ 正在绘制海报...'
+                  ? t('summary.exportingPoster')
                   : posterState === 'done'
-                    ? '✅ 已下载战报海报'
+                    ? t('summary.posterDownloaded')
                     : posterState === 'error'
-                      ? '⚠️ 导出失败 · 重试'
-                      : '📸 下载 1080×1440 海报'}
+                      ? t('summary.exportFailed')
+                      : t('summary.downloadPoster')}
               </button>
 
               <button
@@ -1163,7 +1221,7 @@ export default function SummaryView({
                 className="cursor-pointer border-2 border-[#FFD166] bg-[#2A1A14] px-3.5 py-2 text-xs font-bold text-[#FFF1B8] hover:bg-[#3E2A20] active:translate-y-px sm:text-sm"
                 style={{ boxShadow: '3px 3px 0 #141A16' }}
               >
-                🏆 查看排行榜
+                {t('summary.viewLeaderboard')}
               </button>
             </div>
 
@@ -1174,7 +1232,7 @@ export default function SummaryView({
                 className="flex-1 cursor-pointer border-2 border-[#B5CF6A] bg-[#2C5234] px-4 py-2 text-xs font-bold text-[#FFF8E7] hover:bg-[#3F6E3A] active:translate-y-px sm:flex-none sm:text-sm"
                 style={{ boxShadow: '3px 3px 0 #141A16' }}
               >
-                🌿 再爬一次
+                {t('summary.playAgain')}
               </button>
 
               <button
@@ -1183,7 +1241,7 @@ export default function SummaryView({
                 className="flex-1 cursor-pointer border-2 border-[#C2973F] bg-[#3B2621] px-4 py-2 text-xs font-bold text-[#FFF1B8] hover:border-[#FFD166] hover:bg-[#563A2B] active:translate-y-px sm:flex-none sm:text-sm"
                 style={{ boxShadow: '3px 3px 0 #141A16' }}
               >
-                🏕 回营地
+                {t('summary.backToCamp')}
               </button>
             </div>
           </div>
@@ -1205,6 +1263,16 @@ export default function SummaryView({
               }
             : undefined
         }
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        subtitle={pickL(
+          `Sign in to save your ${effectiveSummary.grade}-Rank (${finalScore.toLocaleString()} pts) and claim 3 free Cloud AI Voice runs daily.`,
+          `登录即可保存你的 ${effectiveSummary.grade} 级战绩（${finalScore.toLocaleString()} 分）并领取每日 3 局免费云端 AI 语音。`
+        )}
+        onAuthSuccess={() => setIsGuest(false)}
       />
     </main>
   );

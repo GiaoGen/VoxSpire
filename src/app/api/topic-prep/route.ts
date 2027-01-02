@@ -1,4 +1,3 @@
-import { callOpenAiJson, resolveAiCredentials } from '@/ai/AIProvider';
 import {
   getFallbackGuardianQuestion,
   getFallbackTopicPrep,
@@ -12,6 +11,11 @@ import {
   type GuardianPrepResponse,
   type TopicPrepResponse,
 } from '@/ai/schemas';
+import {
+  getPrebakedTopicPrep,
+  TOPIC_PREP_CACHE_CONTROL,
+} from '@/config/topicPrepCache';
+import { hasConfiguredLlmProvider, routeLlmJson } from '@/server/llmRouter';
 
 export const runtime = 'nodejs';
 
@@ -42,11 +46,31 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const prepReq = parsedReq.data;
-  const creds = resolveAiCredentials(req, 'smart');
-  const ip = getClientIp(req);
 
-  const canCallLlm = Boolean(creds.apiKey)
-    ? checkRateLimit('llm', ip, { isByok: creds.isByok }).allowed
+  // Official topic pre-baked cache: $0 / 0ms, zero LLM fetch, 24h CDN Cache-Control
+  if (prepReq.mode === 'topic') {
+    const cached = getPrebakedTopicPrep(prepReq.topic, prepReq.language);
+    if (cached) {
+      return Response.json(
+        {
+          ok: true,
+          source: 'cache' as const,
+          variantIndex: cached.variantIndex,
+          data: cached.data,
+        },
+        {
+          status: 200,
+          headers: {
+            'Cache-Control': TOPIC_PREP_CACHE_CONTROL,
+          },
+        }
+      );
+    }
+  }
+
+  const ip = getClientIp(req);
+  const canCallLlm = hasConfiguredLlmProvider('fast')
+    ? checkRateLimit('llm', ip, { isByok: false }).allowed
     : false;
 
   if (prepReq.mode === 'guardian') {
@@ -54,19 +78,20 @@ export async function POST(req: Request): Promise<Response> {
     let source: 'llm' | 'fallback' = 'fallback';
 
     if (canCallLlm) {
-      try {
-        const messages = buildTopicPrepPrompts(prepReq);
-        data = await callOpenAiJson(messages, GuardianPrepResponseSchema, {
-          apiKey: creds.apiKey,
-          baseUrl: creds.baseUrl,
-          model: creds.model,
+      const messages = buildTopicPrepPrompts(prepReq);
+      const routed = await routeLlmJson(
+        'fast',
+        messages,
+        GuardianPrepResponseSchema,
+        {
           timeoutMs: GUARDIAN_TIMEOUT_MS,
-          tier: 'smart',
-        });
+          temperature: 0.45,
+          maxTokens: 160,
+        }
+      );
+      if (routed.ok) {
+        data = routed.data;
         source = 'llm';
-      } catch {
-        data = null;
-        source = 'fallback';
       }
     }
 
@@ -81,24 +106,25 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ ok: true, source, data }, { status: 200 });
   }
 
-  // mode === 'topic'
+  // mode === 'topic' (custom user topic or non-cached locale combo)
   let data: TopicPrepResponse | null = null;
   let source: 'llm' | 'fallback' = 'fallback';
 
   if (canCallLlm) {
-    try {
-      const messages = buildTopicPrepPrompts(prepReq);
-      data = await callOpenAiJson(messages, TopicPrepResponseSchema, {
-        apiKey: creds.apiKey,
-        baseUrl: creds.baseUrl,
-        model: creds.model,
+    const messages = buildTopicPrepPrompts(prepReq);
+    const routed = await routeLlmJson(
+      'fast',
+      messages,
+      TopicPrepResponseSchema,
+      {
         timeoutMs: TOPIC_TIMEOUT_MS,
-        tier: 'smart',
-      });
+        temperature: 0.5,
+        maxTokens: 600,
+      }
+    );
+    if (routed.ok) {
+      data = routed.data;
       source = 'llm';
-    } catch {
-      data = null;
-      source = 'fallback';
     }
   }
 

@@ -55,84 +55,116 @@ export const PALETTE_SET: ReadonlySet<string> = new Set(
 export interface LayerAtmosphereSpec {
   readonly id: string;
   readonly name: string;
+  readonly nameZh: string;
   readonly overlayHex: string;
   readonly overlayAlpha: number;
   readonly tintLabel: string;
+  readonly tintLabelZh: string;
   readonly darkenSteps: number;
   readonly description: string;
+  readonly descriptionZh: string;
 }
 
 export const LAYER_ATMOSPHERES: readonly LayerAtmosphereSpec[] = [
   {
     id: 'l0_camp',
-    name: 'L0 · 树下营地',
+    name: 'L0 · Base Camp',
+    nameZh: 'L0 · 树下营地',
     overlayHex: '#141A16',
     overlayAlpha: 0.35,
-    tintLabel: '暮林深绿 + 暖琥珀篝火',
+    tintLabel: 'Deep Twilight Forest + Warm Amber Campfire',
+    tintLabelZh: '暮林深绿 + 暖琥珀篝火',
     darkenSteps: 1,
-    description: '密林古树根紧紧环抱营地，中央温暖营火照亮安全区',
+    description:
+      'Ancient roots cradle the clearing while a warm central campfire lights the safe haven',
+    descriptionZh: '密林古树根紧紧环抱营地，中央温暖营火照亮安全区',
   },
   {
     id: 'l1_roots',
-    name: 'L1 · 树根回声洞',
+    name: 'L1 · Root Echo Cavern',
+    nameZh: 'L1 · 树根回声洞',
     overlayHex: '#141A16',
     overlayAlpha: 0.62,
-    tintLabel: '最暗幽绿深渊 + 发光蘑菇',
+    tintLabel: 'Dark Emerald Abyss + Glowing Mushrooms',
+    tintLabelZh: '最暗幽绿深渊 + 发光蘑菇',
     darkenSteps: 2,
-    description: '粗壮盘根密不透风，极低环境亮度，强压迫感',
+    description:
+      'Tangled ancient roots enclose the cavern in deep twilight and heavy tension',
+    descriptionZh: '粗壮盘根密不透风，极低环境亮度，强压迫感',
   },
   {
     id: 'l2_trunk',
-    name: 'L2 · 树干藤廊',
+    name: 'L2 · Trunk Vine Gallery',
+    nameZh: 'L2 · 树干藤廊',
     overlayHex: '#1F2A22',
     overlayAlpha: 0.48,
-    tintLabel: '暗郁青苔冷绿 + 深褐树皮',
+    tintLabel: 'Cool Moss Green + Deep Bark Umber',
+    tintLabelZh: '暗郁青苔冷绿 + 深褐树皮',
     darkenSteps: 1,
-    description: '粗壮树干与垂藤紧逼木栈道，幽深林间伏击氛围',
+    description:
+      'Massive trunks and hanging vines press close to the wooden walkway in shadowy ambush',
+    descriptionZh: '粗壮树干与垂藤紧逼木栈道，幽深林间伏击氛围',
   },
   {
     id: 'l3_canopy',
-    name: 'L3 · 树冠叶海',
+    name: 'L3 · Canopy Leaf Sea',
+    nameZh: 'L3 · 树冠叶海',
     overlayHex: '#1F2A22',
     overlayAlpha: 0.32,
-    tintLabel: '深林墨绿 + 斑驳琥珀微光',
+    tintLabel: 'Deep Forest Green + Dappled Amber Shimmer',
+    tintLabelZh: '深林墨绿 + 斑驳琥珀微光',
     darkenSteps: 1,
-    description: '层叠浓密树冠紧紧包夹战斗木台，树荫低照度决斗感',
+    description:
+      'Layered dense canopy wraps around the duel deck with filtered sunlit embers',
+    descriptionZh: '层叠浓密树冠紧紧包夹战斗木台，树荫低照度决斗感',
   },
   {
     id: 'l4_cloud',
-    name: 'L4 · 云顶决战',
+    name: 'L4 · Cloudtop Showdown',
+    nameZh: 'L4 · 云顶决战',
     overlayHex: '#34506A',
     overlayAlpha: 0.24,
-    tintLabel: '高空冷蓝 + 苍白雾岚',
+    tintLabel: 'High-Altitude Cool Blue + Pale Mist',
+    tintLabelZh: '高空冷蓝 + 苍白雾岚',
     darkenSteps: 0,
-    description: '破出密林树梢，四周古树梢尖与翻涌云墙围成高空擂台',
+    description:
+      'Above the treetops, ancient boughs and rolling clouds frame the sky arena',
+    descriptionZh: '破出密林树梢，四周古树梢尖与翻涌云墙围成高空擂台',
   },
   {
     id: 'l5_dusk',
-    name: 'L5+ · 云上晚霞',
+    name: 'L5+ · Cloudtop Dusk',
+    nameZh: 'L5+ · 云上晚霞',
     overlayHex: '#4A3A6E',
     overlayAlpha: 0.22,
-    tintLabel: '炽烈暮色晚霞',
+    tintLabel: 'Radiant Sunset Afterglow',
+    tintLabelZh: '炽烈暮色晚霞',
     darkenSteps: 0,
-    description: '高空晚霞色板替换变体',
+    description: 'High-altitude dusk sunset palette swap variant',
+    descriptionZh: '高空晚霞色板替换变体',
   },
   {
     id: 'l5_night',
-    name: 'L5+ · 云上星夜',
+    name: 'L5+ · Cloudtop Starlight',
+    nameZh: 'L5+ · 云上星夜',
     overlayHex: '#2A2347',
     overlayAlpha: 0.28,
-    tintLabel: '静谧星夜靛紫',
+    tintLabel: 'Serene Starlit Indigo',
+    tintLabelZh: '静谧星夜靛紫',
     darkenSteps: 0,
-    description: '高空星夜色板替换变体',
+    description: 'High-altitude starlit night palette swap variant',
+    descriptionZh: '高空星夜色板替换变体',
   },
   {
     id: 'l5_aurora',
-    name: 'L5+ · 云上极光',
+    name: 'L5+ · Cloudtop Aurora',
+    nameZh: 'L5+ · 云上极光',
     overlayHex: '#2D6B6E',
     overlayAlpha: 0.22,
-    tintLabel: '幻彩极光青紫',
+    tintLabel: 'Iridescent Aurora Teal-Violet',
+    tintLabelZh: '幻彩极光青紫',
     darkenSteps: 0,
-    description: '高空极光色板替换变体',
+    description: 'High-altitude aurora palette swap variant',
+    descriptionZh: '高空极光色板替换变体',
   },
 ] as const;

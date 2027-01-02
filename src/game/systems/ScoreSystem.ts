@@ -11,6 +11,8 @@ import type {
   ScoreBonusPopupSnapshot,
   ScoreBurstEvent,
 } from '@/game/core/types';
+import { t } from '@/locales/i18n';
+import type { LocaleCode } from '@/locales/types';
 
 export interface ScoreSnapshot {
   totalScore: number;
@@ -42,8 +44,10 @@ const TIER_ACCENTS: Readonly<Record<1 | 2 | 3, string>> = {
   3: '#FF7A59',
 };
 
-function isLegendTierTag(tag: string): boolean {
-  return /神级|圆场|传说|妙语|boss/i.test(tag);
+export function isLegendTierTag(tag: string): boolean {
+  return /神级|圆场|传说|妙语|clutch|legend|wow|break|boss|analogy|godlike|streak/i.test(
+    tag
+  );
 }
 
 /**
@@ -57,6 +61,7 @@ function isLegendTierTag(tag: string): boolean {
  * - Speech Flow Fever state machine (1.0 charge -> 8.0s + feverExtendSec @ 1.25x score)
  */
 export class ScoreSystem {
+  private locale: LocaleCode = 'en-US';
   private combatScore = 0;
   private fluencyScore = 0;
   private aiContentScore = 0;
@@ -97,6 +102,14 @@ export class ScoreSystem {
     this.feverRemainingSec = 0;
     this.feverTotalSec = FEVER_BASE_DURATION_SEC;
     this.feverExtendSec = 0;
+  }
+
+  setLocale(locale: LocaleCode): void {
+    this.locale = locale;
+  }
+
+  getLocale(): LocaleCode {
+    return this.locale;
   }
 
   setFeverExtendSec(sec: number): void {
@@ -164,11 +177,12 @@ export class ScoreSystem {
   private emitScoreBurst(
     delta: number,
     tag: string,
-    opts?: { forceTier3?: boolean; accentHex?: string }
+    opts?: { forceTier3?: boolean; skipLegendTag?: boolean; accentHex?: string }
   ): void {
     if (delta <= 0) return;
+    const legendMatch = !opts?.skipLegendTag && isLegendTierTag(tag);
     const tier: 1 | 2 | 3 =
-      opts?.forceTier3 || delta >= 350 || isLegendTierTag(tag)
+      opts?.forceTier3 || delta >= 350 || legendMatch
         ? 3
         : delta >= 100
           ? 2
@@ -242,10 +256,10 @@ export class ScoreSystem {
     const gained = Math.round(base * stageMult * this.getFeverMult());
     this.combatScore += gained;
     const tag = opts?.isBoss
-      ? 'BOSS 击破'
+      ? t(this.locale, 'engine.scoreBossKill')
       : opts?.isElite
-        ? '精英击破'
-        : '击杀';
+        ? t(this.locale, 'engine.scoreEliteKill')
+        : t(this.locale, 'engine.scoreKill');
     this.emitScoreBurst(gained, tag, { forceTier3: Boolean(opts?.isBoss) });
     return gained;
   }
@@ -258,7 +272,9 @@ export class ScoreSystem {
       120 * Math.max(1, stageMult) * this.getFeverMult()
     );
     this.combatScore += gained;
-    this.emitScoreBurst(gained, '破防重击');
+    this.emitScoreBurst(gained, t(this.locale, 'engine.scoreGuardBreak'), {
+      skipLegendTag: true,
+    });
     return gained;
   }
 
@@ -310,10 +326,10 @@ export class ScoreSystem {
 
     this.fluencyScore += instantLangScore;
     const tag = justTriggeredFever
-      ? '语流沸腾！'
+      ? t(this.locale, 'engine.scoreFlowFever')
       : density.isCrit
-        ? '高密暴击'
-        : '语流输出';
+        ? t(this.locale, 'engine.scoreCrit')
+        : t(this.locale, 'engine.scoreFlow');
     this.emitScoreBurst(instantLangScore, tag);
     return instantLangScore;
   }
@@ -344,7 +360,7 @@ export class ScoreSystem {
 
     const bonus = Math.round(rawBonus * this.getFeverMult());
     this.aiContentScore += bonus;
-    const tag = evalData.highlightTag || '内容加分';
+    const tag = evalData.highlightTag || t(this.locale, 'engine.scoreContentBonus');
     const popup: ScoreBonusPopupSnapshot = {
       id: ++this.popupUid,
       points: bonus,
@@ -364,21 +380,22 @@ export class ScoreSystem {
    */
   addBonusScore(
     points: number,
-    tag = '奖励分',
+    tag?: string,
     opts?: { forceTier3?: boolean }
   ): number {
+    const resolvedTag = tag ?? t(this.locale, 'engine.scoreBonus');
     const safe = Math.max(0, Math.round(points * this.getFeverMult()));
     if (safe <= 0) return 0;
     this.aiContentScore += safe;
     this.activePopup = {
       id: ++this.popupUid,
       points: safe,
-      tag,
+      tag: resolvedTag,
       quality: 85,
     };
     this.popupRemainingSec = BONUS_POPUP_DURATION_SEC;
-    this.emitScoreBurst(safe, tag, {
-      forceTier3: Boolean(opts?.forceTier3) || isLegendTierTag(tag),
+    this.emitScoreBurst(safe, resolvedTag, {
+      forceTier3: Boolean(opts?.forceTier3) || isLegendTierTag(resolvedTag),
     });
     return safe;
   }

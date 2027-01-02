@@ -43,6 +43,7 @@ import type { BubbleLayer } from '@/game/systems/BubbleLayer';
 import type { FxSystem } from '@/game/systems/FxSystem';
 import type { LightingSystem } from '@/game/systems/LightingSystem';
 import type { ScoreSystem } from '@/game/systems/ScoreSystem';
+import { pickL } from '@/locales/i18n';
 import type { TargetingSystem } from '@/game/systems/TargetingSystem';
 import type { Telemetry } from '@/game/systems/Telemetry';
 import type { UpgradeSystem } from '@/game/systems/UpgradeSystem';
@@ -637,12 +638,15 @@ export class CombatSystem {
 
   private spawnGrazeTag(x: number, y: number): void {
     if (!this.glyphs) return;
-    const tex = this.glyphs.getGlyphTexture('闪!', {
-      size: 8,
-      fillHex: '#9BE0D8',
-      outlineHex: '#3B2621',
-      bold: true,
-    });
+    const tex = this.glyphs.getGlyphTexture(
+      pickL(this.locale, 'Graze!', '闪!'),
+      {
+        size: 8,
+        fillHex: '#9BE0D8',
+        outlineHex: '#3B2621',
+        bold: true,
+      }
+    );
     const sp = new Sprite(tex);
     sp.anchor.set(0.5, 0.5);
     sp.position.set(Math.round(x), Math.round(y - 24));
@@ -838,14 +842,18 @@ export class CombatSystem {
     const pts = Math.round((legendary ? 240 : 140) * this.getStageScoreMult());
     const gained = this.scoreSystem.addBonusScore(
       pts,
-      legendary ? '传说妙语' : '妙语爆发'
+      legendary
+        ? pickL(this.locale, 'Legendary Wow', '传说妙语')
+        : pickL(this.locale, 'Wow Burst', '妙语爆发')
     );
     if (gained > 0) {
       this.fx.spawnEnergyFloat(
         this.player.x,
         this.player.y - 34,
         gained,
-        legendary ? '传说妙语！' : '妙语！'
+        legendary
+          ? pickL(this.locale, 'Legendary Wow!', '传说妙语！')
+          : pickL(this.locale, 'Wow!', '妙语！')
       );
     }
     return gained;
@@ -931,7 +939,7 @@ export class CombatSystem {
       boss.x,
       boss.y - boss.config.size - 20,
       breakPts,
-      '破盾！'
+      pickL(this.locale, 'Guard Break!', '破盾！')
     );
     this.applyBreakMasterHeal();
 
@@ -1102,7 +1110,7 @@ export class CombatSystem {
       monster.x,
       monster.y - monster.config.size - 18,
       breakPts,
-      '破防！'
+      pickL(this.locale, 'Guard Break!', '破防！')
     );
     this.applyBreakMasterHeal();
 
@@ -1316,7 +1324,8 @@ export class CombatSystem {
         10,
         Math.round(heroStats.effectiveAtk * 7 * passiveMult * legendaryMult)
       );
-      const impactLabel = quote.slice(0, 4) || '陨石';
+      const impactLabel =
+        quote.slice(0, 4) || pickL(this.locale, 'BOOM', '陨石');
       for (let i = 0; i < monsters.length; i++) {
         const m = monsters[i];
         if (!m.isAlive()) continue;
@@ -1964,7 +1973,11 @@ export class CombatSystem {
     const wordsPool =
       impactWords.length > 0
         ? impactWords
-        : [density.cleanText.slice(0, 4) || utterance.text.trim().slice(0, 4) || '言灵'];
+        : [
+            density.cleanText.slice(0, 4) ||
+              utterance.text.trim().slice(0, 4) ||
+              pickL(this.locale, 'VOX', '言灵'),
+          ];
 
     const staggerSec =
       (isCharged ? 0.03 : ENGINE_CONSTANTS.WORD_BULLET_STAGGER_SEC) /
@@ -3131,14 +3144,14 @@ export class CombatSystem {
             m.x,
             m.y - m.config.size - 8,
             scoreGained,
-            '论点破除！'
+            pickL(this.locale, 'Claim Broken!', '论点破除！')
           );
         } else if (m.config.isElite) {
           this.fx.spawnEnergyFloat(
             m.x,
             m.y - m.config.size - 8,
             scoreGained,
-            '精英击破！'
+            pickL(this.locale, 'Elite Slain!', '精英击破！')
           );
         }
 

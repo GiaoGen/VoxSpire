@@ -3,6 +3,8 @@ import type { AssetLoader } from '@/game/core/AssetLoader';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
 import { hexToNumber } from '@/game/core/palette';
 import type { PixelGlyphCache } from '@/game/core/PixelGlyphCache';
+import { pickL } from '@/locales/i18n';
+import type { LocaleCode } from '@/locales/types';
 import type { WeaponTier } from '@/game/core/types';
 
 interface PixelParticle {
@@ -197,13 +199,30 @@ interface DriftingIceCrystal {
 
 type WowCategory = 'ANALOGY' | 'REBUTTAL' | 'HUMOR' | 'INSIGHT' | 'STORY';
 
-const WOW_BADGE_LABELS: Record<WowCategory, string> = {
-  ANALOGY: '★ 神类比！',
-  REBUTTAL: '★ 犀利反驳！',
-  HUMOR: '★ 幽默暴击！',
-  INSIGHT: '★ 灵魂洞察！',
-  STORY: '★ 绝妙故事！',
+const WOW_BADGE_LABELS_EN: Readonly<Record<WowCategory, string>> = {
+  ANALOGY: '★ Golden Analogy!',
+  REBUTTAL: '★ Sharp Rebuttal!',
+  HUMOR: '★ Comedy Crit!',
+  INSIGHT: '★ Deep Insight!',
+  STORY: '★ Vivid Story!',
 };
+
+function getWowBadgeLabel(wowType: WowCategory, locale: LocaleCode): string {
+  switch (wowType) {
+    case 'ANALOGY':
+      return pickL(locale, WOW_BADGE_LABELS_EN.ANALOGY, '★ 神类比！');
+    case 'REBUTTAL':
+      return pickL(locale, WOW_BADGE_LABELS_EN.REBUTTAL, '★ 犀利反驳！');
+    case 'HUMOR':
+      return pickL(locale, WOW_BADGE_LABELS_EN.HUMOR, '★ 幽默暴击！');
+    case 'INSIGHT':
+      return pickL(locale, WOW_BADGE_LABELS_EN.INSIGHT, '★ 灵魂洞察！');
+    case 'STORY':
+      return pickL(locale, WOW_BADGE_LABELS_EN.STORY, '★ 绝妙故事！');
+    default:
+      return pickL(locale, '★ Wow Burst!', '★ 言灵爆发！');
+  }
+}
 
 interface WowStrikeState {
   age: number;
@@ -224,6 +243,7 @@ export class FxSystem {
   private readonly glyphs: PixelGlyphCache;
   private readonly fxLayer: Container;
   private readonly overlayLayer: Container;
+  private locale: LocaleCode = 'en-US';
 
   private readonly diveLaneGfx: Graphics;
   private readonly particleGfx: Graphics;
@@ -294,6 +314,14 @@ export class FxSystem {
     this.wowOverlayRoot.addChild(this.wowRingsGfx);
     this.wowOverlayRoot.addChild(this.wowBarsGfx);
     this.overlayLayer.addChild(this.wowOverlayRoot);
+  }
+
+  setLocale(locale: LocaleCode): void {
+    this.locale = locale;
+  }
+
+  getLocale(): LocaleCode {
+    return this.locale;
   }
 
   getParticleCount(): number {
@@ -826,7 +854,7 @@ export class FxSystem {
       ? label.startsWith('+')
         ? label
         : `+${safeAmt} ${label}`
-      : `+${safeAmt} 藤蔓`;
+      : pickL(this.locale, `+${safeAmt} Pts`, `+${safeAmt} 藤蔓`);
 
     const isMajor = safeAmt >= 10;
     const tex = this.glyphs.getGlyphTexture(text, {
@@ -1034,9 +1062,19 @@ export class FxSystem {
   ): void {
     this.clearWowOverlay();
 
-    const cleanQuote = quote.trim().slice(0, 22) || '甜豆花才是早餐的灵魂！';
-    const framedQuote = `「${cleanQuote}」`;
-    const badgeLabel = WOW_BADGE_LABELS[wowType] ?? '★ 言灵爆发！';
+    const cleanQuote =
+      quote.trim().slice(0, 22) ||
+      pickL(
+        this.locale,
+        'Speak to strike — every sharp line blazes!',
+        '开口即开火，妙语震慑全场！'
+      );
+    const framedQuote = pickL(
+      this.locale,
+      `"${cleanQuote}"`,
+      `「${cleanQuote}」`
+    );
+    const badgeLabel = getWowBadgeLabel(wowType, this.locale);
 
     const quoteTex = this.glyphs.getGlyphTexture(framedQuote, {
       size: 16,
@@ -1134,12 +1172,15 @@ export class FxSystem {
     }
     this.lastStubbornTagTime = this.internalTime;
 
-    const tex = this.glyphs.getGlyphTexture('嘴硬', {
-      size: 8,
-      fillHex: '#DFC9A4',
-      outlineHex: '#3B2621',
-      bold: true,
-    });
+    const tex = this.glyphs.getGlyphTexture(
+      pickL(this.locale, 'Stubborn!', '嘴硬'),
+      {
+        size: 8,
+        fillHex: '#DFC9A4',
+        outlineHex: '#3B2621',
+        bold: true,
+      }
+    );
     const sp = new Sprite(tex);
     sp.anchor.set(0.5, 0.5);
     const sx = Math.max(
@@ -1183,12 +1224,15 @@ export class FxSystem {
       maxAge: 0.32,
     });
 
-    const tex = this.glyphs.getGlyphTexture('破防！', {
-      size: 16,
-      fillHex: '#FFD166',
-      outlineHex: '#3B2621',
-      bold: true,
-    });
+    const tex = this.glyphs.getGlyphTexture(
+      pickL(this.locale, 'Guard Break!', '破防！'),
+      {
+        size: 16,
+        fillHex: '#FFD166',
+        outlineHex: '#3B2621',
+        bold: true,
+      }
+    );
     const sp = new Sprite(tex);
     sp.anchor.set(0.5, 0.5);
     const sx = Math.max(
@@ -1219,8 +1263,12 @@ export class FxSystem {
   triggerMeteorAcornStrike(quote: string, legendary: boolean): void {
     this.clearMeteorStrike();
 
-    const cleanQuote = quote.trim().slice(0, 14) || '逻辑陨石';
-    const badge = legendary ? '★ 传说 · 逻辑陨石' : '★ 逻辑陨石';
+    const cleanQuote =
+      quote.trim().slice(0, 14) ||
+      pickL(this.locale, 'Logic Meteor', '逻辑陨石');
+    const badge = legendary
+      ? pickL(this.locale, '★ LEGEND · Logic Meteor', '★ 传说 · 逻辑陨石')
+      : pickL(this.locale, '★ Logic Meteor', '★ 逻辑陨石');
     this.spawnTopCinemaBanner(
       badge,
       cleanQuote,
@@ -1262,8 +1310,11 @@ export class FxSystem {
     quote: string,
     legendary: boolean
   ): void {
-    const cleanQuote = quote.trim().slice(0, 16) || '降维打击';
-    const badge = legendary ? '❄ 传说 · 降维打击' : '❄ 降维打击';
+    const cleanQuote =
+      quote.trim().slice(0, 16) || pickL(this.locale, 'Frost Dew', '降维打击');
+    const badge = legendary
+      ? pickL(this.locale, '❄ LEGEND · Frost Dew', '❄ 传说 · 降维打击')
+      : pickL(this.locale, '❄ Frost Dew', '❄ 降维打击');
     this.spawnTopCinemaBanner(badge, cleanQuote, 0xa9d8ec, legendary, 1.65);
 
     this.frostWaves.push({
@@ -1315,8 +1366,11 @@ export class FxSystem {
     quote: string,
     legendary: boolean
   ): void {
-    const cleanQuote = quote.trim().slice(0, 16) || '灵感过载';
-    const badge = legendary ? '⚡ 传说 · 灵感过载' : '⚡ 灵感过载';
+    const cleanQuote =
+      quote.trim().slice(0, 16) || pickL(this.locale, 'Overload', '灵感过载');
+    const badge = legendary
+      ? pickL(this.locale, '⚡ LEGEND · Overload', '⚡ 传说 · 灵感过载')
+      : pickL(this.locale, '⚡ Overload', '⚡ 灵感过载');
     this.spawnTopCinemaBanner(badge, cleanQuote, 0xffd166, legendary, 1.55);
 
     this.overloadColumns.push({
@@ -1357,8 +1411,12 @@ export class FxSystem {
     quote: string,
     legendary: boolean
   ): void {
-    const cleanQuote = quote.trim().slice(0, 16) || '哑口无言';
-    const badge = legendary ? '💬 传说 · 哑口无言' : '💬 哑口无言';
+    const cleanQuote =
+      quote.trim().slice(0, 16) ||
+      pickL(this.locale, 'Speechless', '哑口无言');
+    const badge = legendary
+      ? pickL(this.locale, '💬 LEGEND · Speechless', '💬 传说 · 哑口无言')
+      : pickL(this.locale, '💬 Speechless', '💬 哑口无言');
     this.spawnTopCinemaBanner(badge, cleanQuote, 0x9be0d8, legendary, 1.5);
 
     this.speechlessWaves.push({
@@ -1523,7 +1581,8 @@ export class FxSystem {
     root.addChild(g);
 
     // Player's quote engraved across the acorn body via PixelGlyphCache
-    const trimmed = quote.trim().slice(0, 10) || '逻辑陨石';
+    const trimmed =
+      quote.trim().slice(0, 10) || pickL(this.locale, 'METEOR', '逻辑陨石');
     const quoteTex = this.glyphs.getGlyphTexture(trimmed, {
       size: 12,
       fillHex: legendary ? '#FFF8E7' : '#FFD166',

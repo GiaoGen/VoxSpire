@@ -2,6 +2,7 @@ import {
   buildFallbackStrawman,
   pickFallbackRebuttal,
 } from '@/ai/fallbacks';
+import type { AdhdContext, MergedAdhdDecision } from '@/ai/prompts';
 import type { AnalyzeResponse } from '@/ai/schemas';
 import { evaluateLocalContentValue } from '@/combat-math/contentValue';
 import { matchesCounterKeywords } from '@/combat-math/keywordMatch';
@@ -16,6 +17,10 @@ export interface AiQueueUtterance {
   text: string;
 }
 
+export type AnalyzeResponseWithAdhd = AnalyzeResponse & {
+  adhdDecision?: MergedAdhdDecision | null;
+};
+
 export interface AiQueueUpdateContext {
   locale: LocaleCode;
   mode?: 'free' | 'topic';
@@ -23,55 +28,88 @@ export interface AiQueueUpdateContext {
   activeBubbles: readonly MonsterBubble[];
   wowOnCooldown: boolean;
   needStrawman: boolean;
+  /** Optional ADHD context merged into the same `/api/analyze` call */
+  adhdContext?: AdhdContext | null;
+  /** Optional immediate flush trigger (e.g. charge burst / highlight) */
+  forceFlush?: boolean;
   getLiveBubbleIds: () => ReadonlySet<string>;
-  onResult: (result: AnalyzeResponse, source: 'llm' | 'fallback') => void;
+  onResult: (
+    result: AnalyzeResponseWithAdhd,
+    source: 'llm' | 'fallback'
+  ) => void;
 }
 
 interface AnalyzeApiEnvelope {
   ok?: boolean;
   source?: 'llm' | 'fallback';
-  data?: AnalyzeResponse;
+  data?: AnalyzeResponseWithAdhd;
 }
 
 const MAX_RECENT_UTTERANCES = 6;
 const MAX_RECENT_REBUTTALS = 10;
 
+/** V2.0 cost-optimized default throttle: 3 utterances OR 10.0s window */
+export const AI_QUEUE_DEFAULT_MIN_UTTERANCES = 3;
+export const AI_QUEUE_DEFAULT_MAX_INTERVAL_SEC = 10.0;
+
 /**
- * Manages the async `/api/analyze` queue per v3 §8.1:
+ * Manages the async `/api/analyze` queue (V2.0):
  * - Accumulates last 6 valid utterances
- * - Flushes at >= 2 new utterances OR >= 1 new utterance after 6.0s since last request
- * - Enforces max 1 in-flight request with 6000ms AbortController timeout
- * - Filters stale `countersTargets` when a bubble died/broke while in-flight
- * - Falls back seamlessly to local deterministic heuristics on network/API failure
+ * - Default flush window: >= 3 new utterances OR >= 1 new utterance after 10.0s
+ * - Supports instant priority flush for highlight/charge bursts without blocking 0ms combat
+ * - Optionally attaches `adhdContext` to merge ADHD judging into the same LLM call
+ * - Enforces max 1 in-flight request with AbortController timeout
+ * - Zero BYOK headers sent (server-managed routing only)
  */
 export class AiQueueSystem {
   inFlight = false;
   lastSource: 'llm' | 'fallback' | 'idle' = 'idle';
 
+  private readonly minUtterances: number;
+  private readonly maxIntervalSec: number;
+
   private recentUtterances: AiQueueUtterance[] = [];
   private recentRebuttalTexts: string[] = [];
   private unflushedCount = 0;
+  private priorityFlushRequested = false;
   private timeSinceLastReqSec = 0;
-  private byokConfig: Partial<ByokConfig> = {};
 
   private abortController: AbortController | null = null;
   private sessionGen = 0;
   private destroyed = false;
 
-  setByokConfig(config: Partial<ByokConfig>): void {
-    this.byokConfig = { ...this.byokConfig, ...config };
+  constructor(opts?: { minUtterances?: number; maxIntervalSec?: number }) {
+    this.minUtterances =
+      opts?.minUtterances ?? AI_QUEUE_DEFAULT_MIN_UTTERANCES;
+    this.maxIntervalSec =
+      opts?.maxIntervalSec ?? AI_QUEUE_DEFAULT_MAX_INTERVAL_SEC;
   }
 
-  pushUtterance(id: string, text: string): void {
+  /** @deprecated V2.0 removes client BYOK headers to eliminate SSRF risk; kept as no-op for API compatibility. */
+  setByokConfig(_config: Partial<ByokConfig>): void {
+    void _config;
+  }
+
+  pushUtterance(
+    id: string,
+    text: string,
+    opts?: { priority?: boolean }
+  ): void {
     if (this.destroyed) return;
     const trimmed = text.trim();
     if (!trimmed) return;
 
-    this.recentUtterances.push({ id: id.slice(0, 80), text: trimmed.slice(0, 600) });
+    this.recentUtterances.push({
+      id: id.slice(0, 80),
+      text: trimmed.slice(0, 600),
+    });
     if (this.recentUtterances.length > MAX_RECENT_UTTERANCES) {
       this.recentUtterances.shift();
     }
     this.unflushedCount += 1;
+    if (opts?.priority) {
+      this.priorityFlushRequested = true;
+    }
   }
 
   update(dt: number, ctx: AiQueueUpdateContext): void {
@@ -81,13 +119,15 @@ export class AiQueueSystem {
 
     if (this.inFlight || this.unflushedCount <= 0) return;
 
-    const readyByCount =
-      this.unflushedCount >= ENGINE_CONSTANTS.AI_ANALYZE_MIN_UTTERANCES;
+    const readyByCount = this.unflushedCount >= this.minUtterances;
     const readyByTime =
       this.unflushedCount >= 1 &&
-      this.timeSinceLastReqSec >= ENGINE_CONSTANTS.AI_ANALYZE_MAX_INTERVAL_SEC;
+      this.timeSinceLastReqSec >= this.maxIntervalSec;
+    const readyByPriority =
+      this.unflushedCount >= 1 &&
+      (Boolean(ctx.forceFlush) || this.priorityFlushRequested);
 
-    if (!readyByCount && !readyByTime) return;
+    if (!readyByCount && !readyByTime && !readyByPriority) return;
 
     this.dispatchAnalyze(ctx);
   }
@@ -103,6 +143,7 @@ export class AiQueueSystem {
     this.recentUtterances = [];
     this.recentRebuttalTexts = [];
     this.unflushedCount = 0;
+    this.priorityFlushRequested = false;
     this.timeSinceLastReqSec = 0;
   }
 
@@ -114,6 +155,7 @@ export class AiQueueSystem {
   private dispatchAnalyze(ctx: AiQueueUpdateContext): void {
     this.inFlight = true;
     this.unflushedCount = 0;
+    this.priorityFlushRequested = false;
     this.timeSinceLastReqSec = 0;
 
     const gen = this.sessionGen;
@@ -125,7 +167,9 @@ export class AiQueueSystem {
       id: b.id.slice(0, 80),
       text: b.text.slice(0, 120),
       kind: b.kind,
-      counterKeywords: b.counterKeywords.slice(0, 10).map((k) => k.slice(0, 24)),
+      counterKeywords: b.counterKeywords
+        .slice(0, 10)
+        .map((k) => k.slice(0, 24)),
     }));
     const capturedBubbleIds = new Set(bubblesSnapshot.map((b) => b.id));
 
@@ -135,20 +179,7 @@ export class AiQueueSystem {
       controller.abort();
     }, ENGINE_CONSTANTS.AI_ANALYZE_TIMEOUT_MS);
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (this.byokConfig.apiKey?.trim()) {
-      headers['x-ai-api-key'] = this.byokConfig.apiKey.trim();
-    }
-    if (this.byokConfig.baseUrl?.trim()) {
-      headers['x-ai-base-url'] = this.byokConfig.baseUrl.trim();
-    }
-    if (this.byokConfig.llmModelFast?.trim()) {
-      headers['x-llm-model-fast'] = this.byokConfig.llmModelFast.trim();
-    }
-
-    const payload = {
+    const payload: Record<string, unknown> = {
       mode: ctx.mode ?? 'free',
       topic: ctx.topic ?? '',
       language: ctx.locale,
@@ -164,15 +195,21 @@ export class AiQueueSystem {
       needStrawman: ctx.needStrawman,
     };
 
+    if (ctx.adhdContext) {
+      payload.adhdContext = ctx.adhdContext;
+    }
+
     void (async () => {
-      let result: AnalyzeResponse | null = null;
+      let result: AnalyzeResponseWithAdhd | null = null;
       let source: 'llm' | 'fallback' = 'fallback';
 
       try {
         if (typeof fetch === 'function') {
           const resp = await fetch('/api/analyze', {
             method: 'POST',
-            headers,
+            headers: {
+              'Content-Type': 'application/json',
+            },
             body: JSON.stringify(payload),
             signal: controller.signal,
           });
@@ -200,7 +237,7 @@ export class AiQueueSystem {
       this.inFlight = false;
 
       if (!result) {
-        // V1.1 §3.1: simulate gentle 800ms async delay on offline fallback so delayed bonus popup feels identical to LLM
+        // Simulate gentle 800ms async delay on offline fallback so delayed bonus popup feels natural
         await new Promise((resolve) => setTimeout(resolve, 800));
         if (this.destroyed || gen !== this.sessionGen) {
           return;
@@ -236,7 +273,7 @@ export class AiQueueSystem {
           )
         : [];
 
-      const sanitized: AnalyzeResponse = {
+      const sanitized: AnalyzeResponseWithAdhd = {
         ...result,
         countersTargets: filteredTargets,
       };

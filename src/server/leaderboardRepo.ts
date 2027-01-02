@@ -5,19 +5,29 @@ import {
   sanitizePlayerName,
   sanitizeTopQuote,
 } from '@/config/leaderboard';
+import type { PlanTierId } from '@/config/plans';
 import type {
   HeroId,
   LeaderboardEntry,
   LeaderboardStorageMode,
 } from '@/game/core/types';
 
+export interface LeaderboardV2Meta {
+  runId?: string | null;
+  verified?: boolean;
+  locale?: string;
+  badgeTier?: PlanTierId;
+}
+
+export type CloudLeaderboardEntry = LeaderboardEntry & LeaderboardV2Meta;
+
 export interface LeaderboardSubmitResponse {
-  entry: LeaderboardEntry;
+  entry: CloudLeaderboardEntry;
   rank: number;
 }
 
 /**
- * Storage-agnostic leaderboard repository contract (V1.4).
+ * Storage-agnostic leaderboard repository contract (V1.4 + V2.0).
  *
  * - Without cloud DB env vars, `NoopLocalLeaderboardRepo` is used so the API
  *   responds cleanly with `{ storage: 'local', entries: [] }` and zero errors
@@ -28,11 +38,18 @@ export interface LeaderboardSubmitResponse {
  * - V1.4 compact detail fields (`highlights`, `adhdRoute`, `aiComment`,
  *   `topicTitle`, `seedWord`, `adhdMaxDrift`, `adhdDomainsCount`) are persisted
  *   inside the bounded `metadata` JSONB column (<= 1024 B, <1.2 KB per row).
+ * - V2.0 adds `run_id` (unique anti-replay), `verified`, `locale`, `badge_tier`,
+ *   and atomic `private.claim_guest_entries` RPC support.
  */
 export interface LeaderboardRepository {
   readonly storageMode: LeaderboardStorageMode;
-  getTopEntries(boardKey: string, limit: number): Promise<LeaderboardEntry[]>;
-  submitEntry(entry: LeaderboardEntry): Promise<LeaderboardSubmitResponse>;
+  getTopEntries(
+    boardKey: string,
+    limit: number
+  ): Promise<CloudLeaderboardEntry[]>;
+  submitEntry(
+    entry: CloudLeaderboardEntry
+  ): Promise<LeaderboardSubmitResponse>;
   claimGuestEntries(guestId: string, userId: string): Promise<number>;
 }
 
@@ -43,6 +60,9 @@ const VALID_HEROES = new Set<HeroId>([
 ]);
 
 const VALID_GRADES = new Set<LeaderboardEntry['grade']>(['S', 'A', 'B', 'C']);
+const VALID_BADGE_TIERS = new Set<PlanTierId>(['guest', 'free', 'plus', 'pro']);
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface DbLeaderboardRow {
   id: string;
@@ -62,10 +82,14 @@ interface DbLeaderboardRow {
   duration_sec: number;
   top_quote: string;
   metadata?: Record<string, unknown> | null;
+  run_id?: string | null;
+  verified?: boolean | null;
+  locale?: string | null;
+  badge_tier?: string | null;
   created_at: string;
 }
 
-function rowToEntry(row: DbLeaderboardRow): LeaderboardEntry {
+function rowToEntry(row: DbLeaderboardRow): CloudLeaderboardEntry {
   const heroId: HeroId = VALID_HEROES.has(row.hero_id as HeroId)
     ? (row.hero_id as HeroId)
     : 'acorn_knight';
@@ -77,7 +101,7 @@ function rowToEntry(row: DbLeaderboardRow): LeaderboardEntry {
   const boardKey = String(row.board_key);
   const detail = extractLeaderboardDetailFromMetadata(row.metadata, boardKey);
 
-  return {
+  const entry: CloudLeaderboardEntry = {
     id: String(row.id),
     boardKey,
     guestId: String(row.guest_id),
@@ -100,10 +124,28 @@ function rowToEntry(row: DbLeaderboardRow): LeaderboardEntry {
         ? row.created_at
         : new Date().toISOString(),
   };
+
+  if (typeof row.run_id === 'string' && row.run_id) {
+    entry.runId = row.run_id;
+  }
+  if (typeof row.verified === 'boolean') {
+    entry.verified = row.verified;
+  }
+  if (typeof row.locale === 'string' && row.locale) {
+    entry.locale = row.locale;
+  }
+  if (
+    typeof row.badge_tier === 'string' &&
+    VALID_BADGE_TIERS.has(row.badge_tier as PlanTierId)
+  ) {
+    entry.badgeTier = row.badge_tier as PlanTierId;
+  }
+
+  return entry;
 }
 
-function entryToRow(entry: LeaderboardEntry): DbLeaderboardRow {
-  return {
+function entryToRow(entry: CloudLeaderboardEntry): DbLeaderboardRow {
+  const row: DbLeaderboardRow = {
     id: entry.id,
     board_key: entry.boardKey,
     guest_id: entry.guestId,
@@ -123,6 +165,21 @@ function entryToRow(entry: LeaderboardEntry): DbLeaderboardRow {
     metadata: buildLeaderboardMetadataJson(entry),
     created_at: entry.createdAt,
   };
+
+  if (entry.runId && UUID_RE.test(entry.runId)) {
+    row.run_id = entry.runId;
+  }
+  if (typeof entry.verified === 'boolean') {
+    row.verified = entry.verified;
+  }
+  if (entry.locale) {
+    row.locale = entry.locale;
+  }
+  if (entry.badgeTier && VALID_BADGE_TIERS.has(entry.badgeTier)) {
+    row.badge_tier = entry.badgeTier;
+  }
+
+  return row;
 }
 
 /**
@@ -135,14 +192,14 @@ export class NoopLocalLeaderboardRepo implements LeaderboardRepository {
   async getTopEntries(
     _boardKey: string,
     _limit: number
-  ): Promise<LeaderboardEntry[]> {
+  ): Promise<CloudLeaderboardEntry[]> {
     void _boardKey;
     void _limit;
     return [];
   }
 
   async submitEntry(
-    entry: LeaderboardEntry
+    entry: CloudLeaderboardEntry
   ): Promise<LeaderboardSubmitResponse> {
     return { entry, rank: 0 };
   }
@@ -184,7 +241,7 @@ export class SupabaseRestLeaderboardRepo implements LeaderboardRepository {
   async getTopEntries(
     boardKey: string,
     limit: number
-  ): Promise<LeaderboardEntry[]> {
+  ): Promise<CloudLeaderboardEntry[]> {
     const safeLimit = Math.max(
       1,
       Math.min(50, Math.floor(limit || MAX_LEADERBOARD_ENTRIES))
@@ -211,7 +268,7 @@ export class SupabaseRestLeaderboardRepo implements LeaderboardRepository {
   }
 
   async submitEntry(
-    entry: LeaderboardEntry
+    entry: CloudLeaderboardEntry
   ): Promise<LeaderboardSubmitResponse> {
     const row = entryToRow(entry);
     const res = await fetch(`${this.baseUrl}/rest/v1/leaderboard_entries`, {
@@ -258,6 +315,35 @@ export class SupabaseRestLeaderboardRepo implements LeaderboardRepository {
   }
 
   async claimGuestEntries(guestId: string, userId: string): Promise<number> {
+    // Prefer atomic `private.claim_guest_entries` RPC when userId is a UUID
+    if (UUID_RE.test(userId)) {
+      try {
+        const rpcRes = await fetch(
+          `${this.baseUrl}/rest/v1/rpc/claim_guest_entries`,
+          {
+            method: 'POST',
+            headers: this.buildHeaders({
+              'Content-Profile': 'private',
+              'Accept-Profile': 'private',
+            }),
+            body: JSON.stringify({
+              p_guest_id: guestId,
+              p_user_id: userId,
+            }),
+            cache: 'no-store',
+          }
+        );
+        if (rpcRes.ok) {
+          const count = (await rpcRes.json()) as unknown;
+          if (typeof count === 'number' && Number.isFinite(count)) {
+            return Math.max(0, Math.floor(count));
+          }
+        }
+      } catch {
+        // Fallback to direct PostgREST PATCH below
+      }
+    }
+
     const params = new URLSearchParams({
       guest_id: `eq.${guestId}`,
       user_id: 'is.null',
@@ -280,6 +366,25 @@ export class SupabaseRestLeaderboardRepo implements LeaderboardRepository {
 }
 
 const noopRepo = new NoopLocalLeaderboardRepo();
+
+const MAX_CONSUMED_RUN_IDS = 10_000;
+const consumedRunIds = new Set<string>();
+
+export function isRunIdConsumed(runId: string): boolean {
+  return consumedRunIds.has(runId);
+}
+
+export function markRunIdConsumed(runId: string): void {
+  if (consumedRunIds.size >= MAX_CONSUMED_RUN_IDS) {
+    const first = consumedRunIds.values().next().value;
+    if (first) consumedRunIds.delete(first);
+  }
+  consumedRunIds.add(runId);
+}
+
+export function resetConsumedRunIdsForTests(): void {
+  consumedRunIds.clear();
+}
 
 export function getLeaderboardRepository(
   env: Record<string, string | undefined> = process.env

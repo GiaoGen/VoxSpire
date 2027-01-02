@@ -1,11 +1,17 @@
 import type { LayerConfig, Vec2 } from '@/game/core/types';
+import type { LocaleId } from '@/locales/types';
+
+export interface LocalizedLayerConfig extends LayerConfig {
+  readonly nameEn: string;
+}
 
 /**
  * L0 · 树下营地 (640×360 cozy campfire clearing beneath the World Tree for Tutorial).
  */
-export const L0_CAMP_LAYER: LayerConfig = {
+export const L0_CAMP_LAYER: LocalizedLayerConfig = {
   id: 'l0_camp',
   name: 'L0 · 树下营地',
+  nameEn: 'L0 · Base Camp',
   bgTextureKey: 'bg/l0_camp',
   overlayHex: '#141A16',
   overlayAlpha: 0.35,
@@ -38,9 +44,10 @@ export const L0_CAMP_LAYER: LayerConfig = {
 /**
  * L1 · 树根回声洞 (640×360 underground root cavern with glowing mushrooms).
  */
-export const L1_ROOTS_LAYER: LayerConfig = {
+export const L1_ROOTS_LAYER: LocalizedLayerConfig = {
   id: 'l1_roots',
   name: 'L1 · 树根回声洞',
+  nameEn: 'L1 · Echoing Roots',
   bgTextureKey: 'bg/l1_roots',
   overlayHex: '#141A16',
   overlayAlpha: 0.62,
@@ -80,9 +87,10 @@ export const L1_ROOTS_LAYER: LayerConfig = {
 /**
  * L2 · 树干藤廊 (640×360 wooden trunk walkways, vine bridges, and treehouse stairs).
  */
-export const L2_TRUNK_LAYER: LayerConfig = {
+export const L2_TRUNK_LAYER: LocalizedLayerConfig = {
   id: 'l2_trunk',
   name: 'L2 · 树干藤廊',
+  nameEn: 'L2 · Vine Corridor',
   bgTextureKey: 'bg/l2_trunk',
   overlayHex: '#1F2A22',
   overlayAlpha: 0.48,
@@ -120,9 +128,10 @@ export const L2_TRUNK_LAYER: LayerConfig = {
 /**
  * L3 · 树冠叶海 (640×360 octagonal wooden duel deck inside dense forest canopy).
  */
-export const L3_CANOPY_LAYER: LayerConfig = {
+export const L3_CANOPY_LAYER: LocalizedLayerConfig = {
   id: 'l3_canopy',
   name: 'L3 · 树冠叶海',
+  nameEn: 'L3 · Canopy Deck',
   bgTextureKey: 'bg/l3_canopy',
   overlayHex: '#1F2A22',
   overlayAlpha: 0.32,
@@ -159,9 +168,10 @@ export const L3_CANOPY_LAYER: LayerConfig = {
 /**
  * L4 · 云顶决战 (640×360 treetop wooden arena above the sea of clouds).
  */
-export const L4_CLOUD_LAYER: LayerConfig = {
+export const L4_CLOUD_LAYER: LocalizedLayerConfig = {
   id: 'l4_cloud',
   name: 'L4 · 云顶决战',
+  nameEn: 'L4 · Cloudtop Duel',
   bgTextureKey: 'bg/l4_cloud',
   overlayHex: '#A9D8EC',
   overlayAlpha: 0.28,
@@ -198,6 +208,7 @@ const L5_SKY_VARIANTS = [
   {
     id: 'l5_dusk',
     suffix: '云上晚霞',
+    suffixEn: 'Cloudtop Dusk',
     bgTextureKey: 'bg/l5_dusk',
     overlayHex: '#4A3A6E',
     overlayAlpha: 0.22,
@@ -205,6 +216,7 @@ const L5_SKY_VARIANTS = [
   {
     id: 'l5_night',
     suffix: '云上星夜',
+    suffixEn: 'Starlit Sky',
     bgTextureKey: 'bg/l5_night',
     overlayHex: '#2A2347',
     overlayAlpha: 0.28,
@@ -212,6 +224,7 @@ const L5_SKY_VARIANTS = [
   {
     id: 'l5_aurora',
     suffix: '云上极光',
+    suffixEn: 'Cloudtop Aurora',
     bgTextureKey: 'bg/l5_aurora',
     overlayHex: '#2D6B6E',
     overlayAlpha: 0.22,
@@ -223,15 +236,18 @@ export interface SelectableMapSpec {
   readonly nameZh: string;
   readonly nameEn: string;
   readonly tagZh: string;
+  readonly tagEn: string;
   readonly ecologyDescZh: string;
+  readonly ecologyDescEn: string;
   readonly thumbPath: string;
-  readonly config: LayerConfig;
+  readonly config: LocalizedLayerConfig;
 }
 
-export const L5_DUSK_LAYER: LayerConfig = {
+export const L5_DUSK_LAYER: LocalizedLayerConfig = {
   ...L4_CLOUD_LAYER,
   id: 'l5_dusk',
   name: '云上晚霞',
+  nameEn: 'Cloudtop Dusk',
   bgTextureKey: 'bg/l5_dusk',
   overlayHex: '#4A3A6E',
   overlayAlpha: 0.22,
@@ -239,10 +255,11 @@ export const L5_DUSK_LAYER: LayerConfig = {
   isCloudMist: false,
 };
 
-export const L5_AURORA_LAYER: LayerConfig = {
+export const L5_AURORA_LAYER: LocalizedLayerConfig = {
   ...L4_CLOUD_LAYER,
   id: 'l5_aurora',
   name: '云上极光',
+  nameEn: 'Cloudtop Aurora',
   bgTextureKey: 'bg/l5_aurora',
   overlayHex: '#2D6B6E',
   overlayAlpha: 0.22,
@@ -254,9 +271,10 @@ export const L5_AURORA_LAYER: LayerConfig = {
  * V1.3 Biome 1 · 荆棘虫巢 (Thorn Hive — Swarm / Stinger / Acid Pool ecology).
  * Reuses bg/l2_trunk with top walkPolygon raised to y=114 (376x158px net arena above HUD).
  */
-export const THORN_HIVE_LAYER: LayerConfig = {
+export const THORN_HIVE_LAYER: LocalizedLayerConfig = {
   id: 'thorn_hive',
   name: '荆棘虫巢',
+  nameEn: 'Thorn Hive',
   bgTextureKey: 'bg/l2_trunk',
   overlayHex: '#1F2A22',
   overlayAlpha: 0.34,
@@ -308,9 +326,10 @@ export const THORN_HIVE_LAYER: LayerConfig = {
  * V1.3 Biome 2 · 幽菌回声窟 (Spore Cavern — Underground bioluminescent ring/beam ecology).
  * Reuses bg/l1_roots with brighter overlayAlpha 0.44 for crisp projectile readability.
  */
-export const SPORE_CAVERN_LAYER: LayerConfig = {
+export const SPORE_CAVERN_LAYER: LocalizedLayerConfig = {
   id: 'spore_cavern',
   name: '幽菌回声窟',
+  nameEn: 'Spore Cavern',
   bgTextureKey: 'bg/l1_roots',
   overlayHex: '#141A16',
   overlayAlpha: 0.44,
@@ -347,9 +366,10 @@ export const SPORE_CAVERN_LAYER: LayerConfig = {
  * V1.3 Biome 3 · 云顶风巢 (Cloudtop Aerie — High-altitude avian / gale / lightning ecology).
  * Reuses bg/l4_cloud with crisp sky-blue overlayAlpha 0.20.
  */
-export const CLOUDTOP_AERIE_LAYER: LayerConfig = {
+export const CLOUDTOP_AERIE_LAYER: LocalizedLayerConfig = {
   id: 'cloudtop_aerie',
   name: '云顶风巢',
+  nameEn: 'Cloudtop Aerie',
   bgTextureKey: 'bg/l4_cloud',
   overlayHex: '#34506A',
   overlayAlpha: 0.2,
@@ -387,8 +407,11 @@ export const SELECTABLE_MAPS: readonly SelectableMapSpec[] = [
     nameZh: '荆棘虫巢',
     nameEn: 'Thorn Hive',
     tagZh: '虫群 · 掉金+15%',
+    tagEn: 'Swarm · +15% Gold',
     ecologyDescZh:
       '硬壳甲虫、毒针飞蜂、织网毒蛛与酸液虫蜂拥突袭，高密针弹与毒潭压迫；怪速 +8%、掉金 +15%，首领「荆棘蜂后」。',
+    ecologyDescEn:
+      'Armored beetles, sting wasps, web spiders & acid grubs swarm fast. Enemy Spd +8%, Gold +15%. Boss: Hive Queen.',
     thumbPath: '/assets/bg/l2_trunk.png',
     config: THORN_HIVE_LAYER,
   },
@@ -397,8 +420,11 @@ export const SELECTABLE_MAPS: readonly SelectableMapSpec[] = [
     nameZh: '幽菌回声窟',
     nameEn: 'Spore Cavern',
     tagZh: '幽菌 · 暴击+8%',
+    tagEn: 'Fungi · +8% Crit',
     ecologyDescZh:
       '地下荧光盘根洞窟，毒菇环弹、垂藤蝠声波、幽光分裂菌与射线稻草魇交织；英雄暴击 +8%，首领「古菌菌母」。',
+    ecologyDescEn:
+      'Bioluminescent root cavern packed with spore rings, echo bats & beam effigies. Hero Crit +8%. Boss: Mycelium Matriarch.',
     thumbPath: '/assets/bg/l1_roots.png',
     config: SPORE_CAVERN_LAYER,
   },
@@ -407,8 +433,11 @@ export const SELECTABLE_MAPS: readonly SelectableMapSpec[] = [
     nameZh: '云顶风巢',
     nameEn: 'Cloudtop Aerie',
     tagZh: '羽灵 · 移速+10%',
+    tagEn: 'Sky · +10% Spd',
     ecologyDescZh:
       '高空云海八角擂台，羽刃连射、乘风絮灵点射、唤雷风雀落雷与苍穹剑雕俯冲齐发；英雄移速 +10%，首领「杠精枭王」。',
+    ecologyDescEn:
+      'High-altitude sky arena of feather volleys, lightning falcons & diving griffins. Hero Spd +10%. Boss: Owl King, Lord of Nitpicks.',
     thumbPath: '/assets/bg/l4_cloud.png',
     config: CLOUDTOP_AERIE_LAYER,
   },
@@ -416,7 +445,7 @@ export const SELECTABLE_MAPS: readonly SelectableMapSpec[] = [
 
 export const DEFAULT_MAP_ID = 'thorn_hive';
 
-const LEGACY_MAP_REDIRECT: Readonly<Record<string, LayerConfig>> = {
+const LEGACY_MAP_REDIRECT: Readonly<Record<string, LocalizedLayerConfig>> = {
   l2_trunk: THORN_HIVE_LAYER,
   l3_canopy: THORN_HIVE_LAYER,
   l1_roots: SPORE_CAVERN_LAYER,
@@ -427,7 +456,7 @@ const LEGACY_MAP_REDIRECT: Readonly<Record<string, LayerConfig>> = {
   l0_camp: L0_CAMP_LAYER,
 };
 
-export function getLayerConfigById(mapId?: string | null): LayerConfig {
+export function getLayerConfigById(mapId?: string | null): LocalizedLayerConfig {
   if (mapId) {
     const found = SELECTABLE_MAPS.find((m) => m.id === mapId);
     if (found) return found.config;
@@ -439,10 +468,24 @@ export function getLayerConfigById(mapId?: string | null): LayerConfig {
 }
 
 /**
+ * Returns the localized display name for any layer config.
+ */
+export function getLayerName(
+  layer: LayerConfig | LocalizedLayerConfig,
+  locale: LocaleId
+): string {
+  if (locale === 'zh-CN') return layer.name;
+  if ('nameEn' in layer && typeof layer.nameEn === 'string' && layer.nameEn) {
+    return layer.nameEn;
+  }
+  return layer.name;
+}
+
+/**
  * Returns the LayerConfig for any 1-indexed World Tree floor.
  * Floors 1-4 map to L1-L4; floors 5+ cycle L4 geometry across dusk/night/aurora skies.
  */
-export function getLayerConfigForFloor(floor: number): LayerConfig {
+export function getLayerConfigForFloor(floor: number): LocalizedLayerConfig {
   const f = Math.max(1, Math.floor(floor));
   if (f === 1) return L1_ROOTS_LAYER;
   if (f === 2) return L2_TRUNK_LAYER;
@@ -454,6 +497,7 @@ export function getLayerConfigForFloor(floor: number): LayerConfig {
     ...L4_CLOUD_LAYER,
     id: variant.id,
     name: `L${f} · ${variant.suffix}`,
+    nameEn: `L${f} · ${variant.suffixEn}`,
     bgTextureKey: variant.bgTextureKey,
     overlayHex: variant.overlayHex,
     overlayAlpha: variant.overlayAlpha,

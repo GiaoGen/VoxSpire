@@ -336,7 +336,7 @@ export const MONSTER_CONFIGS: Record<MonsterId, MonsterConfig> = {
   parrot: {
     id: 'parrot',
     name: '复读鹦鹉',
-    nameEn: 'Repeat Parrot',
+    nameEn: 'Echo Parrot',
     size: 24,
     maxHp: 24,
     moveSpeed: 40,
@@ -455,7 +455,7 @@ export const MONSTER_CONFIGS: Record<MonsterId, MonsterConfig> = {
   owl_king: {
     id: 'owl_king',
     name: '杠精枭王',
-    nameEn: 'Owl King',
+    nameEn: 'Owl King, Lord of Nitpicks',
     size: 80,
     maxHp: 490,
     moveSpeed: 30,
@@ -515,7 +515,7 @@ export const MONSTER_CONFIGS: Record<MonsterId, MonsterConfig> = {
   scarecrow: {
     id: 'scarecrow',
     name: '稻草人精英',
-    nameEn: 'Strawman Scarecrow',
+    nameEn: 'Strawman Brute',
     size: 40,
     maxHp: 120,
     moveSpeed: 24,

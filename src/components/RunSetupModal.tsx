@@ -3,13 +3,13 @@
 
 import React, { useState } from 'react';
 import { pickRandomAdhdSeed, type AdhdSeedWord } from '@/config/adhdSeeds';
-import { HERO_LIST } from '@/config/characters';
+import { HERO_CONFIGS, HERO_LIST } from '@/config/characters';
 import { DIFFICULTY_LIST } from '@/config/difficulty';
 import { DEFAULT_MAP_ID, SELECTABLE_MAPS } from '@/config/layers';
 import { FREE_DURATION_OPTIONS } from '@/config/run';
 import {
-  DEBATE_TOPICS,
   getTopicById,
+  getTopicsForLocale,
   pickRandomTopic,
   type TopicDef,
 } from '@/config/topics';
@@ -20,18 +20,13 @@ import type {
   GameMode,
   HeroId,
 } from '@/game/core/types';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 import { useMetaStore } from '@/store/useMetaStore';
 
 interface RunSetupModalProps {
   engineRef: React.RefObject<GameEngineHandle | null>;
 }
-
-const HERO_LABELS: Record<HeroId, string> = {
-  acorn_knight: '橡果骑士',
-  firefly_weaver: '萤火织者',
-  feather_ranger: '羽叶游侠',
-};
 
 function formatDuration(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
@@ -44,14 +39,16 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
   const snapshot = useGameStore((s) => s.snapshot);
   const runSetupOpen = useGameStore((s) => s.runSetupOpen);
   const setRunSetupOpen = useGameStore((s) => s.setRunSetupOpen);
+  const { locale, isEn, t } = useT();
 
   // State A: Run Setup Launcher (highest priority overlay inside viewport)
   if (runSetupOpen) {
+    const defaultTopic = getTopicsForLocale(locale)[0];
     return (
       <RunSetupDialog
         engineRef={engineRef}
         initialMode={snapshot.mode}
-        initialTopicId={snapshot.topicId || DEBATE_TOPICS[0].id}
+        initialTopicId={snapshot.topicId || defaultTopic.id}
         initialDuration={snapshot.freeDurationSec}
         initialHeroId={snapshot.heroId}
         onClose={() => setRunSetupOpen(false)}
@@ -65,7 +62,7 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="暂停菜单"
+        aria-label={t('runSetup.pauseAria')}
         className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#141A16]/82 p-3 text-[#F4E6CC]"
       >
         <div
@@ -83,16 +80,20 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
               className="pixel-art shrink-0"
             />
             <span className="font-pixel-8 text-[10px] tracking-widest text-[#FFD166]">
-              PAUSED · 攀登暂停
+              {t('runSetup.pausedTitle')}
             </span>
           </div>
 
           <h2 className="mt-1 text-lg text-[#FFF1B8]">{snapshot.layerName}</h2>
           <p className="mt-1 text-xs text-[#DFC9A4]">
-            {snapshot.mode === 'topic' ? '⚔ 议题辩论' : '⚡ ADHD 漫游'} ·
-            当前总分{' '}
-            <strong className="text-[#FFD166]">
-              {snapshot.score.toLocaleString()}
+            {snapshot.mode === 'topic'
+              ? `⚔ ${t('mode.topic.name')}`
+              : `⚡ ${t('mode.adhd.name')}`}{' '}
+            ·{' '}
+            <strong className="font-pixel-tabular text-[#FFD166]">
+              {t('runSetup.currentScore', {
+                score: snapshot.score.toLocaleString(),
+              })}
             </strong>
           </p>
 
@@ -102,7 +103,7 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
               onClick={() => engineRef.current?.togglePause()}
               className="w-full cursor-pointer border-2 border-[#B5CF6A] bg-[#2C5234] px-4 py-2 text-sm text-[#FFF8E7] hover:bg-[#3F6E3A] active:translate-y-px"
             >
-              继续攀登 (Esc)
+              {t('runSetup.resumeClimb')}
             </button>
 
             <button
@@ -110,7 +111,7 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
               onClick={() => engineRef.current?.settleRunNow()}
               className="w-full cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-4 py-2 text-sm text-[#FFF1B8] hover:bg-[#563A2B] active:translate-y-px"
             >
-              🌿 下树结算
+              {t('runSetup.settleAndReturn')}
             </button>
 
             <button
@@ -118,7 +119,7 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
               onClick={() => setRunSetupOpen(true)}
               className="w-full cursor-pointer border-2 border-[#5A3D30] bg-[#141A16] px-4 py-2 text-xs text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8] active:translate-y-px"
             >
-              ⚔ 切换模式 / 重新开局
+              {t('runSetup.switchModeRestart')}
             </button>
           </div>
         </div>
@@ -146,23 +147,26 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
       (count) => (count ?? 0) > 0
     ).length;
 
+    const heroCfg = HERO_CONFIGS[snapshot.heroId] ?? HERO_CONFIGS.acorn_knight;
+    const heroName = isEn ? heroCfg.nameEn : heroCfg.name;
+
     const headline = isVictory
       ? isTopicVictory
-        ? '🏆 登顶凯旋！'
-        : '🌿 下树结算'
-      : '言灵熄灭';
+        ? t('runSetup.victoryTitle')
+        : t('runSetup.settledTitle')
+      : t('runSetup.defeatTitle');
 
     const subline = isVictory
       ? isTopicVictory
-        ? '杠精枭王已被你的言灵折服，云顶归于清朗！'
-        : `${HERO_LABELS[snapshot.heroId]} 满载金句平安下树`
-      : `${HERO_LABELS[snapshot.heroId]} 倒在了 ${snapshot.layerName}`;
+        ? t('runSetup.victorySub')
+        : t('runSetup.settledSub', { hero: heroName })
+      : t('runSetup.defeatSub', { hero: heroName, layer: snapshot.layerName });
 
     return (
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="本局攀登结算"
+        aria-label={t('runSetup.resultAria')}
         className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#141A16]/86 p-3 text-[#F4E6CC]"
       >
         <div
@@ -176,7 +180,9 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
             className="font-pixel-8 text-[10px] tracking-widest"
             style={{ color: isVictory ? '#B5CF6A' : '#F08A6E' }}
           >
-            {isVictory ? 'RUN COMPLETE · 攀登战报' : 'DEFEATED · 言灵暂歇'}
+            {isVictory
+              ? t('runSetup.victoryHeader')
+              : t('runSetup.defeatHeader')}
           </div>
           <h2
             className="mt-1 text-xl"
@@ -184,30 +190,34 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
           >
             {headline}
           </h2>
-          <p className="mt-1 text-xs text-[#DFC9A4]">{subline}</p>
+          <p className="mt-1 text-xs leading-snug text-[#DFC9A4]">{subline}</p>
 
           {/* Mode & Topic Badge */}
           <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
             <span className="border border-[#5A3D30] bg-[#141A16] px-2 py-0.5 text-[#FFD166]">
-              {snapshot.mode === 'topic' ? '⚔ 议题辩论' : '⚡ ADHD 漫游'}
+              {snapshot.mode === 'topic'
+                ? `⚔ ${t('mode.topic.name')}`
+                : `⚡ ${t('mode.adhd.name')}`}
             </span>
             {snapshot.mode === 'topic' && snapshot.topicTitle && (
-              <span className="max-w-[220px] truncate border border-[#3B2621] bg-[#2A1A14] px-2 py-0.5 text-[#F4E6CC]">
+              <span className="max-w-[240px] truncate border border-[#3B2621] bg-[#2A1A14] px-2 py-0.5 text-[#F4E6CC]">
                 {snapshot.topicTitle}
               </span>
             )}
-            <span className="border border-[#3B2621] bg-[#141A16] px-2 py-0.5 text-[#A9D8EC]">
-              用时 {formatDuration(snapshot.elapsedSec)}
+            <span className="font-pixel-tabular border border-[#3B2621] bg-[#141A16] px-2 py-0.5 text-[#A9D8EC]">
+              {t('runSetup.duration', {
+                time: formatDuration(snapshot.elapsedSec),
+              })}
             </span>
           </div>
 
           {/* Stats Grid */}
           <div className="mt-3 grid grid-cols-3 gap-1.5 border-y-2 border-[#3B2621] py-2.5 text-xs">
             <div className="border border-[#3B2621] bg-[#141A16]/90 px-2 py-1.5">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                总分 / 进度
+              <div className="font-pixel-12 text-[11px] text-[#B8946A]">
+                {t('runSetup.scoreProgress')}
               </div>
-              <div className="mt-0.5 text-sm text-[#FFD166]">
+              <div className="mt-0.5 font-pixel-tabular text-sm text-[#FFD166]">
                 {snapshot.score.toLocaleString()} ·{' '}
                 {snapshot.mode === 'topic'
                   ? `L${snapshot.floor}`
@@ -216,41 +226,50 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
             </div>
 
             <div className="border border-[#3B2621] bg-[#141A16]/90 px-2 py-1.5">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">击杀</div>
-              <div className="mt-0.5 text-sm text-[#B5CF6A]">
+              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
+                {t('common.kills')}
+              </div>
+              <div className="mt-0.5 font-pixel-tabular text-sm text-[#B5CF6A]">
                 {snapshot.kills}
               </div>
             </div>
 
             <div className="border border-[#3B2621] bg-[#141A16]/90 px-2 py-1.5">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">破防</div>
-              <div className="mt-0.5 text-sm text-[#F5A84A]">
+              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
+                {t('common.breaks')}
+              </div>
+              <div className="mt-0.5 font-pixel-tabular text-sm text-[#F5A84A]">
                 {snapshot.defenseBreaks}
               </div>
             </div>
 
             <div className="border border-[#3B2621] bg-[#141A16]/90 px-2 py-1.5">
               <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                Wow 金句
+                {t('common.wow')}
               </div>
-              <div className="mt-0.5 text-sm text-[#F7B3BE]">
+              <div className="mt-0.5 font-pixel-tabular text-sm text-[#F7B3BE]">
                 {snapshot.wowCount}
               </div>
             </div>
 
             <div className="border border-[#3B2621] bg-[#141A16]/90 px-2 py-1.5">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">金币</div>
-              <div className="mt-0.5 text-sm text-[#FFD166]">
+              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
+                {t('common.coins')}
+              </div>
+              <div className="mt-0.5 font-pixel-tabular text-sm text-[#FFD166]">
                 {snapshot.coins}
               </div>
             </div>
 
             <div className="border border-[#3B2621] bg-[#141A16]/90 px-2 py-1.5">
-              <div className="font-pixel-8 text-[9px] text-[#B8946A]">
-                持有升级
+              <div className="font-pixel-12 text-[11px] text-[#B8946A]">
+                {t('runSetup.ownedUpgrades')}
               </div>
-              <div className="mt-0.5 text-sm text-[#9BE0D8]">
-                {ownedUpgradeKinds} 项 ({ownedUpgradeStacks}级)
+              <div className="mt-0.5 text-xs text-[#9BE0D8]">
+                {t('runSetup.ownedUpgradesVal', {
+                  kinds: ownedUpgradeKinds,
+                  stacks: ownedUpgradeStacks,
+                })}
               </div>
             </div>
           </div>
@@ -268,19 +287,19 @@ export default function RunSetupModal({ engineRef }: RunSetupModalProps) {
                   mapId: snapshot.mapId,
                   heroId: snapshot.heroId,
                   weaponTier: snapshot.weaponTier,
-                  locale: snapshot.locale,
+                  locale,
                 })
               }
               className="cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-3 py-2 text-sm text-[#FFF1B8] hover:bg-[#563A2B] active:translate-y-px"
             >
-              再爬一次
+              {t('runSetup.playAgain')}
             </button>
             <button
               type="button"
               onClick={() => setRunSetupOpen(true)}
               className="cursor-pointer border-2 border-[#86AE4C] bg-[#1E3A2A] px-3 py-2 text-sm text-[#B5CF6A] hover:bg-[#2C5234] active:translate-y-px"
             >
-              切换模式
+              {t('runSetup.switchMode')}
             </button>
           </div>
         </div>
@@ -311,11 +330,17 @@ function RunSetupDialog({
   const snapshot = useGameStore((s) => s.snapshot);
   const setSelectedDifficulty = useMetaStore((s) => s.setSelectedDifficulty);
   const setSelectedMap = useMetaStore((s) => s.setSelectedMap);
+  const { locale, isEn, t } = useT();
 
   const [mode, setMode] = useState<GameMode>(initialMode);
-  const [selectedTopic, setSelectedTopic] = useState<TopicDef>(
-    () => getTopicById(initialTopicId) ?? pickRandomTopic()
-  );
+  const [selectedTopic, setSelectedTopic] = useState<TopicDef>(() => {
+    const found = getTopicById(initialTopicId);
+    const pool = getTopicsForLocale(locale);
+    if (found && pool.some((item) => item.id === found.id)) {
+      return found;
+    }
+    return pickRandomTopic(undefined, locale);
+  });
   const [freeDurationSec, setFreeDurationSec] =
     useState<FreeDurationOption>(initialDuration);
   const [heroId, setHeroId] = useState<HeroId>(initialHeroId);
@@ -328,10 +353,8 @@ function RunSetupDialog({
       : DEFAULT_MAP_ID
   );
   const [adhdSeed, setAdhdSeed] = useState<AdhdSeedWord>(() =>
-    pickRandomAdhdSeed()
+    pickRandomAdhdSeed(undefined, locale)
   );
-
-  const isEn = snapshot.locale === 'en-US';
 
   const handleStart = () => {
     setSelectedDifficulty(difficulty);
@@ -352,7 +375,7 @@ function RunSetupDialog({
       heroId,
       weaponTier: 1,
       weaponLevel: 1,
-      locale: snapshot.locale,
+      locale,
     });
     onClose();
   };
@@ -361,7 +384,7 @@ function RunSetupDialog({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="攀登模式与开局配置"
+      aria-label={t('runSetup.modalAria')}
       className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-[#141A16]/88 p-2.5 text-[#F4E6CC]"
     >
       <div
@@ -379,14 +402,14 @@ function RunSetupDialog({
               className="pixel-art shrink-0"
             />
             <h2 className="text-sm text-[#FFD166]">
-              言灵之树 · 切换模式与重新开局
+              {t('runSetup.modalTitle')}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
-            title="关闭 (Esc)"
+            title={t('runSetup.closeEscTitle')}
           >
             ×
           </button>
@@ -405,9 +428,9 @@ function RunSetupDialog({
                   : 'border-[#3B2621] bg-[#141A16] text-[#B8946A] hover:border-[#5A3D30] hover:text-[#F4E6CC]'
               }`}
             >
-              <div className="text-xs font-bold">⚔ 议题辩论</div>
-              <div className="mt-0.5 truncate text-[10px] text-[#DFC9A4]">
-                驳倒每层论点精英 → 决战云顶首领
+              <div className="text-xs font-bold">⚔ {t('mode.topic.name')}</div>
+              <div className="mt-0.5 truncate font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
+                {t('mode.topic.modalDesc')}
               </div>
             </button>
 
@@ -420,9 +443,9 @@ function RunSetupDialog({
                   : 'border-[#3B2621] bg-[#141A16] text-[#B8946A] hover:border-[#5A3D30] hover:text-[#F4E6CC]'
               }`}
             >
-              <div className="text-xs font-bold">⚡ ADHD 漫游</div>
-              <div className="mt-0.5 truncate text-[10px] text-[#DFC9A4]">
-                随机起点词发散联想，越远分越高
+              <div className="text-xs font-bold">⚡ {t('mode.adhd.name')}</div>
+              <div className="mt-0.5 truncate font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
+                {t('mode.adhd.modalDesc')}
               </div>
             </button>
           </div>
@@ -432,39 +455,41 @@ function RunSetupDialog({
             <div className="flex items-center justify-between gap-2.5 border-2 border-[#FFD166] bg-[#141A16] px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-pixel-8 text-[9px] text-[#FFD166]">
-                    ⚔ 官方精选辩题
+                  <span className="font-pixel-12 text-[11px] text-[#FFD166]">
+                    {t('lobby.officialTopic')}
                   </span>
-                  <span className="border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 font-pixel-8 text-[8px] text-[#B5CF6A]">
+                  <span className="border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 font-pixel-8 text-[9px] uppercase text-[#B5CF6A]">
                     {isEn ? selectedTopic.categoryEn : selectedTopic.categoryZh}
                   </span>
                 </div>
-                <div className="mt-0.5 truncate text-sm font-bold text-[#FFF1B8]">
+                <div className="mt-0.5 line-clamp-2 text-sm font-bold leading-snug text-[#FFF1B8]">
                   {selectedTopic.emoji}{' '}
                   {isEn ? selectedTopic.titleEn : selectedTopic.titleZh}
                 </div>
-                {selectedTopic.promptHintZh && !isEn && (
-                  <div className="mt-0.5 truncate text-[10px] text-[#B8946A]">
-                    思路切入：{selectedTopic.promptHintZh}
-                  </div>
-                )}
+                <div className="mt-0.5 truncate font-pixel-12 text-[11px] leading-snug text-[#B8946A]">
+                  {t('lobby.thinkingAngles', {
+                    hint: isEn
+                      ? selectedTopic.promptHintEn
+                      : selectedTopic.promptHintZh,
+                  })}
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() =>
-                  setSelectedTopic((prev) => pickRandomTopic(prev.id))
+                  setSelectedTopic((prev) => pickRandomTopic(prev.id, locale))
                 }
-                className="shrink-0 cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-2.5 py-1.5 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                className="shrink-0 cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-2.5 py-1.5 font-pixel-12 text-[11px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
               >
-                🎲 换一题
+                {t('lobby.rerollTopic')}
               </button>
             </div>
           ) : (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 border-2 border-[#B5CF6A] bg-[#141A16] px-3 py-1.5">
                 <div className="min-w-0">
-                  <div className="font-pixel-8 text-[9px] text-[#B5CF6A]">
-                    ⚡ ADHD 随机起点词
+                  <div className="font-pixel-12 text-[11px] text-[#B5CF6A]">
+                    {t('lobby.randomSeed')}
                   </div>
                   <div className="mt-0.5 truncate text-sm font-bold text-[#FFF1B8]">
                     {adhdSeed.emoji}{' '}
@@ -474,11 +499,11 @@ function RunSetupDialog({
                 <button
                   type="button"
                   onClick={() =>
-                    setAdhdSeed((prev) => pickRandomAdhdSeed(prev.id))
+                    setAdhdSeed((prev) => pickRandomAdhdSeed(prev.id, locale))
                   }
-                  className="shrink-0 cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-2.5 py-1 font-pixel-8 text-[10px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
+                  className="shrink-0 cursor-pointer border-2 border-[#FFD166] bg-[#3E2A20] px-2.5 py-1 font-pixel-12 text-[11px] text-[#FFD166] hover:bg-[#563A2B] active:translate-y-px"
                 >
-                  🎲 换一词
+                  {t('lobby.rerollSeed')}
                 </button>
               </div>
               <div className="grid grid-cols-4 gap-1.5">
@@ -508,8 +533,8 @@ function RunSetupDialog({
           {/* 3. Hero & Difficulty Compact Row */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div>
-              <div className="mb-1 font-pixel-8 text-[9px] text-[#DFC9A4]">
-                英雄职业
+              <div className="mb-1 font-pixel-12 text-[11px] text-[#DFC9A4]">
+                {t('runSetup.heroClass')}
               </div>
               <div className="grid grid-cols-3 gap-1">
                 {HERO_LIST.map((hero) => {
@@ -531,10 +556,10 @@ function RunSetupDialog({
                           style={{ backgroundColor: hero.accentHex }}
                         />
                         <span className="truncate text-[11px] font-bold">
-                          {hero.name}
+                          {isEn ? hero.nameEn : hero.name}
                         </span>
                       </div>
-                      <div className="mt-0.5 truncate text-[9px] text-[#B8946A]">
+                      <div className="mt-0.5 truncate font-pixel-12 text-[10px] text-[#B8946A]">
                         HP {hero.maxHp} · ATK {hero.baseAtk}
                       </div>
                     </button>
@@ -544,8 +569,8 @@ function RunSetupDialog({
             </div>
 
             <div>
-              <div className="mb-1 font-pixel-8 text-[9px] text-[#DFC9A4]">
-                战斗强度
+              <div className="mb-1 font-pixel-12 text-[11px] text-[#DFC9A4]">
+                {t('runSetup.intensity')}
               </div>
               <div className="grid grid-cols-3 gap-1">
                 {DIFFICULTY_LIST.map((preset) => {
@@ -565,10 +590,13 @@ function RunSetupDialog({
                         className="truncate text-[11px] font-bold"
                         style={{ color: active ? preset.accentHex : '#DFC9A4' }}
                       >
-                        {preset.labelZh}
+                        {isEn ? preset.labelEn : preset.labelZh}
                       </div>
-                      <div className="mt-0.5 truncate text-[9px] text-[#B8946A]">
-                        {preset.badgeZh} · 休整{preset.restDurationSec}s
+                      <div className="mt-0.5 truncate font-pixel-12 text-[10px] text-[#B8946A]">
+                        {t('runSetup.intensityBadge', {
+                          badge: isEn ? preset.badgeEn : preset.badgeZh,
+                          sec: preset.restDurationSec,
+                        })}
                       </div>
                     </button>
                   );
@@ -580,11 +608,11 @@ function RunSetupDialog({
           {/* 4. Compact 3 Biome Ecology Map Cards */}
           <div>
             <div className="mb-1 flex items-center justify-between">
-              <span className="font-pixel-8 text-[9px] text-[#DFC9A4]">
-                生态对战地图（专属首领与生态增益）
+              <span className="font-pixel-12 text-[11px] text-[#DFC9A4]">
+                {t('runSetup.biomeHeading')}
               </span>
-              <span className="font-pixel-8 text-[9px] text-[#B5CF6A]">
-                全场固定单图
+              <span className="font-pixel-12 text-[11px] text-[#B5CF6A]">
+                {t('runSetup.biomeSingleMap')}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
@@ -604,7 +632,7 @@ function RunSetupDialog({
                     <div className="relative h-10 w-full overflow-hidden border-b border-[#3B2621] bg-[#141A16]">
                       <img
                         src={m.thumbPath}
-                        alt={m.nameZh}
+                        alt={isEn ? m.nameEn : m.nameZh}
                         className="pixel-art h-full w-full object-cover opacity-85 group-hover:opacity-100"
                       />
                       {active && (
@@ -619,8 +647,8 @@ function RunSetupDialog({
                           {isEn ? m.nameEn : m.nameZh}
                         </span>
                       </div>
-                      <div className="mt-0.5 truncate text-[9px] text-[#B5CF6A]">
-                        {m.tagZh}
+                      <div className="mt-0.5 truncate font-pixel-12 text-[11px] leading-snug text-[#B5CF6A]">
+                        {isEn ? m.tagEn : m.tagZh}
                       </div>
                     </div>
                   </button>
@@ -637,14 +665,14 @@ function RunSetupDialog({
             onClick={onClose}
             className="cursor-pointer border-2 border-[#5A3D30] bg-[#2A1A14] px-3 py-1 text-xs text-[#DFC9A4] hover:border-[#DFC9A4] hover:text-[#FFF8E7]"
           >
-            取消
+            {t('common.cancel')}
           </button>
           <button
             type="button"
             onClick={handleStart}
             className="cursor-pointer border-2 border-[#FFD166] bg-[#2C5234] px-4 py-1 text-xs font-bold text-[#FFF8E7] hover:bg-[#3F6E3A] active:translate-y-px"
           >
-            🌿 开始攀登
+            {t('runSetup.startClimb')}
           </button>
         </div>
       </div>

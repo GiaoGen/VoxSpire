@@ -5,6 +5,7 @@ export interface DifficultyPreset {
   readonly labelZh: string;
   readonly labelEn: string;
   readonly badgeZh: string;
+  readonly badgeEn: string;
   readonly descZh: string;
   readonly descEn: string;
   readonly accentHex: string;
@@ -31,10 +32,11 @@ export const DIFFICULTY_PRESETS: Readonly<Record<DifficultyId, DifficultyPreset>
     chill: {
       id: 'chill',
       labelZh: '🌿 悠闲畅聊',
-      labelEn: 'Chill Talk',
+      labelEn: '🌿 Chill Chat',
       badgeZh: '低强度',
+      badgeEn: 'Relaxed',
       descZh: '可停顿 3–5 秒慢慢思考，高回血、舒缓割草，专注表达与收集酷炫武器',
-      descEn: 'Relaxed pacing with breathing room to think, generous heals & loot',
+      descEn: 'Pause 3–5s to think freely, generous heals & chill mowing to collect weapons',
       accentHex: '#B5CF6A',
       bgHex: '#1E3A2A',
       hpMult: 0.65,
@@ -55,8 +57,9 @@ export const DIFFICULTY_PRESETS: Readonly<Record<DifficultyId, DifficultyPreset>
     standard: {
       id: 'standard',
       labelZh: '⚔ 标准论战',
-      labelEn: 'Standard Debate',
+      labelEn: '⚔ Standard',
       badgeZh: '推荐',
+      badgeEn: 'Recommended',
       descZh: '张弛有度，连续割草 2.5–3 分钟后休整开箱，正常停顿 2–3 秒无压力',
       descEn: 'Balanced rhythm with continuous roguelite waves and steady escalation',
       accentHex: '#FFD166',
@@ -79,8 +82,9 @@ export const DIFFICULTY_PRESETS: Readonly<Record<DifficultyId, DifficultyPreset>
     hyper: {
       id: 'hyper',
       labelZh: '🔥 极速狂潮',
-      labelEn: 'Hyper ADHD',
+      labelEn: '🔥 Hyper Chaos',
       badgeZh: '高强度',
+      badgeEn: 'Intense',
       descZh: '高密怪潮 + 疾风弹幕 + 高额稀有率，满屏割草高风险高分极致爽游！',
       descEn: 'Dense swarms, rapid-fire tempo, boosted rare drops & 1.4x score',
       accentHex: '#F08A6E',

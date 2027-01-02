@@ -1,3 +1,4 @@
+import { pickL } from '@/locales/i18n';
 import type { LocaleCode } from '@/locales/types';
 import type {
   UtteranceResult,
@@ -15,8 +16,23 @@ export interface MockSubmitOptions {
   chargeSec?: number;
 }
 
-const DEFAULT_WOW_QUOTE = '甜豆花才是早餐的灵魂！';
-const DEFAULT_WOW_TEXT = '我觉得甜豆花才是早餐的灵魂，就像给清晨点亮一盏琥珀灯';
+const DEFAULT_WOW_SAMPLES_EN: readonly { quote: string; fullText: string }[] = [
+  {
+    quote: "Hot dogs have a bun and a filling, so structurally they're basically tacos.",
+    fullText:
+      "Hot dogs have a bun and a filling, so structurally they're basically tacos in a stadium costume.",
+  },
+  {
+    quote: 'AI is a power tool for imagination, not a replacement for lived experience.',
+    fullText:
+      'AI is a power tool for imagination, not a replacement for lived human experience and bold taste.',
+  },
+  {
+    quote: 'Remote work returns two hours of commute back into deep creative focus.',
+    fullText:
+      'Remote work returns two hours of daily commute back into deep creative focus and healthier routines.',
+  },
+];
 
 type TimerId = ReturnType<typeof setTimeout>;
 type IntervalId = ReturnType<typeof setInterval>;
@@ -27,7 +43,8 @@ type IntervalId = ReturnType<typeof setInterval>;
  * hold-to-speak streaming, Space charge buffering, and one-click Wow demos.
  */
 export class MockTextVoiceProvider implements VoiceProvider {
-  private locale: LocaleCode = 'zh-CN';
+  private locale: LocaleCode = 'en-US';
+  private wowSampleIdx = 0;
   private mode: VoiceMode = 'active';
   private running = false;
   private latencyMs = 600;
@@ -243,8 +260,19 @@ export class MockTextVoiceProvider implements VoiceProvider {
     wowType: NonNullable<UtteranceResult['wowType']> = 'ANALOGY'
   ): void {
     if (!this.running) return;
-    const cleanQuote = quote?.trim() || DEFAULT_WOW_QUOTE;
-    const fullText = quote?.trim() || DEFAULT_WOW_TEXT;
+    const sampleEn =
+      DEFAULT_WOW_SAMPLES_EN[this.wowSampleIdx % DEFAULT_WOW_SAMPLES_EN.length];
+    this.wowSampleIdx += 1;
+    const cleanQuote =
+      quote?.trim() ||
+      pickL(this.locale, sampleEn.quote, '甜豆花才是早餐的灵魂！');
+    const fullText =
+      quote?.trim() ||
+      pickL(
+        this.locale,
+        sampleEn.fullText,
+        '我觉得甜豆花才是早餐的灵魂，就像给清晨点亮一盏琥珀灯'
+      );
 
     this.activeSubmissions += 1;
     this.level = 0.95;

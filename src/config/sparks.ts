@@ -125,7 +125,7 @@ export function pickRandomSpark(
   locale: LocaleCode,
   exclude?: string | null
 ): string {
-  const list = TOPIC_SPARKS[locale] ?? TOPIC_SPARKS['zh-CN'];
+  const list = TOPIC_SPARKS[locale] ?? TOPIC_SPARKS['en-US'];
   if (list.length === 0) return '';
   if (list.length === 1) return list[0];
 

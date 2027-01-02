@@ -116,7 +116,23 @@ const BUBBLE_THEMES: Record<BubbleKind, BubbleTheme> = {
   },
 };
 
-function wrapBubbleText(raw: string): string[] {
+export const ENGLISH_BUBBLE_MAX_WIDTH = 236;
+export const CJK_BUBBLE_MAX_WIDTH = 216;
+export const ENGLISH_BUBBLE_MAX_LINES = 3;
+const ENGLISH_MAX_CHARS_PER_LINE = 28;
+
+export function resolveBubbleGlyphSize(text: string, kind: BubbleKind): 8 | 12 {
+  const hasCjk = CJK_REGEX.test(text);
+  // English lowercase is unreadable at 8px; always keep crisp 12px for Latin/English text.
+  if (!hasCjk) return 12;
+  return kind === 'parrot_repeat' ? 8 : 12;
+}
+
+export function resolveBubbleMaxWidth(text: string): number {
+  return CJK_REGEX.test(text) ? CJK_BUBBLE_MAX_WIDTH : ENGLISH_BUBBLE_MAX_WIDTH;
+}
+
+export function wrapBubbleText(raw: string): string[] {
   const cleaned = raw.trim().replace(/\s+/g, ' ');
   if (!cleaned) return ['…'];
 
@@ -147,7 +163,8 @@ function wrapBubbleText(raw: string): string[] {
     return [line1, line2];
   }
 
-  // English / space-delimited wrapping: max 6 words/line, max 2 lines, sane char cap
+  // English / space-delimited wrapping: up to 3 short lines on strict word boundaries
+  // (never splits inside an English word).
   const words = cleaned.split(' ');
   const lines: string[] = [];
   let currentWords: string[] = [];
@@ -155,10 +172,11 @@ function wrapBubbleText(raw: string): string[] {
 
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
-    const nextLen = currentLen === 0 ? word.length : currentLen + 1 + word.length;
+    const nextLen =
+      currentLen === 0 ? word.length : currentLen + 1 + word.length;
     const fitsLine =
       currentWords.length === 0 ||
-      (currentWords.length < 6 && nextLen <= 24);
+      (currentWords.length < 7 && nextLen <= ENGLISH_MAX_CHARS_PER_LINE);
 
     if (fitsLine) {
       currentWords.push(word);
@@ -167,29 +185,36 @@ function wrapBubbleText(raw: string): string[] {
     }
 
     lines.push(currentWords.join(' '));
-    if (lines.length === 2) {
+    if (lines.length >= ENGLISH_BUBBLE_MAX_LINES) {
+      currentWords = [];
       break;
     }
     currentWords = [word];
     currentLen = word.length;
   }
 
-  if (lines.length < 2 && currentWords.length > 0) {
+  if (lines.length < ENGLISH_BUBBLE_MAX_LINES && currentWords.length > 0) {
     lines.push(currentWords.join(' '));
   }
 
-  // Determine if words were truncated beyond 2 lines
+  // Determine if words were truncated beyond 3 lines; trim on a word boundary so no word is chopped in half
   const renderedWordCount = lines.reduce(
     (sum, line) => sum + line.split(' ').length,
     0
   );
-  if (renderedWordCount < words.length && lines.length === 2) {
-    const second = lines[1];
-    lines[1] =
-      second.length > 21 ? `${second.slice(0, 21).trimEnd()}…` : `${second}…`;
+  if (renderedWordCount < words.length && lines.length === ENGLISH_BUBBLE_MAX_LINES) {
+    const lastIdx = ENGLISH_BUBBLE_MAX_LINES - 1;
+    const lastWords = lines[lastIdx].split(' ');
+    while (
+      lastWords.length > 1 &&
+      lastWords.join(' ').length + 1 > ENGLISH_MAX_CHARS_PER_LINE
+    ) {
+      lastWords.pop();
+    }
+    lines[lastIdx] = `${lastWords.join(' ')}…`;
   }
 
-  return lines.slice(0, 2);
+  return lines.slice(0, ENGLISH_BUBBLE_MAX_LINES);
 }
 
 /**
@@ -456,13 +481,9 @@ export class BubbleLayer {
     const theme = BUBBLE_THEMES[bubble.kind] ?? BUBBLE_THEMES.rebuttal;
     const lines = wrapBubbleText(bubble.text);
 
-    // Use crisp size 8 for parrot chatter or long English lines; crisp size 12 for CJK / punchy lines
-    const hasCjk = CJK_REGEX.test(bubble.text);
-    const maxLineChars = lines.reduce((m, l) => Math.max(m, l.length), 0);
-    const glyphSize: 8 | 12 =
-      bubble.kind === 'parrot_repeat' || (!hasCjk && maxLineChars > 16)
-        ? 8
-        : 12;
+    // Keep English bubbles crisp at 12px (never downscale lowercase English to 8px)
+    const glyphSize: 8 | 12 = resolveBubbleGlyphSize(bubble.text, bubble.kind);
+    const maxBubbleWidth = resolveBubbleMaxWidth(bubble.text);
 
     const lineSprites: Sprite[] = [];
     let maxTextW = 0;
@@ -489,7 +510,10 @@ export class BubbleLayer {
     const padRight = 6;
     const padY = 4;
 
-    const width = Math.max(44, Math.min(216, Math.ceil(maxTextW + padLeft + padRight)));
+    const width = Math.max(
+      44,
+      Math.min(maxBubbleWidth, Math.ceil(maxTextW + padLeft + padRight))
+    );
     const height = Math.max(18, Math.ceil(totalTextH + padY * 2));
 
     // Anchor root at bottom-center of bubble box so elastic pop-in grows upward from monster

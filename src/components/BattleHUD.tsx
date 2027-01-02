@@ -9,6 +9,7 @@ import { getWeaponDef } from '@/config/weapons';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
 import type { GameEngineHandle } from '@/game/core/types';
 import type { ViewportMetrics } from '@/game/core/Viewport';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 import { useMetaStore } from '@/store/useMetaStore';
 
@@ -63,6 +64,7 @@ export default function BattleHUD({
   const toggleGrayscale = useGameStore((s) => s.toggleGrayscale);
   const setMicGuideOpen = useGameStore((s) => s.setMicGuideOpen);
   const setRunSetupOpen = useGameStore((s) => s.setRunSetupOpen);
+  const { isEn, t, pickL } = useT();
 
   const [micSwitching, setMicSwitching] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -145,7 +147,7 @@ export default function BattleHUD({
   if (snapshot.activeBuffs.overloadRemainingSec > 0) {
     activeBuffPills.push({
       key: 'overload',
-      label: '灵感过载',
+      label: t('hud.buffOverload'),
       remainingSec: snapshot.activeBuffs.overloadRemainingSec,
       iconPath: '/assets/ui/card_charge.png',
       borderHex: '#FFD166',
@@ -156,7 +158,7 @@ export default function BattleHUD({
   if (snapshot.activeBuffs.stormRemainingSec > 0) {
     activeBuffPills.push({
       key: 'storm',
-      label: '言灵风暴',
+      label: t('hud.buffStorm'),
       remainingSec: snapshot.activeBuffs.stormRemainingSec,
       iconPath: '/assets/ui/card_storm.png',
       borderHex: '#86AE4C',
@@ -167,7 +169,7 @@ export default function BattleHUD({
   if (snapshot.activeBuffs.frostRemainingSec > 0) {
     activeBuffPills.push({
       key: 'frost',
-      label: '霜露冻结',
+      label: t('hud.buffFrost'),
       remainingSec: snapshot.activeBuffs.frostRemainingSec,
       iconPath: '/assets/ui/card_frost.png',
       borderHex: '#A9D8EC',
@@ -178,7 +180,7 @@ export default function BattleHUD({
   if (snapshot.activeBuffs.speechlessRemainingSec > 0) {
     activeBuffPills.push({
       key: 'speechless',
-      label: '哑口无言',
+      label: t('hud.buffSpeechless'),
       remainingSec: snapshot.activeBuffs.speechlessRemainingSec,
       iconPath: '/assets/ui/card_speechless.png',
       borderHex: '#C9A2E0',
@@ -188,8 +190,8 @@ export default function BattleHUD({
   }
 
   const subtitlePlaceholder = isMicMode
-    ? '真实麦克风已就绪 · 开口即开火 · 按住 Space 蓄力时缓'
-    : '按住 V 实时发声 · 按住 Space 蓄力时缓 · 或在调试栏输入模拟语句';
+    ? t('hud.micReadyTip')
+    : t('hud.mockReadyTip');
 
   const fever = snapshot.fever ?? {
     charge: 0,
@@ -230,7 +232,7 @@ export default function BattleHUD({
               className="flex items-center gap-1.5 border border-[#3B2621] bg-[#141A16]/85 px-2 py-1"
               style={{ boxShadow: '2px 2px 0 rgba(20,26,22,0.75)' }}
             >
-              <div className="flex items-center gap-0.5" aria-label="生命值">
+              <div className="flex items-center gap-0.5" aria-label={t('hud.hpAria')}>
                 {Array.from({ length: TOTAL_HEARTS }).map((_, idx) => (
                   <img
                     key={idx}
@@ -248,7 +250,7 @@ export default function BattleHUD({
               </div>
 
               <span
-                className={`font-pixel-12 text-xs leading-none ${
+                className={`font-pixel-tabular text-xs leading-none ${
                   snapshot.hp <= snapshot.maxHp * 0.3
                     ? 'text-[#F08A6E]'
                     : 'text-[#F4E6CC]'
@@ -258,12 +260,12 @@ export default function BattleHUD({
               </span>
 
               <span className="border border-[#FFD166] bg-[#3E2A20] px-1 py-0.5 font-pixel-8 text-[9px] leading-none text-[#FFD166]">
-                Lv.{snapshot.heroLevel}
+                LV.{snapshot.heroLevel}
               </span>
 
               <span className="text-[#5A3D30]">|</span>
 
-              <div className="flex items-center gap-0.5" aria-label="金币">
+              <div className="flex items-center gap-0.5" aria-label={t('hud.coinsAria')}>
                 <img
                   src="/assets/ui/icon_coin.png"
                   alt=""
@@ -271,7 +273,7 @@ export default function BattleHUD({
                   height={iconSizePx - 2}
                   className="pixel-art"
                 />
-                <span className="text-xs leading-none text-[#FFD166]">
+                <span className="font-pixel-tabular text-xs leading-none text-[#FFD166]">
                   {snapshot.coins}
                 </span>
               </div>
@@ -279,7 +281,10 @@ export default function BattleHUD({
               <span className="text-[#5A3D30]">|</span>
 
               <span className="text-xs leading-none text-[#DFC9A4]">
-                击杀 <strong className="text-[#B5CF6A]">{snapshot.kills}</strong>
+                {t('hud.kills')}{' '}
+                <strong className="font-pixel-tabular text-[#B5CF6A]">
+                  {snapshot.kills}
+                </strong>
               </span>
             </div>
 
@@ -287,17 +292,17 @@ export default function BattleHUD({
             <div className="flex flex-wrap items-center gap-1">
               <div
                 className="flex items-center gap-1 bg-[#141A16]/70 px-1.5 py-0.5"
-                title={wDef.descriptionZh}
+                title={isEn ? wDef.descriptionEn : wDef.descriptionZh}
               >
                 <img
                   src={wDef.iconPath}
-                  alt={wDef.nameZh}
+                  alt={isEn ? wDef.nameEn : wDef.nameZh}
                   width={14}
                   height={12}
                   className="pixel-art h-3 w-3.5 object-contain"
                 />
-                <span className="text-[10px] leading-none text-[#FFF1B8]">
-                  {snapshot.locale === 'en-US' ? wDef.nameEn : wDef.nameZh}
+                <span className="font-pixel-12 text-[11px] leading-none text-[#FFF1B8]">
+                  {isEn ? wDef.nameEn : wDef.nameZh}
                   {snapshot.weaponRefine > 0 && (
                     <strong className="ml-0.5 text-[#FFD166]">
                       +{snapshot.weaponRefine}
@@ -308,8 +313,8 @@ export default function BattleHUD({
 
               {snapshot.heroId === 'feather_ranger' && (
                 <div className="flex items-center gap-1 bg-[#141A16]/70 px-1.5 py-0.5">
-                  <span className="font-pixel-8 text-[9px] text-[#E39256]">
-                    金羽
+                  <span className="font-pixel-12 text-[11px] leading-none text-[#E39256]">
+                    {t('hud.goldArrow')}
                   </span>
                   <div className="flex items-center gap-0.5">
                     {Array.from({
@@ -329,28 +334,30 @@ export default function BattleHUD({
               )}
 
               {snapshot.lowHpDesperation && (
-                <div className="animate-pulse border border-[#D9584E] bg-[#6A2430]/92 px-1.5 py-0.5 font-pixel-8 text-[9px] leading-none text-[#FFF1B8]">
-                  🔥 背水一战 (+15%暴击/+12%移速)
+                <div className="animate-pulse border border-[#D9584E] bg-[#6A2430]/92 px-1.5 py-0.5 font-pixel-12 text-[11px] leading-none text-[#FFF1B8]">
+                  {t('hud.lastStand')}
                 </div>
               )}
 
               {snapshot.speechShieldActive && (
-                <div className="flex items-center gap-1 bg-[#1E3A2A]/85 px-1.5 py-0.5 text-[10px] leading-none text-[#9BE0D8]">
+                <div className="flex items-center gap-1 bg-[#1E3A2A]/85 px-1.5 py-0.5 font-pixel-12 text-[11px] leading-none text-[#9BE0D8]">
                   <span className="inline-block h-1.5 w-1.5 bg-[#9BE0D8]" />
-                  <span>护体 -{speechShieldPct}%</span>
+                  <span>{t('hud.micShield', { pct: speechShieldPct })}</span>
                 </div>
               )}
 
               {snapshot.adhd && snapshot.adhd.rageRemainingSec > 0 && (
-                <div className="animate-pulse border border-[#D9584E] bg-[#6A2430]/90 px-1.5 py-0.5 font-pixel-8 text-[9px] leading-none text-[#FFF1B8]">
-                  💢 怪群暴怒 {Math.ceil(snapshot.adhd.rageRemainingSec)}s
+                <div className="animate-pulse border border-[#D9584E] bg-[#6A2430]/90 px-1.5 py-0.5 font-pixel-12 text-[11px] leading-none text-[#FFF1B8]">
+                  {t('hud.swarmRage', {
+                    sec: Math.ceil(snapshot.adhd.rageRemainingSec),
+                  })}
                 </div>
               )}
 
               {activeBuffPills.map((pill) => (
                 <div
                   key={pill.key}
-                  className="flex items-center gap-1 border px-1.5 py-0.5 text-[10px] leading-none"
+                  className="flex items-center gap-1 border px-1.5 py-0.5 font-pixel-12 text-[11px] leading-none"
                   style={{
                     borderColor: pill.borderHex,
                     backgroundColor: pill.bgHex,
@@ -365,7 +372,7 @@ export default function BattleHUD({
                     className="pixel-art shrink-0"
                   />
                   <span>{pill.label}</span>
-                  <span className="font-pixel-8 text-[9px]">
+                  <span className="font-pixel-tabular text-[11px]">
                     {pill.remainingSec.toFixed(1)}s
                   </span>
                 </div>
@@ -387,7 +394,7 @@ export default function BattleHUD({
                       : 'bg-[#3E2A20] text-[#FFD166]'
                     : 'text-[#DFC9A4] hover:bg-[#1F2A22] hover:text-[#FFF1B8]'
                 }`}
-                title="切换到真实麦克风输入"
+                title={t('hud.switchToMicTitle')}
               >
                 <img
                   src="/assets/ui/icon_mic.png"
@@ -396,7 +403,11 @@ export default function BattleHUD({
                   height={11}
                   className="pixel-art shrink-0"
                 />
-                <span>{micSwitching && !isMicMode ? '连接中' : '真实麦'}</span>
+                <span>
+                  {micSwitching && !isMicMode
+                    ? t('hud.micConnecting')
+                    : t('hud.micLabel')}
+                </span>
               </button>
               <button
                 type="button"
@@ -407,9 +418,9 @@ export default function BattleHUD({
                     ? 'bg-[#3E2A20] text-[#FFD166]'
                     : 'text-[#B8946A] hover:bg-[#1F2A22] hover:text-[#F4E6CC]'
                 }`}
-                title="切换到文本模拟输入模式"
+                title={t('hud.switchToMockTitle')}
               >
-                模拟
+                {t('hud.mockLabel')}
               </button>
             </div>
 
@@ -421,7 +432,7 @@ export default function BattleHUD({
                   ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
                   : 'border-[#5A3D30] bg-[#141A16]/88 text-[#DFC9A4] hover:border-[#FFD166]'
               }`}
-              title="暂停 / 继续 (Esc)"
+              title={t('hud.pauseTitle')}
             >
               <img
                 src="/assets/ui/icon_pause.png"
@@ -430,16 +441,16 @@ export default function BattleHUD({
                 height={9}
                 className="pixel-art shrink-0"
               />
-              <span>暂停</span>
+              <span>{t('hud.pause')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setRunSetupOpen(true)}
               className="cursor-pointer border border-[#C2973F] bg-[#3E2A20]/90 px-1.5 py-1 text-[11px] leading-none text-[#FFD166] hover:border-[#FFD166]"
-              title="切换模式 / 重新开局"
+              title={t('hud.modeTitle')}
             >
-              模式
+              {t('hud.mode')}
             </button>
 
             {onReturnLobby && (
@@ -447,9 +458,9 @@ export default function BattleHUD({
                 type="button"
                 onClick={onReturnLobby}
                 className="cursor-pointer border border-[#5A3D30] bg-[#3B2621]/90 px-1.5 py-1 text-[11px] leading-none text-[#FFF1B8] hover:border-[#FFD166]"
-                title="返回树下营地"
+                title={t('hud.campTitle')}
               >
-                营地
+                {t('hud.camp')}
               </button>
             )}
 
@@ -458,8 +469,8 @@ export default function BattleHUD({
                 type="button"
                 onClick={onOpenSettings}
                 className="cursor-pointer border border-[#5A3D30] bg-[#141A16]/88 px-1.5 py-1 text-[11px] leading-none text-[#FFD166] hover:border-[#FFD166]"
-                title="音频、自动化与镜头设置"
-                aria-label="打开设置"
+                title={t('hud.settingsTitle')}
+                aria-label={t('hud.settingsAria')}
               >
                 ⚙
               </button>
@@ -473,15 +484,15 @@ export default function BattleHUD({
                   ? 'border-[#B5CF6A] bg-[#1E3A2A] text-[#B5CF6A]'
                   : 'border-[#5A3D30] bg-[#141A16]/88 text-[#DFC9A4] hover:border-[#FFD166]'
               }`}
-              title="展开/收起音乐与调试工具"
+              title={t('hud.toolsTitle')}
             >
-              工具
+              {t('hud.tools')}
             </button>
 
             {/* Compact Dropdown for Secondary & Dev Controls (never clutters main HUD!) */}
             {toolsOpen && (
               <div
-                className="absolute right-0 top-7 z-30 flex w-[136px] flex-col gap-1 border-2 border-[#5A3D30] bg-[#141A16]/96 p-1.5 text-[11px]"
+                className="absolute right-0 top-7 z-30 flex w-[148px] flex-col gap-1 border-2 border-[#5A3D30] bg-[#141A16]/96 p-1.5 text-[11px]"
                 style={{ boxShadow: '3px 3px 0 #141A16' }}
               >
                 <button
@@ -489,7 +500,7 @@ export default function BattleHUD({
                   onClick={() => engineRef.current?.setBgmMuted(!snapshot.bgmMuted)}
                   className="cursor-pointer border border-[#3B2621] bg-[#1F2A22] px-2 py-1 text-left text-[#B5CF6A] hover:border-[#FFD166]"
                 >
-                  {snapshot.bgmMuted ? '🔇 BGM：关' : '🎵 BGM：开'}
+                  {snapshot.bgmMuted ? t('hud.bgmOff') : t('hud.bgmOn')}
                 </button>
                 <button
                   type="button"
@@ -499,7 +510,7 @@ export default function BattleHUD({
                   }}
                   className="cursor-pointer border border-[#3B2621] bg-[#1F2A22] px-2 py-1 text-left text-[#FFD166] hover:border-[#FFD166]"
                 >
-                  {debugBarOpen ? '隐藏调试栏' : '展开调试栏'}
+                  {debugBarOpen ? t('hud.hideDebugBar') : t('hud.showDebugBar')}
                 </button>
                 <button
                   type="button"
@@ -509,7 +520,7 @@ export default function BattleHUD({
                   }}
                   className="cursor-pointer border border-[#3B2621] bg-[#1F2A22] px-2 py-1 text-left text-[#F08A6E] hover:border-[#FFD166]"
                 >
-                  ↺ 重开本局 (R)
+                  {t('hud.restartRun')}
                 </button>
                 <div className="grid grid-cols-3 gap-1">
                   <button
@@ -520,7 +531,7 @@ export default function BattleHUD({
                         ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7]'
                         : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4]'
                     }`}
-                    title="可行走区域"
+                    title={t('hud.walkPolygonTitle')}
                   >
                     P
                   </button>
@@ -532,7 +543,7 @@ export default function BattleHUD({
                         ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
                         : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4]'
                     }`}
-                    title="灰度检查"
+                    title={t('hud.grayscaleTitle')}
                   >
                     G
                   </button>
@@ -544,7 +555,7 @@ export default function BattleHUD({
                         ? 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8]'
                         : 'border-[#3B2621] bg-[#1F2A22] text-[#DFC9A4]'
                     }`}
-                    title="F3 遥测"
+                    title={t('hud.telemetryTitle')}
                   >
                     F3
                   </button>
@@ -553,7 +564,7 @@ export default function BattleHUD({
                   href="/dev/style"
                   className="border border-[#3B2621] bg-[#3B2621] px-2 py-1 text-center text-[#FFD166] hover:border-[#FFD166]"
                 >
-                  像素画廊
+                  {t('hud.styleGallery')}
                 </Link>
               </div>
             )}
@@ -565,7 +576,7 @@ export default function BattleHUD({
           <div className="flex justify-center">
             <div
               role="region"
-              aria-label="L0 新手教学引导"
+              aria-label={t('hud.tutorialAria')}
               className="pointer-events-auto w-full border-2 border-[#FFD166] bg-[#141A16]/94 p-0.5 text-[#F4E6CC]"
               style={{
                 maxWidth: hudScaleCompact ? '430px' : '540px',
@@ -575,11 +586,14 @@ export default function BattleHUD({
               <div className="border border-[#5A3D30] bg-[#1F2A22]/96 px-3 py-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
-                    <span className="border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-8 text-[10px] leading-none text-[#FFD166]">
-                      教学 {snapshot.tutorial.step}/{snapshot.tutorial.totalSteps}
+                    <span className="border border-[#FFD166] bg-[#3E2A20] px-1.5 py-0.5 font-pixel-12 text-[11px] leading-none text-[#FFD166]">
+                      {t('hud.tutorialStep', {
+                        step: snapshot.tutorial.step,
+                        total: snapshot.tutorial.totalSteps,
+                      })}
                     </span>
                     <span className="text-xs font-bold text-[#FFF1B8]">
-                      {snapshot.locale === 'en-US'
+                      {isEn
                         ? snapshot.tutorial.titleEn
                         : snapshot.tutorial.titleZh}
                     </span>
@@ -588,7 +602,7 @@ export default function BattleHUD({
                   <div className="flex items-center gap-1.5">
                     {snapshot.tutorial.progressText && (
                       <span
-                        className={`border px-1.5 py-0.5 font-pixel-8 text-[10px] leading-none ${
+                        className={`border px-1.5 py-0.5 font-pixel-12 text-[11px] leading-none ${
                           snapshot.tutorial.completed
                             ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7]'
                             : 'border-[#5F94B8] bg-[#253C4F] text-[#E4F6FA]'
@@ -600,26 +614,29 @@ export default function BattleHUD({
                     <button
                       type="button"
                       onClick={() => engineRef.current?.skipTutorial()}
-                      className="cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 text-[10px] leading-none text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
+                      className="cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 text-[11px] leading-none text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
                     >
-                      跳过教学
+                      {t('hud.skipTutorial')}
                     </button>
                   </div>
                 </div>
 
                 <div className="mt-1 text-xs leading-snug text-[#FFF8E7] sm:text-sm">
-                  {snapshot.locale === 'en-US'
+                  {isEn
                     ? snapshot.tutorial.promptEn
                     : snapshot.tutorial.promptZh}
                 </div>
 
                 {snapshot.tutorial.highlightKeyword && (
                   <div className="mt-1.5 flex items-center gap-1.5">
-                    <span className="font-pixel-8 text-[10px] text-[#DFC9A4]">
-                      反驳关键词：
+                    <span className="font-pixel-12 text-[11px] text-[#DFC9A4]">
+                      {t('hud.counterKeywords')}
                     </span>
                     <span className="animate-pulse border-2 border-[#FFD166] bg-[#6A2430] px-2 py-0.5 text-xs font-bold leading-none text-[#FFF1B8]">
-                      「{snapshot.tutorial.highlightKeyword}」
+                      {pickL(
+                        `“${snapshot.tutorial.highlightKeyword}”`,
+                        `「${snapshot.tutorial.highlightKeyword}」`
+                      )}
                     </span>
                   </div>
                 )}
@@ -660,18 +677,20 @@ export default function BattleHUD({
           >
             <div className="flex items-center justify-between gap-2 leading-none">
               <span
-                className={`font-pixel-8 text-[9px] ${
+                className={`font-pixel-12 text-[11px] ${
                   feverFullOrActive
                     ? 'animate-pulse text-[#FFF1B8]'
                     : 'text-[#F5A84A]'
                 }`}
               >
                 {fever.active
-                  ? `🔥 沸腾 ${fever.remainingSec.toFixed(1)}s`
-                  : '🔥 语流沸腾'}
+                  ? t('hud.feverActive', {
+                      sec: fever.remainingSec.toFixed(1),
+                    })
+                  : t('hud.feverLabel')}
               </span>
               <span
-                className={`font-pixel-8 text-[9px] ${
+                className={`font-pixel-tabular text-[11px] ${
                   feverFullOrActive ? 'text-[#FFD166]' : 'text-[#DFC9A4]'
                 }`}
               >
@@ -680,11 +699,11 @@ export default function BattleHUD({
             </div>
 
             <div
-              className="relative h-1.5 w-24 overflow-hidden border bg-[#1F2A22] sm:w-32"
+              className="relative h-1.5 w-28 overflow-hidden border bg-[#1F2A22] sm:w-36"
               style={{
                 borderColor: feverFullOrActive ? '#FFD166' : '#5A3D30',
               }}
-              aria-label="语流沸腾充能条"
+              aria-label={t('hud.feverAria')}
             >
               <div
                 className="h-full transition-[width] duration-100"
@@ -708,23 +727,25 @@ export default function BattleHUD({
           >
             <div className="flex items-center justify-between gap-2 leading-none">
               <span
-                className={`font-pixel-8 text-[9px] ${
+                className={`font-pixel-12 text-[11px] ${
                   snapshot.chargeUnlocked ? 'text-[#FFD166]' : 'text-[#A9D8EC]'
                 }`}
               >
-                {snapshot.chargeUnlocked ? 'Space 屏息咏唱' : 'Space 时缓'}
+                {snapshot.chargeUnlocked
+                  ? t('hud.spaceChant')
+                  : t('hud.spaceSlowMo')}
               </span>
-              <span className="font-pixel-8 text-[9px] text-[#F4E6CC]">
+              <span className="font-pixel-tabular text-[11px] text-[#F4E6CC]">
                 {snapshot.inspirationSec.toFixed(1)}s
               </span>
             </div>
 
             <div
-              className="relative h-2.5 w-24 overflow-hidden border bg-[#1F2A22] sm:w-32"
+              className="relative h-2.5 w-28 overflow-hidden border bg-[#1F2A22] sm:w-36"
               style={{
                 borderColor: snapshot.chargeUnlocked ? '#FFD166' : '#5F94B8',
               }}
-              aria-label="灵感槽"
+              aria-label={t('hud.inspirationAria')}
             >
               <div
                 className="h-full"
@@ -751,7 +772,7 @@ export default function BattleHUD({
               className="text-center text-[11px] leading-tight text-[#A9D8EC]"
               style={{ textShadow: PIXEL_OUTLINE_SHADOW }}
             >
-              ⏳ 时缓思考中… 松开 Space 立刻开火
+              {t('hud.slowMoHint')}
             </div>
           )}
 
@@ -761,8 +782,10 @@ export default function BattleHUD({
                 className="text-[11px] leading-tight text-[#FFD166]"
                 style={{ textShadow: PIXEL_OUTLINE_SHADOW }}
               >
-                ⚡ 蓄力 {snapshot.chargeElapsedSec.toFixed(1)}s /{' '}
-                {Math.round(snapshot.maxChargeSec)}s — 松开释放！
+                {t('hud.chargingHint', {
+                  elapsed: snapshot.chargeElapsedSec.toFixed(1),
+                  max: Math.round(snapshot.maxChargeSec),
+                })}
               </span>
               <div className="h-1.5 w-44 border border-[#5A3D30] bg-[#141A16]">
                 <div
@@ -827,8 +850,8 @@ export default function BattleHUD({
         {/* Bottom-Right: 3-Slot Ultimate Card Hand + Auto-Cast Toggle */}
         <div className="pointer-events-auto absolute bottom-0.5 right-0 flex flex-col items-end gap-1">
           <div className="flex items-center gap-1">
-            <span className="bg-[#141A16]/80 px-1.5 py-0.5 font-pixel-8 text-[9px] leading-none text-[#DFC9A4]">
-              绝招手牌
+            <span className="bg-[#141A16]/80 px-1.5 py-0.5 font-pixel-12 text-[11px] leading-none text-[#DFC9A4]">
+              {t('hud.ultimateCards')}
             </span>
             <button
               type="button"
@@ -837,17 +860,22 @@ export default function BattleHUD({
                 engineRef.current?.setAutoCastCards(next);
                 useMetaStore.getState().updateSettings({ autoCastCards: next });
               }}
-              className={`cursor-pointer border px-1.5 py-0.5 text-[10px] leading-none ${
+              className={`cursor-pointer border px-1.5 py-0.5 text-[11px] leading-none ${
                 snapshot.autoCastCards
                   ? 'border-[#FFD166] bg-[#3E2A20]/95 text-[#FFD166]'
                   : 'border-[#5A3D30] bg-[#141A16]/85 text-[#B8946A] hover:border-[#DFC9A4]'
               }`}
             >
-              自动: {snapshot.autoCastCards ? '开' : '关'}
+              {t('hud.autoCast', {
+                state: snapshot.autoCastCards ? t('common.on') : t('common.off'),
+              })}
             </button>
           </div>
 
-          <div className="flex items-end gap-1" aria-label="绝招手牌槽位">
+          <div
+            className="flex items-end gap-1"
+            aria-label={t('hud.cardSlotsAria')}
+          >
             {Array.from({ length: CARD_SLOT_COUNT }).map((_, slotIdx) => {
               const card = snapshot.cards[slotIdx] ?? null;
               const keyLabel = slotIdx + 1;
@@ -861,7 +889,7 @@ export default function BattleHUD({
                         ? 'h-[42px] w-[46px]'
                         : 'h-[54px] w-[60px]'
                     }`}
-                    title={`绝招槽位 ${keyLabel}（空）`}
+                    title={t('hud.cardSlotEmpty', { key: keyLabel })}
                   >
                     <span className="absolute left-1 top-0.5 font-pixel-8 text-[8px] leading-none text-[#7A5638]">
                       {keyLabel}
@@ -878,7 +906,11 @@ export default function BattleHUD({
                   key={card.id}
                   type="button"
                   onClick={() => engineRef.current?.castCardSlot(slotIdx)}
-                  title={`${card.badge} ${card.name} [按键 ${keyLabel}]`}
+                  title={t('hud.cardSlotFilled', {
+                    badge: card.badge,
+                    name: card.name,
+                    key: keyLabel,
+                  })}
                   className={`relative flex cursor-pointer flex-col items-center justify-between border-2 px-1 py-1 text-center active:translate-y-px ${
                     hudScaleCompact
                       ? 'h-[44px] w-[48px]'
@@ -913,7 +945,7 @@ export default function BattleHUD({
                     className="pixel-art mt-1 shrink-0"
                   />
 
-                  <span className="w-full truncate text-[9px] leading-none">
+                  <span className="w-full truncate font-pixel-12 text-[10px] leading-none">
                     {card.name}
                   </span>
                 </button>

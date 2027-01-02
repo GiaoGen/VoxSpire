@@ -9,9 +9,11 @@ import type {
   WeaponId,
   WowHighlightItem,
 } from '@/game/core/types';
+import { pickL, t, type LocaleId } from '@/locales/i18n';
 import { getWeaponTierForLevel } from '@/store/useMetaStore';
 
 export interface PosterExportOptions {
+  locale?: LocaleId;
   rank?: number;
   isNewRecord?: boolean;
   playerName?: string;
@@ -226,12 +228,17 @@ function formatDateStamp(iso: string): string {
   return `${y}-${m}-${d}`;
 }
 
+function wrapQuote(text: string, locale: LocaleId): string {
+  return pickL(locale, `“${text}”`, `「${text}」`);
+}
+
 function pickFeaturedQuote(
   result: RunResultPayload,
   summary: SummaryApiResponse,
+  locale: LocaleId,
   opts?: PosterExportOptions
 ): { badge: string; quote: string; isWow: boolean } {
-  const isZh = result.locale !== 'en-US';
+  const isZh = locale === 'zh-CN';
 
   // 1. Prefer summary-selected highlight ID matching wowHighlights
   let chosenWow: WowHighlightItem | undefined;
@@ -251,7 +258,7 @@ function pickFeaturedQuote(
     const badge = isZh ? spec.badge : spec.badgeEn;
     const text = (chosenWow.fullText || chosenWow.quoteSnippet).trim();
     if (text) {
-      return { badge, quote: `「${text}」`, isWow: true };
+      return { badge, quote: wrapQuote(text, locale), isWow: true };
     }
   }
 
@@ -273,8 +280,8 @@ function pickFeaturedQuote(
 
   if (chosenUtt) {
     return {
-      badge: isZh ? '✦ 本局高光言灵' : '✦ FEATURED LINE',
-      quote: `「${chosenUtt}」`,
+      badge: t(locale, 'summary.posterFeatured'),
+      quote: wrapQuote(chosenUtt, locale),
       isWow: false,
     };
   }
@@ -288,19 +295,15 @@ function pickFeaturedQuote(
         ? isZh
           ? spec.badge
           : spec.badgeEn
-        : isZh
-          ? '✦ 本局高光言灵'
-          : '✦ FEATURED LINE',
-      quote: `「${leanFirst.text.trim()}」`,
+        : t(locale, 'summary.posterFeatured'),
+      quote: wrapQuote(leanFirst.text.trim(), locale),
       isWow: Boolean(spec),
     };
   }
 
   return {
-    badge: isZh ? '✦ 森林言灵志' : '✦ FOREST CHRONICLE',
-    quote: isZh
-      ? '「开口即开火，每一句思考都化作穿透树冠的星火。」'
-      : '"Speak to strike—every honest thought lights up the canopy."',
+    badge: t(locale, 'summary.posterChronicle'),
+    quote: t(locale, 'summary.posterDefaultQuote'),
     isWow: false,
   };
 }
@@ -355,7 +358,9 @@ export async function renderPosterCanvas(
   const weaponImgPath =
     finalWeaponDef?.iconPath ??
     `/assets/${heroCfg.weaponTextures[weaponTier]}.png`;
-  const isZh = result.locale !== 'en-US';
+  const locale: LocaleId =
+    opts?.locale ?? (result.locale === 'zh-CN' ? 'zh-CN' : 'en-US');
+  const isZh = locale === 'zh-CN';
 
   const realtimeScore = Math.max(0, Math.floor(result.realtimeScore ?? 0));
   const settlementBonus = Math.max(
@@ -435,20 +440,28 @@ export async function renderPosterCanvas(
   // 2. Top Header: Title + Mode + Final Score & Rank Badge + Grade Seal
   ctx.font = FONT_12;
   ctx.textAlign = 'left';
-  drawShadowedText(ctx, '言灵之树 · VoxSpire', 20, 20, PALETTE.goldBright);
+  drawShadowedText(
+    ctx,
+    pickL(locale, 'VOXSPIRE · SPEAK TO STRIKE', '言灵之树 · VoxSpire'),
+    20,
+    20,
+    PALETTE.goldBright
+  );
 
   const modeLabel =
     result.mode === 'topic'
-      ? isZh
-        ? `议题辩论 · ${effectiveTopicTitle || '精选辩题'}`
-        : `Topic Debate · ${effectiveTopicTitle || 'Debate'}`
-      : isZh
-        ? effectiveSeedWord
-          ? `ADHD 漫游 · 起点「${effectiveSeedWord}」${typeof effectiveDrift === 'number' ? ` (${effectiveDrift}%)` : ''}`
-          : 'ADHD 漫游 · 森林言灵战报'
-        : effectiveSeedWord
-          ? `ADHD Drift · ${effectiveSeedWord}`
-          : 'ADHD Drift · Forest Report';
+      ? pickL(
+          locale,
+          `Hot Take Arena · ${effectiveTopicTitle || t(locale, 'summary.posterTopicFallback')}`,
+          `议题辩论 · ${effectiveTopicTitle || t(locale, 'summary.posterTopicFallback')}`
+        )
+      : effectiveSeedWord
+        ? pickL(
+            locale,
+            `ADHD Mind-Drift · ${effectiveSeedWord}${typeof effectiveDrift === 'number' ? ` (${effectiveDrift}%)` : ''}`,
+            `ADHD 漫游 · 起点「${effectiveSeedWord}」${typeof effectiveDrift === 'number' ? ` (${effectiveDrift}%)` : ''}`
+          )
+        : t(locale, 'summary.posterAdhdFallback');
   ctx.font = FONT_12;
   drawShadowedText(
     ctx,
@@ -465,7 +478,7 @@ export async function renderPosterCanvas(
         ? ` · ★ #${opts.rank} NEW!`
         : ` · #${opts.rank}`
       : '';
-  const scoreText = `${isZh ? '总分' : 'SCORE'} ${finalScore.toLocaleString()}${rankBadge}`;
+  const scoreText = `${t(locale, 'common.score')} ${finalScore.toLocaleString()}${rankBadge}`;
   ctx.font = FONT_12;
   const scoreTrunc = truncateToWidth(ctx, scoreText, 248);
   const scoreW = Math.min(
@@ -537,7 +550,10 @@ export async function renderPosterCanvas(
     ? isZh
       ? finalWeaponDef.nameZh
       : finalWeaponDef.nameEn
-    : heroCfg.weaponNames[weaponTier].replace(/^Lv\.\d+\s*/, '');
+    : (isZh
+        ? heroCfg.weaponNames[weaponTier]
+        : heroCfg.weaponNamesEn[weaponTier]
+      ).replace(/^Lv\.\d+\s*/, '');
   const weaponLabel = `${weaponNameRaw}${weaponRefine > 0 ? ` +${weaponRefine}` : ''}`;
   drawShadowedText(
     ctx,
@@ -552,16 +568,10 @@ export async function renderPosterCanvas(
       ? `L${result.maxFloor}`
       : `Wave ${result.waveReached ?? result.maxFloor}`;
   const statusText = result.settledEarly
-    ? isZh
-      ? `✦ 满载结算 · ${progressTag}`
-      : `✦ SETTLED · ${progressTag}`
+    ? t(locale, 'summary.posterSettled', { progress: progressTag })
     : result.victory
-      ? isZh
-        ? `★ 登顶凯旋 · ${progressTag}`
-        : `★ VICTORY · ${progressTag}`
-      : isZh
-        ? `🔥 言灵征途 · ${progressTag}`
-        : `🔥 VOX RUN · ${progressTag}`;
+      ? t(locale, 'summary.posterVictory', { progress: progressTag })
+      : t(locale, 'summary.posterJourney', { progress: progressTag });
   const statusColor = result.victory ? PALETTE.leafBright : PALETTE.blossom;
   const statusW = Math.min(
     164,
@@ -601,7 +611,7 @@ export async function renderPosterCanvas(
     1
   );
 
-  const featured = pickFeaturedQuote(result, summary, opts);
+  const featured = pickFeaturedQuote(result, summary, locale, opts);
   ctx.font = FONT_12;
   const badgeText = truncateToWidth(ctx, featured.badge, 280);
   const badgeW = Math.min(296, Math.ceil(ctx.measureText(badgeText).width) + 14);
@@ -653,7 +663,11 @@ export async function renderPosterCanvas(
   ctx.font = FONT_12;
   ctx.textAlign = 'right';
   ctx.fillStyle = PALETTE.parchmentDark;
-  ctx.fillText(`—— ${heroDisplayName}`, 328, 286);
+  ctx.fillText(
+    pickL(locale, `— ${heroDisplayName}`, `—— ${heroDisplayName}`),
+    328,
+    286
+  );
   ctx.textAlign = 'left';
 
   // 5. Stats Strip (5 equal 60px cells, 5px gap -> total 320px)
@@ -662,27 +676,27 @@ export async function renderPosterCanvas(
   );
   const stats = [
     {
-      label: isZh ? '击杀' : 'KILLS',
+      label: pickL(locale, 'KILLS', '击杀'),
       value: String(result.kills),
       color: PALETTE.creamLight,
     },
     {
-      label: isZh ? '破防' : 'BREAK',
+      label: pickL(locale, 'BREAK', '破防'),
       value: String(result.defenseBreaks),
       color: PALETTE.blossom,
     },
     {
-      label: isZh ? '妙语' : 'WOW',
+      label: pickL(locale, 'WOW', '妙语'),
       value: String(result.wowCount),
       color: PALETTE.gold,
     },
     {
-      label: isZh ? '新意' : 'NOVEL',
+      label: pickL(locale, 'NOVEL', '新意'),
       value: `${noveltyPct}%`,
       color: PALETTE.leafBright,
     },
     {
-      label: isZh ? '松果币' : 'COINS',
+      label: pickL(locale, 'COINS', '松果币'),
       value: `+${metaCoins}`,
       color: PALETTE.goldBright,
     },
@@ -706,7 +720,7 @@ export async function renderPosterCanvas(
 
   ctx.font = FONT_12;
   ctx.fillStyle = PALETTE.gold;
-  ctx.fillText(isZh ? '✦ 战报评语' : '✦ VERDICT', 30, 374);
+  ctx.fillText(t(locale, 'summary.posterVerdict'), 30, 374);
 
   ctx.font = FONT_12;
   ctx.fillStyle = PALETTE.parchmentLight;
@@ -722,7 +736,11 @@ export async function renderPosterCanvas(
   ctx.font = FONT_12;
   ctx.textAlign = 'left';
   ctx.fillStyle = PALETTE.parchmentSoft;
-  ctx.fillText('voxspire.app · 开口即开火的森林言灵肉鸽', 20, 451);
+  ctx.fillText(
+    truncateToWidth(ctx, t(locale, 'brand.posterFooter'), 264),
+    20,
+    451
+  );
 
   ctx.font = FONT_8;
   ctx.textAlign = 'right';

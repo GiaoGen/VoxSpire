@@ -1,5 +1,10 @@
 import { ADHD_SEED_WORDS } from '@/config/adhdSeeds';
-import { DEBATE_TOPICS, getTopicById } from '@/config/topics';
+import {
+  ALL_DEBATE_TOPICS,
+  DEBATE_TOPICS,
+  getTopicById,
+  getTopicsForLocale,
+} from '@/config/topics';
 import type {
   GameMode,
   LeaderboardChallengeTarget,
@@ -7,26 +12,33 @@ import type {
   LeaderboardHighlight,
   WowType,
 } from '@/game/core/types';
+import type { LocaleId } from '@/locales/types';
 
 export const ENDLESS_BOARD_KEY = 'endless';
 export const CUSTOM_TOPIC_BOARD_KEY = 'topic:custom';
 export const DEFAULT_PLAYER_NAME = '林间旅人';
+export const DEFAULT_PLAYER_NAME_EN = 'Forest Wanderer';
+export const DEFAULT_PLAYER_NAME_ZH = '林间旅人';
 export const MAX_LEADERBOARD_ENTRIES = 20;
 
+export function getDefaultPlayerName(locale: LocaleId): string {
+  return locale === 'zh-CN' ? DEFAULT_PLAYER_NAME_ZH : DEFAULT_PLAYER_NAME_EN;
+}
+
 /**
- * V1.4 database-friendly hard caps (guaranteed <1.2KB per Postgres row,
- * safely under the 2KB TOAST threshold; zero raw utterance transcripts).
+ * V1.4 + V2.0 English-friendly hard caps (guaranteed <= 1024B metadata JSONB
+ * and < 1.5KB per Postgres row, safely under the 2KB TOAST threshold; zero raw transcripts).
  */
 export const LEADERBOARD_LIMITS = {
-  MAX_PLAYER_NAME_CHARS: 16,
-  MAX_TOP_QUOTE_CHARS: 36,
+  MAX_PLAYER_NAME_CHARS: 24,
+  MAX_TOP_QUOTE_CHARS: 72,
   MAX_HIGHLIGHTS: 3,
-  MAX_HIGHLIGHT_TEXT_CHARS: 36,
+  MAX_HIGHLIGHT_TEXT_CHARS: 72,
   MAX_ADHD_ROUTE_NODES: 10,
-  MAX_ADHD_NODE_CHARS: 16,
-  MAX_ADHD_NODE_BYTES: 21,
-  MAX_AI_COMMENT_CHARS: 50,
-  MAX_TOPIC_TITLE_CHARS: 28,
+  MAX_ADHD_NODE_CHARS: 24,
+  MAX_ADHD_NODE_BYTES: 36,
+  MAX_AI_COMMENT_CHARS: 96,
+  MAX_TOPIC_TITLE_CHARS: 56,
   MAX_SEED_WORD_CHARS: 24,
   MAX_SEED_WORD_BYTES: 48,
   MAX_METADATA_BYTES: 1024,
@@ -59,31 +71,67 @@ export interface LeaderboardBoardSpec {
  * Legacy `topic:custom` is intentionally omitted from default tabs while
  * remaining readable via `getBoardSpec` & `isValidBoardKey`.
  */
-export const LEADERBOARD_BOARDS: readonly LeaderboardBoardSpec[] = [
-  {
-    key: ENDLESS_BOARD_KEY,
-    kind: 'endless',
-    labelZh: '⚡ ADHD 思维漫游榜',
-    labelEn: 'ADHD Mind-Drift',
-    shortZh: 'ADHD 漫游榜',
-    shortEn: 'ADHD Drift',
-    emoji: '⚡',
-  },
-  ...DEBATE_TOPICS.map((t) => ({
+const ENDLESS_BOARD_SPEC: LeaderboardBoardSpec = {
+  key: ENDLESS_BOARD_KEY,
+  kind: 'endless',
+  labelZh: '⚡ ADHD 思维漫游榜',
+  labelEn: 'ADHD Mind-Drift',
+  shortZh: 'ADHD 漫游榜',
+  shortEn: 'ADHD Drift',
+  emoji: '⚡',
+};
+
+function topicToBoardSpec(
+  t: (typeof ALL_DEBATE_TOPICS)[number]
+): LeaderboardBoardSpec {
+  return {
     key: `topic:${t.id}`,
-    kind: 'topic' as const,
+    kind: 'topic',
     labelZh: `${t.emoji} ${t.titleZh}`,
-    labelEn: t.titleEn,
+    labelEn: `${t.emoji} ${t.titleEn}`,
     shortZh: t.titleZh,
     shortEn: t.titleEn,
     emoji: t.emoji,
     categoryZh: t.categoryZh,
     categoryEn: t.categoryEn,
     topicId: t.id,
-  })),
+  };
+}
+
+/**
+ * V1.4 curated boards: ADHD Mind-Drift + 12 default topics (preserved for backwards compat).
+ * For locale-tailored tabs (12 EN or 12 ZH), call `getLeaderboardBoardsForLocale(locale)`.
+ */
+export const LEADERBOARD_BOARDS: readonly LeaderboardBoardSpec[] = [
+  ENDLESS_BOARD_SPEC,
+  ...DEBATE_TOPICS.map(topicToBoardSpec),
 ];
 
-const KNOWN_TOPIC_IDS = new Set<string>(DEBATE_TOPICS.map((t) => t.id));
+const ALL_BOARD_SPECS_BY_KEY = new Map<string, LeaderboardBoardSpec>([
+  [ENDLESS_BOARD_KEY, ENDLESS_BOARD_SPEC],
+  ...ALL_DEBATE_TOPICS.map((t): [string, LeaderboardBoardSpec] => [
+    `topic:${t.id}`,
+    topicToBoardSpec(t),
+  ]),
+]);
+
+const EN_LEADERBOARD_BOARDS: readonly LeaderboardBoardSpec[] = [
+  ENDLESS_BOARD_SPEC,
+  ...getTopicsForLocale('en-US').map(topicToBoardSpec),
+];
+
+const ZH_LEADERBOARD_BOARDS: readonly LeaderboardBoardSpec[] = [
+  ENDLESS_BOARD_SPEC,
+  ...getTopicsForLocale('zh-CN').map(topicToBoardSpec),
+];
+
+export function getLeaderboardBoardsForLocale(
+  locale: LocaleId
+): readonly LeaderboardBoardSpec[] {
+  return locale === 'zh-CN' ? ZH_LEADERBOARD_BOARDS : EN_LEADERBOARD_BOARDS;
+}
+
+const KNOWN_TOPIC_IDS = new Set<string>(ALL_DEBATE_TOPICS.map((t) => t.id));
 const BOARD_KEY_PATTERN = /^(endless|topic:[a-z0-9_-]{1,48})$/;
 
 export function isValidBoardKey(boardKey: string): boolean {
@@ -102,7 +150,7 @@ export function getBoardKeyForRun(
 }
 
 export function getBoardSpec(boardKey: string): LeaderboardBoardSpec {
-  const found = LEADERBOARD_BOARDS.find((b) => b.key === boardKey);
+  const found = ALL_BOARD_SPECS_BY_KEY.get(boardKey);
   if (found) return found;
   return {
     key: boardKey,
@@ -149,13 +197,14 @@ export function truncateByCharsAndBytes(
   return out.trim();
 }
 
-export function sanitizePlayerName(raw: unknown): string {
-  if (typeof raw !== 'string') return DEFAULT_PLAYER_NAME;
+export function sanitizePlayerName(raw: unknown, locale?: LocaleId): string {
+  const fallback = locale ? getDefaultPlayerName(locale) : DEFAULT_PLAYER_NAME;
+  if (typeof raw !== 'string') return fallback;
   const clean = truncateByCharsAndBytes(
     raw,
     LEADERBOARD_LIMITS.MAX_PLAYER_NAME_CHARS
   );
-  return clean || DEFAULT_PLAYER_NAME;
+  return clean || fallback;
 }
 
 export function sanitizeTopQuote(raw: unknown): string {
@@ -301,8 +350,14 @@ export function sanitizeLeaderboardDetail(
   if (!fitsBudget(detail) && detail.highlights && detail.highlights.length > 2) {
     detail.highlights = detail.highlights.slice(0, 2);
   }
+  if (!fitsBudget(detail) && detail.highlights) {
+    detail.highlights = detail.highlights.map((h) => ({
+      ...h,
+      text: truncateByCharsAndBytes(h.text, 48, 96),
+    }));
+  }
   if (!fitsBudget(detail) && detail.aiComment) {
-    detail.aiComment = truncateByCharsAndBytes(detail.aiComment, 32);
+    detail.aiComment = truncateByCharsAndBytes(detail.aiComment, 48, 96);
   }
   if (!fitsBudget(detail) && detail.adhdRoute && detail.adhdRoute.length > 6) {
     detail.adhdRoute = [
@@ -313,6 +368,20 @@ export function sanitizeLeaderboardDetail(
   }
   if (!fitsBudget(detail) && detail.highlights && detail.highlights.length > 1) {
     detail.highlights = detail.highlights.slice(0, 1);
+  }
+  if (!fitsBudget(detail) && detail.aiComment) {
+    detail.aiComment = truncateByCharsAndBytes(detail.aiComment, 28, 60);
+  }
+  if (!fitsBudget(detail) && detail.adhdRoute) {
+    detail.adhdRoute = detail.adhdRoute.map((node) =>
+      truncateByCharsAndBytes(node, 14, 21)
+    );
+  }
+  if (!fitsBudget(detail) && detail.topicTitle) {
+    detail.topicTitle = truncateByCharsAndBytes(detail.topicTitle, 28, 64);
+  }
+  if (!fitsBudget(detail) && detail.highlights) {
+    delete detail.highlights;
   }
 
   return detail;
@@ -364,7 +433,8 @@ export function resolveAdhdSeedEmoji(seedWord?: string | null): string {
 
 export function buildChallengeTargetFromEntry(
   entry: LeaderboardEntry,
-  fallbackBoardKey?: string
+  fallbackBoardKey?: string,
+  locale?: LocaleId
 ): LeaderboardChallengeTarget {
   const boardKey = entry.boardKey || fallbackBoardKey || ENDLESS_BOARD_KEY;
   if (boardKey === ENDLESS_BOARD_KEY) {
@@ -387,11 +457,18 @@ export function buildChallengeTargetFromEntry(
     ? boardKey.slice('topic:'.length)
     : undefined;
   const official = rawTopicId ? getTopicById(rawTopicId) : undefined;
+  const isEn = locale === 'en-US';
+  const fallbackTopic = locale
+    ? getTopicsForLocale(locale)[0]
+    : DEBATE_TOPICS[0];
   return {
     mode: 'topic',
     boardKey,
-    topicId: official?.id ?? DEBATE_TOPICS[0].id,
-    topicTitle: official?.titleZh ?? entry.topicTitle ?? DEBATE_TOPICS[0].titleZh,
+    topicId: official?.id ?? fallbackTopic.id,
+    topicTitle:
+      (isEn ? official?.titleEn : official?.titleZh) ??
+      entry.topicTitle ??
+      (isEn ? fallbackTopic.titleEn : fallbackTopic.titleZh),
     targetScore: entry.finalScore,
     targetPlayerName: entry.playerName,
     sourceEntryId: entry.id,

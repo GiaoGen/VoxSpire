@@ -63,10 +63,9 @@ function matchIndexWord(normalizedText: string, locale: LocaleCode): number | nu
     );
     if (!compact) return null;
 
-    const has1 = compact.includes('一') || compact === '1';
-    const has2 =
-      compact.includes('二') || compact.includes('两') || compact === '2';
-    const has3 = compact.includes('三') || compact === '3';
+    const has1 = /[一]/.test(compact) || compact === '1';
+    const has2 = /[二两]/.test(compact) || compact === '2';
+    const has3 = /[三]/.test(compact) || compact === '3';
     const count = Number(has1) + Number(has2) + Number(has3);
     if (count === 1) {
       if (has1) return 0;

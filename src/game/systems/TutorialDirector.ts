@@ -7,12 +7,25 @@ export const TUTORIAL_STEP2_BULLET_TARGET = 5;
 export const TUTORIAL_STEP3_SCORE_TARGET = 150;
 export const TUTORIAL_FOCUS_HOLD_TARGET_SEC = 1.0;
 
-export const TUTORIAL_REBUTTAL_COUNTER_KEYWORDS: readonly string[] = [
-  '证据',
-  '事实',
-  '证明',
+export const TUTORIAL_REBUTTAL_COUNTER_KEYWORDS_EN: readonly string[] = [
   'evidence',
   'proof',
+  'fact',
+  'facts',
+];
+
+const TUTORIAL_REBUTTAL_COUNTER_KEYWORDS_ZH: readonly string[] = [
+  // i18n-ignore: intentional bilingual counter-keyword matching for zh-CN tutorial step 5
+  '证据',
+  // i18n-ignore
+  '事实',
+  // i18n-ignore
+  '证明',
+];
+
+export const TUTORIAL_REBUTTAL_COUNTER_KEYWORDS: readonly string[] = [
+  ...TUTORIAL_REBUTTAL_COUNTER_KEYWORDS_EN,
+  ...TUTORIAL_REBUTTAL_COUNTER_KEYWORDS_ZH,
 ];
 
 export type TutorialSpawnRequest =
@@ -55,39 +68,39 @@ interface StepCopy {
 const STEP_COPY: Readonly<Record<number, StepCopy>> = {
   1: {
     titleZh: '开口即攻击',
-    titleEn: 'Speak to Attack',
+    titleEn: 'Speak to Strike',
     promptZh: '随便说点什么，比如：你好！',
-    promptEn: 'Say anything to attack, e.g. "Hello there!"',
+    promptEn: 'Say anything to strike — try saying "Hello!"',
   },
   2: {
     titleZh: '长句字弹连射',
     titleEn: 'Long Sentence Volley',
     promptZh: '再说一句长一点的话，说说你今天做了什么',
-    promptEn: 'Say a longer sentence about what you did today',
+    promptEn: 'Say a longer sentence about your day to fire a word volley!',
   },
   3: {
     titleZh: '语言价值得分',
     titleEn: 'Score With Content',
     promptZh: '你的话越有内容，实时分数飙升越快！累计达到 150 分',
-    promptEn: 'Richer words boost your score faster! Reach 150 points',
+    promptEn: 'Richer words rack up points faster! Reach 150 points.',
   },
   4: {
     titleZh: '按住空格蓄力思考',
     titleEn: 'Space Focus Charge',
     promptZh: '按住 Space 蓄力时缓满 1 秒，松开倾泻金色字弹爆发！',
-    promptEn: 'Hold Space for 1s to charge slow-mo, then release to burst!',
+    promptEn: 'Hold Space for 1s to slow time & charge, then release to burst!',
   },
   5: {
     titleZh: '关键词破防反驳',
-    titleEn: 'Counter-Keyword Break',
+    titleEn: 'Guard Break Rebuttal',
     promptZh: '这只松鼠在抬杠！反驳它，试试提到『证据』',
-    promptEn: 'This squirrel is arguing! Rebut it by mentioning "evidence"',
+    promptEn: 'This squirrel is heckling you! Rebut it by saying "evidence".',
   },
   6: {
     titleZh: '妙语大招与启程',
     titleEn: 'Ultimate Card & Launch',
     promptZh: '妙语获得大招卡！按 1 释放陨石大招，完成试炼进入营地',
-    promptEn: 'Ultimate card earned! Press 1 to unleash Meteor and begin!',
+    promptEn: 'Ultimate card earned! Press 1 to unleash Logic Meteor and begin!',
   },
 };
 

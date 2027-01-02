@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import {
-  DEFAULT_PLAYER_NAME,
+  DEFAULT_PLAYER_NAME_EN,
+  DEFAULT_PLAYER_NAME_ZH,
   MAX_LEADERBOARD_ENTRIES,
   computeRankInEntries,
+  getDefaultPlayerName,
   mergeLeaderboardEntries,
   sanitizeLeaderboardDetail,
   sanitizePlayerName,
@@ -145,9 +147,11 @@ export function generateGuestId(): string {
   return `guest-${Date.now().toString(36)}-${randA}${randB}`;
 }
 
-export function createDefaultMetaSettings(): MetaSettings {
+export function createDefaultMetaSettings(
+  localeOverride: LocaleCode = 'en-US'
+): MetaSettings {
   return {
-    locale: 'zh-CN',
+    locale: localeOverride,
     bgmVolume: 0.7,
     sfxVolume: 0.8,
     autoCastCards: true,
@@ -162,9 +166,10 @@ export function createDefaultMetaSettings(): MetaSettings {
 export function createDefaultPersistedMeta(
   guestId?: string
 ): PersistedMetaState {
+  const settings = createDefaultMetaSettings();
   return {
     guestId: guestId || generateGuestId(),
-    playerName: DEFAULT_PLAYER_NAME,
+    playerName: getDefaultPlayerName(settings.locale),
     coins: 0,
     weaponLevels: {
       acorn_knight: 1,
@@ -180,7 +185,7 @@ export function createDefaultPersistedMeta(
     selectedHeroId: 'acorn_knight',
     selectedMapId: DEFAULT_MAP_ID,
     selectedDifficulty: 'standard',
-    settings: createDefaultMetaSettings(),
+    settings,
   };
 }
 
@@ -237,8 +242,10 @@ function sanitizeHeroId(value: unknown): HeroId {
   return 'acorn_knight';
 }
 
-function sanitizeLocale(value: unknown): LocaleCode {
-  return value === 'en-US' ? 'en-US' : 'zh-CN';
+function sanitizeLocale(value: unknown, fallback?: LocaleCode): LocaleCode {
+  if (value === 'zh-CN') return 'zh-CN';
+  if (value === 'en-US') return 'en-US';
+  return fallback ?? 'en-US';
 }
 
 function sanitizeCameraMotion(value: unknown): CameraMotionMode {
@@ -388,7 +395,7 @@ function persistMeta(state: PersistedMetaState): void {
   try {
     const payload: PersistedMetaState = {
       guestId: state.guestId,
-      playerName: sanitizePlayerName(state.playerName),
+      playerName: sanitizePlayerName(state.playerName, state.settings.locale),
       coins: state.coins,
       weaponLevels: { ...state.weaponLevels },
       bestAltitudeMeters: state.bestAltitudeMeters,
@@ -486,7 +493,11 @@ function loadPersistedMeta(): PersistedMetaState {
         ? parsed.guestId.trim()
         : defaults.guestId;
 
-    const playerName = sanitizePlayerName(parsed.playerName);
+    const loadedLocale = sanitizeLocale(
+      rawSettings.locale,
+      defaults.settings.locale
+    );
+    const playerName = sanitizePlayerName(parsed.playerName, loadedLocale);
     const leaderboards = sanitizeLeaderboards(parsed.leaderboards, guestId);
 
     const maxLbScore = Object.values(leaderboards).reduce((best, bucket) => {
@@ -532,7 +543,7 @@ function loadPersistedMeta(): PersistedMetaState {
       selectedMapId: sanitizeMapId(parsed.selectedMapId),
       selectedDifficulty: sanitizeDifficulty(parsed.selectedDifficulty),
       settings: {
-        locale: sanitizeLocale(rawSettings.locale),
+        locale: loadedLocale,
         bgmVolume: clampVolume(rawSettings.bgmVolume, defaults.settings.bgmVolume),
         sfxVolume: clampVolume(rawSettings.sfxVolume, defaults.settings.sfxVolume),
         autoCastCards:
@@ -639,7 +650,7 @@ export const useMetaStore = create<MetaStoreState>((set, get) => ({
   },
 
   setPlayerName: (name) => {
-    const clean = sanitizePlayerName(name);
+    const clean = sanitizePlayerName(name, get().settings.locale);
     set((state) => {
       const nextLeaderboards: Record<string, LeaderboardEntry[]> = {};
       for (const [key, entries] of Object.entries(state.leaderboards)) {
@@ -841,8 +852,18 @@ export const useMetaStore = create<MetaStoreState>((set, get) => ({
         byok: nextByok,
       };
 
+      const isDefaultCallsign =
+        !state.playerName.trim() ||
+        state.playerName === DEFAULT_PLAYER_NAME_EN ||
+        state.playerName === DEFAULT_PLAYER_NAME_ZH;
+      const nextPlayerName =
+        partial.locale !== undefined && isDefaultCallsign
+          ? getDefaultPlayerName(nextSettings.locale)
+          : state.playerName;
+
       const next: PersistedMetaState = {
         ...extractPersisted(state),
+        playerName: nextPlayerName,
         settings: nextSettings,
       };
       persistMeta(next);

@@ -1,34 +1,93 @@
 @import "tailwindcss";
 
+/*
+ * Fusion Pixel 12px — Unicode-range split (OFL-1.1, TakWolf / Fontsource)
+ * English first-screen downloads only the ~4.2KB Latin subset; the 936KB CJK
+ * zh_hans font is fetched on demand only when CJK glyphs are rendered.
+ * Disjoint ranges guarantee zero CJK fetch for English punctuation (—, …, “”).
+ */
 @font-face {
   font-family: "FusionPixel12";
   src: url("/fonts/fusion-pixel-12px-proportional-zh_hans.ttf.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
+@font-face {
+  font-family: "FusionPixel12";
+  src: url("/fonts/fusion-pixel-12px-proportional-latin.ttf.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+/*
+ * Fusion Pixel 8px — Unicode-range split (~3.0KB Latin vs 458KB CJK)
+ */
 @font-face {
   font-family: "FusionPixel8";
   src: url("/fonts/fusion-pixel-8px-proportional-zh_hans.ttf.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "FusionPixel8";
+  src: url("/fonts/fusion-pixel-8px-proportional-latin.ttf.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+/*
+ * Fusion Pixel 12px Monospaced Latin (~3.6KB) — zero horizontal jitter for
+ * live scores, countdowns, and HUD telemetry via .font-pixel-tabular.
+ */
+@font-face {
+  font-family: "FusionPixel12Mono";
+  src: url("/fonts/fusion-pixel-12px-monospaced-latin.ttf.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
 }
 
 :root {
   --px: 2px;
+  --ink-deepest: #151d17;
+  --bg-forest-shade: #141a16;
 }
 
 html,
 body {
   margin: 0;
   padding: 0;
-  background-color: #141a16;
+  background-color: var(--bg-forest-shade);
   color: #f4e6cc;
-  font-family: "FusionPixel12", monospace;
+  font-family: "FusionPixel12", ui-monospace, monospace;
   -webkit-font-smoothing: none;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeSpeed;
+}
+
+html[lang="en"],
+html[lang="en-US"],
+html[lang^="en"] body {
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  word-spacing: 0.04em;
 }
 
 canvas,
@@ -39,11 +98,21 @@ img.pixel-art {
 }
 
 .font-pixel-12 {
-  font-family: "FusionPixel12", monospace;
+  font-family: "FusionPixel12", ui-monospace, monospace;
 }
 
 .font-pixel-8 {
-  font-family: "FusionPixel8", monospace;
+  font-family: "FusionPixel8", ui-monospace, monospace;
+}
+
+.font-pixel-mono {
+  font-family: "FusionPixel12Mono", "FusionPixel12", ui-monospace, monospace;
+}
+
+.font-pixel-tabular {
+  font-family: "FusionPixel12Mono", "FusionPixel12", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 .grayscale-check {

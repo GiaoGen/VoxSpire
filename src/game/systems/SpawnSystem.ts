@@ -393,6 +393,7 @@ export class SpawnSystem {
       isGuardian: opts.isGuardian,
       hpMult: diff.hpMult,
       questions: opts.questions,
+      locale: opts.locale,
       onBossShieldDeployed: opts.onBossShieldDeployed,
       onBossShieldBroken: opts.onBossShieldBroken,
       onBossDiveWarning: opts.onBossDiveWarning,

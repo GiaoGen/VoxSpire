@@ -29,6 +29,7 @@ const CARD_SPECS: readonly {
   nameZh: string;
   nameEn: string;
   descZh: string;
+  descEn: string;
   iconPath: string;
   accentHex: string;
 }[] = [
@@ -37,6 +38,8 @@ const CARD_SPECS: readonly {
     nameZh: '逻辑陨石卡',
     nameEn: 'Logic Meteor',
     descZh: '按 1-3 释放全屏巨型橡果陨石，瞬间清场并造成巨额爆发',
+    descEn:
+      'Press 1–3 to drop a colossal Logic Meteor for massive screen-wide AoE burst',
     iconPath: '/assets/ui/card_meteor.png',
     accentHex: '#FFD166',
   },
@@ -45,6 +48,8 @@ const CARD_SPECS: readonly {
     nameZh: '言灵风暴卡',
     nameEn: 'Word Storm',
     descZh: '召唤 3 道落叶旋风绕身 6 秒，绞杀近身怪并自动吸金',
+    descEn:
+      'Summons 3 orbiting Word Cyclones for 6s, shredding foes & pulling gold',
     iconPath: '/assets/ui/card_storm.png',
     accentHex: '#B5CF6A',
   },
@@ -53,6 +58,8 @@ const CARD_SPECS: readonly {
     nameZh: '霜露冻结卡',
     nameEn: 'Frost Dew',
     descZh: '冻结全场敌人 4 秒并立刻回满灵感蓄力槽',
+    descEn:
+      'Freezes all enemies for 4s and instantly refills your Inspiration gauge',
     iconPath: '/assets/ui/card_frost.png',
     accentHex: '#A9D8EC',
   },
@@ -140,7 +147,9 @@ export function rollChestLoot(params: RollChestLootParams): ChestLootItem[] {
           nameZh: picked.nameZh,
           nameEn: picked.nameEn,
           tagZh: `新武器 · ${picked.vfxTagZh}`,
+          tagEn: `New Weapon · ${picked.vfxTagEn}`,
           descZh: picked.descriptionZh,
+          descEn: picked.descriptionEn,
           iconPath: picked.iconPath,
           accentHex: rm.borderHex,
           weaponId: picked.id,
@@ -156,7 +165,9 @@ export function rollChestLoot(params: RollChestLootParams): ChestLootItem[] {
       nameZh: `${curDef.nameZh} +${params.weaponRefine + 1}`,
       nameEn: `${curDef.nameEn} +${params.weaponRefine + 1}`,
       tagZh: '武器精炼 +18% 伤害',
+      tagEn: 'Weapon Refine +18% DMG',
       descZh: `强化当前武器倍率与特效规模至 +${params.weaponRefine + 1}`,
+      descEn: `Boosts current weapon damage & VFX scale to +${params.weaponRefine + 1}`,
       iconPath: curDef.iconPath,
       accentHex: rm.borderHex,
       weaponId: curDef.id,
@@ -181,7 +192,9 @@ export function rollChestLoot(params: RollChestLootParams): ChestLootItem[] {
       nameZh: picked.nameZh,
       nameEn: picked.nameEn,
       tagZh: `强化 Buff (${nextStacks}/${picked.maxStacks})`,
+      tagEn: `Combat Buff (${nextStacks}/${picked.maxStacks})`,
       descZh: picked.descZh,
+      descEn: picked.descEn,
       iconPath: picked.iconPath,
       accentHex: picked.accentHex,
       upgradeId: picked.id,
@@ -198,7 +211,9 @@ export function rollChestLoot(params: RollChestLootParams): ChestLootItem[] {
       nameZh: picked.nameZh,
       nameEn: picked.nameEn,
       tagZh: '主动大招卡',
+      tagEn: 'Ultimate Card',
       descZh: picked.descZh,
+      descEn: picked.descEn,
       iconPath: picked.iconPath,
       accentHex: picked.accentHex,
       cardKind: picked.kind,

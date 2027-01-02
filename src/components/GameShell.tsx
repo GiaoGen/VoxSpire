@@ -7,7 +7,7 @@ import LobbyView from '@/components/LobbyView';
 import SettingsModal from '@/components/SettingsModal';
 import SummaryView from '@/components/SummaryView';
 import { ADHD_SEED_WORDS, pickRandomAdhdSeed } from '@/config/adhdSeeds';
-import { DEBATE_TOPICS, getTopicById } from '@/config/topics';
+import { getTopicById, getTopicsForLocale } from '@/config/topics';
 import type {
   AppViewStage,
   HeroId,
@@ -15,6 +15,8 @@ import type {
   RunResultPayload,
   RunStartOptions,
 } from '@/game/core/types';
+import { t as translateForLocale } from '@/locales/i18n';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 import { getWeaponTierForLevel, useMetaStore } from '@/store/useMetaStore';
 
@@ -41,6 +43,7 @@ export default function GameShell() {
   const selectedMapId = useMetaStore((s) => s.selectedMapId);
   const selectedDifficulty = useMetaStore((s) => s.selectedDifficulty);
   const settings = useMetaStore((s) => s.settings);
+  const { locale, t } = useT();
 
   const [stage, setStage] = useState<AppViewStage | null>(null);
   const [activeRunOpts, setActiveRunOpts] = useState<RunStartOptions | null>(
@@ -59,6 +62,13 @@ export default function GameShell() {
   useEffect(() => {
     useMetaStore.getState().hydrate();
   }, []);
+
+  // Keep <html lang> synchronized with active locale for font & typography rules
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
 
   // Once hydrated, route first-time players to mandatory L0 tutorial, returning players to Lobby
   useEffect(() => {
@@ -86,11 +96,12 @@ export default function GameShell() {
   const handleTutorialComplete = useCallback(() => {
     const meta = useMetaStore.getState();
     const firstCompletion = !meta.tutorialCompleted;
+    const activeLocale = meta.settings.locale;
     meta.completeTutorial(20);
     if (firstCompletion) {
-      setLobbyToast('🎉 新手教学完成！营地赠礼 +20 金币已存入金库');
+      setLobbyToast(translateForLocale(activeLocale, 'lobby.toastTutorialDone'));
     } else {
-      setLobbyToast('🌿 已返回树下营地，随时开启新一轮攀登！');
+      setLobbyToast(translateForLocale(activeLocale, 'lobby.toastReturnedCamp'));
     }
     setStage('lobby');
   }, []);
@@ -129,7 +140,8 @@ export default function GameShell() {
   const handleChallengeFromLeaderboard = useCallback(
     (target: LeaderboardChallengeTarget) => {
       const meta = useMetaStore.getState();
-      const isEn = meta.settings.locale === 'en-US';
+      const activeLocale = meta.settings.locale;
+      const isEn = activeLocale !== 'zh-CN';
 
       if (target.mode === 'topic') {
         const candidateId =
@@ -137,19 +149,20 @@ export default function GameShell() {
           (target.boardKey.startsWith('topic:')
             ? target.boardKey.slice('topic:'.length)
             : undefined);
+        const localeTopics = getTopicsForLocale(activeLocale);
         const resolvedTopic =
           (candidateId ? getTopicById(candidateId) : undefined) ??
-          DEBATE_TOPICS[0];
+          localeTopics[0];
 
         handleStartRun({
           mode: 'topic',
-          topicId: resolvedTopic?.id ?? DEBATE_TOPICS[0].id,
+          topicId: resolvedTopic?.id ?? localeTopics[0].id,
           heroId: meta.selectedHeroId,
           difficulty: meta.selectedDifficulty,
           mapId: meta.selectedMapId,
           weaponLevel: 1,
           weaponTier: 1,
-          locale: meta.settings.locale,
+          locale: activeLocale,
         });
         return;
       }
@@ -169,12 +182,12 @@ export default function GameShell() {
           mapId: meta.selectedMapId,
           weaponLevel: 1,
           weaponTier: 1,
-          locale: meta.settings.locale,
+          locale: activeLocale,
         });
         return;
       }
 
-      const fallbackSeed = pickRandomAdhdSeed();
+      const fallbackSeed = pickRandomAdhdSeed(undefined, activeLocale);
       handleStartRun({
         mode: 'free',
         freeDurationSec: 0,
@@ -185,7 +198,7 @@ export default function GameShell() {
         mapId: meta.selectedMapId,
         weaponLevel: 1,
         weaponTier: 1,
-        locale: meta.settings.locale,
+        locale: activeLocale,
       });
     },
     [handleStartRun]
@@ -249,10 +262,10 @@ export default function GameShell() {
         >
           <div className="border border-[#3B2621] bg-[#1F2A22] px-6 py-5">
             <div className="font-pixel-8 text-[10px] tracking-widest text-[#B5CF6A]">
-              VOXSPIRE · 言灵之树
+              {t('lobby.loadingTitle')}
             </div>
-            <div className="mt-2 text-base text-[#FFD166]">
-              正在点亮树下营地篝火...
+            <div className="mt-2 font-pixel-12 text-sm text-[#FFD166]">
+              {t('lobby.loadingCamp')}
             </div>
             <div className="mt-1.5 font-pixel-8 text-[10px] text-[#DFC9A4]">
               RESTORING CAMPFIRE ARCHIVE
@@ -288,7 +301,7 @@ export default function GameShell() {
               type="button"
               onClick={() => setLobbyToast(null)}
               className="ml-1 cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-1.5 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4] hover:text-[#FFF8E7]"
-              aria-label="关闭提示"
+              aria-label={t('lobby.closeToastAria')}
             >
               ×
             </button>

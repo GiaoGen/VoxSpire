@@ -3,6 +3,8 @@
 
 import React, { useEffect, useState } from 'react';
 import type { GameEngineHandle } from '@/game/core/types';
+import { t as translateForLocale, type LocaleId } from '@/locales/i18n';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 
 interface MicPermissionGuideProps {
@@ -16,53 +18,49 @@ interface ErrorGuideCopy {
   accentHex: string;
 }
 
-function getErrorCopy(code: string | null): ErrorGuideCopy {
+function getErrorCopy(code: string | null, locale: LocaleId): ErrorGuideCopy {
   switch (code) {
     case 'MIC_PERMISSION_DENIED':
       return {
-        title: '麦克风权限被拒绝（MIC_PERMISSION_DENIED）',
-        detail:
-          '浏览器当前阻止了本页面访问麦克风，因此无法采集真实语音。你可以授权后重试，或直接使用文本模拟模式体验全部战斗与蓄力机制。',
+        title: translateForLocale(locale, 'micGuide.deniedTitle'),
+        detail: translateForLocale(locale, 'micGuide.deniedSummary'),
         steps: [
-          'Safari：打开顶部菜单「Safari 浏览器 → 此网站的设置」，将「麦克风」设为「允许」；',
-          'Chrome / Edge：点击地址栏左侧「锁形 / 站点设置」图标，将「麦克风」设为「允许」；',
-          '若 macOS 仍拦截，请检查「系统设置 → 隐私与安全性 → 麦克风」并点击下方「重试开启麦克风」。',
+          translateForLocale(locale, 'micGuide.deniedStep1'),
+          translateForLocale(locale, 'micGuide.deniedStep2'),
+          translateForLocale(locale, 'micGuide.deniedStep3'),
         ],
         accentHex: '#F08A6E',
       };
     case 'MIC_NOT_FOUND':
       return {
-        title: '未检测到麦克风设备（MIC_NOT_FOUND）',
-        detail:
-          '系统未找到可用的音频输入设备。请检查麦克风或耳机连接，或者先使用文本模拟模式游玩。',
+        title: translateForLocale(locale, 'micGuide.notFoundTitle'),
+        detail: translateForLocale(locale, 'micGuide.notFoundSummary'),
         steps: [
-          '确认耳机/外接麦克风已正确插入并在系统声音设置中启用；',
-          '若使用蓝牙耳机，确认输入设备已切换至免提/麦克风通道；',
-          '连接完成后点击「重试开启麦克风」。',
+          translateForLocale(locale, 'micGuide.notFoundStep1'),
+          translateForLocale(locale, 'micGuide.notFoundStep2'),
+          translateForLocale(locale, 'micGuide.notFoundStep3'),
         ],
         accentHex: '#FFD166',
       };
     case 'MIC_UNSUPPORTED':
       return {
-        title: '当前环境不支持麦克风采集（MIC_UNSUPPORTED）',
-        detail:
-          '浏览器需要安全上下文（localhost 或 HTTPS）及 Web Audio / MediaDevices 支持才能开启实时语音识别。',
+        title: translateForLocale(locale, 'micGuide.unsupportedTitle'),
+        detail: translateForLocale(locale, 'micGuide.unsupportedSummary'),
         steps: [
-          '请使用最新桌面版 Chrome / Edge / Safari；',
-          '确认通过 localhost 或 HTTPS 打开页面；',
-          '若处于受限预览环境，请直接继续使用文本模拟模式。',
+          translateForLocale(locale, 'micGuide.unsupportedStep1'),
+          translateForLocale(locale, 'micGuide.unsupportedStep2'),
+          translateForLocale(locale, 'micGuide.unsupportedStep3'),
         ],
         accentHex: '#F5A84A',
       };
     default:
       return {
-        title: '真实麦克风语音接入指引',
-        detail:
-          '开启真实麦克风即可「开口 ≤50ms 发声波弹 + 实时转字弹」，畅享原声言灵战斗体验。',
+        title: translateForLocale(locale, 'micGuide.defaultTitle'),
+        detail: translateForLocale(locale, 'micGuide.defaultSummary'),
         steps: [
-          '支持 16kHz 本地 VAD 切段、200ms 前置缓冲与 150ms 回声防护；',
-          '按住 Space 时缓思考，解锁「屏息咏唱」后按住 Space 可蓄力最长 12s；',
-          '若当前不便开麦，亦可随时切换至文本模拟模式完整体验。',
+          translateForLocale(locale, 'micGuide.defaultStep1'),
+          translateForLocale(locale, 'micGuide.defaultStep2'),
+          translateForLocale(locale, 'micGuide.defaultStep3'),
         ],
         accentHex: '#B5CF6A',
       };
@@ -89,6 +87,7 @@ function MicPermissionGuideDialog({
   const setMicGuideOpen = useGameStore((s) => s.setMicGuideOpen);
   const setDebugBarOpen = useGameStore((s) => s.setDebugBarOpen);
   const snapshot = useGameStore((s) => s.snapshot);
+  const { locale, t } = useT();
 
   const [retrying, setRetrying] = useState(false);
 
@@ -104,7 +103,7 @@ function MicPermissionGuideDialog({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [setMicGuideOpen]);
 
-  const copy = getErrorCopy(snapshot.micErrorCode);
+  const copy = getErrorCopy(snapshot.micErrorCode, locale);
 
   const handleRetryMic = async () => {
     if (retrying) return;
@@ -129,7 +128,7 @@ function MicPermissionGuideDialog({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="麦克风权限与语音接入指引"
+      aria-label={t('micGuide.aria')}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#141A16]/85 p-4 text-[#F4E6CC]"
       onClick={(e) => {
         if (e.target === e.currentTarget) setMicGuideOpen(false);
@@ -149,13 +148,13 @@ function MicPermissionGuideDialog({
               height={16}
               className="pixel-art shrink-0"
             />
-            <h2 className="text-sm text-[#FFD166]">麦克风权限与语音接入指引</h2>
+            <h2 className="text-sm text-[#FFD166]">{t('micGuide.header')}</h2>
           </div>
           <button
             type="button"
             onClick={() => setMicGuideOpen(false)}
             className="cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-2 py-0.5 font-pixel-8 text-[10px] text-[#DFC9A4] hover:border-[#FFD166] hover:text-[#FFF1B8]"
-            title="关闭窗口 (Esc)"
+            title={t('runSetup.closeEscTitle')}
           >
             ×
           </button>
@@ -174,10 +173,10 @@ function MicPermissionGuideDialog({
             >
               {copy.title}
             </div>
-            <p className="mt-1.5 leading-relaxed text-[#DFC9A4]">
+            <p className="mt-1.5 font-pixel-12 text-xs leading-relaxed text-[#DFC9A4]">
               {copy.detail}
             </p>
-            <ul className="mt-2 space-y-1 text-[#F4E6CC]">
+            <ul className="mt-2 space-y-1 font-pixel-12 text-xs leading-snug text-[#F4E6CC]">
               {copy.steps.map((step, i) => (
                 <li key={i} className="flex items-start gap-1.5">
                   <span className="font-pixel-8 text-[10px] text-[#FFD166]">
@@ -190,10 +189,10 @@ function MicPermissionGuideDialog({
           </div>
 
           {/* Headphone Recommendation Tip */}
-          <div className="flex items-center gap-2 border-2 border-[#5F94B8] bg-[#34506A]/65 px-3 py-2 text-[#E4F6FA]">
+          <div className="flex items-center gap-2 border-2 border-[#5F94B8] bg-[#34506A]/65 px-3 py-2 font-pixel-12 text-xs text-[#E4F6FA]">
             <span className="inline-block h-2.5 w-2.5 shrink-0 bg-[#FFD166]" />
             <span>
-              <strong>推荐佩戴耳机，避免扬声器外放 BGM 触发回声</strong>
+              <strong>{t('micGuide.headphoneTip')}</strong>
             </span>
           </div>
 
@@ -204,7 +203,7 @@ function MicPermissionGuideDialog({
               onClick={handleUseMock}
               className="cursor-pointer border-2 border-[#5A3D30] bg-[#2A1A14] px-3 py-1.5 text-xs text-[#DFC9A4] hover:border-[#DFC9A4] hover:text-[#FFF8E7]"
             >
-              继续使用文本模拟模式
+              {t('micGuide.useMock')}
             </button>
 
             <button
@@ -213,7 +212,7 @@ function MicPermissionGuideDialog({
               disabled={retrying}
               className="cursor-pointer border-2 border-[#B5CF6A] bg-[#2C5234] px-3 py-1.5 text-xs text-[#FFF8E7] hover:bg-[#3F6E3A] active:translate-y-px disabled:opacity-60"
             >
-              {retrying ? '正在请求麦克风...' : '重试开启麦克风'}
+              {retrying ? t('micGuide.retrying') : t('micGuide.retryMic')}
             </button>
           </div>
         </div>

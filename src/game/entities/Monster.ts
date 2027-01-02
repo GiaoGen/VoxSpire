@@ -11,6 +11,8 @@ import type {
   MonsterSpawnStyle,
   Vec2,
 } from '@/game/core/types';
+import { pickL, t } from '@/locales/i18n';
+import type { LocaleCode } from '@/locales/types';
 
 export type MonsterState =
   | 'emerging'
@@ -37,6 +39,7 @@ export interface ConfigureBossOptions {
   isGuardian: boolean;
   hpMult: number;
   questions: BossQuestionItem[];
+  locale?: LocaleCode;
   onBossShieldDeployed?: (
     boss: Monster,
     phase: number,
@@ -155,6 +158,7 @@ export class Monster {
   bossPhase = 1;
   totalPhases = 3;
   bossQuestions: BossQuestionItem[] = [];
+  private bossLocale: LocaleCode = 'en-US';
 
   private onBossShieldDeployed?: (
     boss: Monster,
@@ -382,6 +386,7 @@ export class Monster {
 
   configureBoss(opts: ConfigureBossOptions): void {
     this.isGuardian = opts.isGuardian;
+    this.bossLocale = opts.locale ?? 'en-US';
     this.totalPhases = opts.isGuardian ? 1 : 3;
     this.bossPhase = 1;
     const baseHp = this.config.maxHp || 500;
@@ -398,8 +403,16 @@ export class Monster {
           }))
         : [
             {
-              line: '证明你的核心观点吧！',
-              counterKeywords: ['核心', '因为', '事实', '证明'],
+              line: pickL(
+                this.bossLocale,
+                'Prove your core claim with real evidence!',
+                '证明你的核心观点吧！'
+              ),
+              counterKeywords: pickL(
+                this.bossLocale,
+                ['core', 'because', 'facts', 'proof'],
+                ['核心', '因为', '事实', '证明']
+              ),
             },
           ];
 
@@ -431,8 +444,16 @@ export class Monster {
       Math.max(0, this.bossQuestions.length - 1)
     );
     const q = this.bossQuestions[qIdx] ?? {
-      line: '你能反驳本王的质问吗？',
-      counterKeywords: ['因为', '理由', '逻辑', '事实'],
+      line: pickL(
+        this.bossLocale,
+        'Can you really refute my final challenge?',
+        '你能反驳本王的质问吗？'
+      ),
+      counterKeywords: pickL(
+        this.bossLocale,
+        ['because', 'reason', 'logic', 'facts'],
+        ['因为', '理由', '逻辑', '事实']
+      ),
     };
 
     // Never attach blocking parchment bubbles over any Boss's head
@@ -475,12 +496,16 @@ export class Monster {
     return this.diveLane;
   }
 
-  getBossSnapshot(): BossSnapshot | null {
+  getBossSnapshot(locale?: LocaleCode): BossSnapshot | null {
     if (!this.config.isBoss || !this.isAlive()) {
       return null;
     }
+    const loc = locale ?? this.bossLocale;
+    const baseName = pickL(loc, this.config.nameEn, this.config.name);
     return {
-      name: this.isGuardian ? `${this.config.name}·幻影` : this.config.name,
+      name: this.isGuardian
+        ? t(loc, 'engine.bossPhantom', { name: baseName })
+        : baseName,
       isGuardian: this.isGuardian,
       hp: this.hp,
       maxHp: this.maxHp,

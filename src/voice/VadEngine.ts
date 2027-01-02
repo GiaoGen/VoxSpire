@@ -18,9 +18,11 @@ export const ECHO_GUARD_FRAMES = 15; // 150ms
 export const SPEECH_START_FRAMES = 3; // 30ms
 export const PREROLL_ACTIVE_FRAMES = 20; // 200ms
 export const PREROLL_PAUSED_FRAMES = 30; // 300ms
-export const SILENCE_CUT_FRAMES = 45; // 450ms
+export const SILENCE_CUT_FRAMES = 65; // 650ms
+export const SILENCE_CUT_MS = SILENCE_CUT_FRAMES * VAD_FRAME_MS; // 650ms
 export const MIN_SEGMENT_SAMPLES = 4800; // 300ms @ 16kHz
-export const MAX_SEGMENT_FRAMES = 500; // 5000ms
+export const MAX_SEGMENT_FRAMES = 900; // 9000ms (9.0s)
+export const MAX_SEGMENT_MS = MAX_SEGMENT_FRAMES * VAD_FRAME_MS; // 9000ms
 export const LOW_ENERGY_SEARCH_FRAMES = 30; // 300ms
 export const MAX_CHARGE_FRAMES = 1200; // 12s
 

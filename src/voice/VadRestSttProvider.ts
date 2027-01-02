@@ -1,4 +1,5 @@
 import { stripSenseVoiceTags } from '@/combat-math/fillers';
+import { pickL } from '@/locales/i18n';
 import type { LocaleCode } from '@/locales/types';
 import {
   NOISE_FLOOR_INIT,
@@ -30,9 +31,13 @@ export interface VadRestSttProviderOptions {
 interface SttApiResponse {
   ok?: boolean;
   text?: string;
+  provider?: string;
   latencyMs?: number;
+  durationSecEstimate?: number;
   error?: string;
+  code?: string;
   message?: string;
+  fallbackRecommended?: boolean;
   retryAfterSec?: number;
 }
 
@@ -85,7 +90,16 @@ const STT_TIMEOUT_MS = 5000;
 const LATENCY_RING_CAPACITY = 50;
 const REPEATED_FAILURE_THRESHOLD = 3;
 
-function mapGetUserMediaError(err: unknown): VoiceError {
+function isSafariBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /Safari/i.test(ua) &&
+    !/Chrome|Chromium|CriOS|Edg|EdgiOS|FxiOS|OPR|Android/i.test(ua)
+  );
+}
+
+function mapGetUserMediaError(err: unknown, locale: LocaleCode): VoiceError {
   const name =
     err instanceof Error
       ? err.name
@@ -100,7 +114,11 @@ function mapGetUserMediaError(err: unknown): VoiceError {
   ) {
     return {
       code: 'MIC_PERMISSION_DENIED',
-      message: '麦克风权限被拒绝，请在浏览器地址栏允许访问麦克风。',
+      message: pickL(
+        locale,
+        'Microphone permission denied. Allow mic access in your browser address bar.',
+        '麦克风权限被拒绝，请在浏览器地址栏允许访问麦克风。'
+      ),
     };
   }
 
@@ -111,14 +129,21 @@ function mapGetUserMediaError(err: unknown): VoiceError {
   ) {
     return {
       code: 'MIC_NOT_FOUND',
-      message: '未检测到可用的麦克风设备，请检查输入设备连接。',
+      message: pickL(
+        locale,
+        'No active microphone detected. Check your audio input device.',
+        '未检测到可用的麦克风设备，请检查输入设备连接。'
+      ),
     };
   }
 
   return {
     code: 'MIC_UNSUPPORTED',
-    message:
-      '当前浏览器环境不支持麦克风采集（请使用 Safari / Chrome / Edge 及 HTTPS 或 localhost）。',
+    message: pickL(
+      locale,
+      'Microphone capture is unsupported in this browser context (requires Safari / Chrome / Edge over HTTPS or localhost).',
+      '当前浏览器环境不支持麦克风采集（请使用 Safari / Chrome / Edge 及 HTTPS 或 localhost）。'
+    ),
   };
 }
 
@@ -205,13 +230,8 @@ class FallbackResampler16k {
 export class VadRestSttProvider implements VoiceProvider {
   private readonly sttUrl: string;
   private readonly vad = new VadEngine();
-  private readonly byok: ByokConfig = {
-    apiKey: '',
-    baseUrl: '',
-    sttModel: '',
-  };
 
-  private locale: LocaleCode = 'zh-CN';
+  private locale: LocaleCode = 'en-US';
   private mode: VoiceMode = 'active';
   private state: VoiceState = 'idle';
   private running = false;
@@ -242,7 +262,8 @@ export class VadRestSttProvider implements VoiceProvider {
   private lastSttLatencyMs: number | null = null;
   private readonly latencyRing: number[] = [];
 
-  // Optional Safari / Chrome SpeechRecognition fallback when /api/stt has no API Key
+  // Optional non-Safari SpeechRecognition fallback when cloud STT is unavailable
+  // (Safari safety: never open webkitSpeechRecognition in parallel with getUserMedia)
   private speechRecognition: BrowserSpeechRecognition | null = null;
   private webSpeechFallbackActive = false;
   private webSpeechRestartTimer: ReturnType<typeof setTimeout> | null = null;
@@ -259,9 +280,6 @@ export class VadRestSttProvider implements VoiceProvider {
 
   constructor(opts?: VadRestSttProviderOptions) {
     this.sttUrl = opts?.sttUrl?.trim() || '/api/stt';
-    if (opts?.byok) {
-      this.setByokConfig(opts.byok);
-    }
   }
 
   async start(locale: LocaleCode): Promise<void> {
@@ -279,8 +297,11 @@ export class VadRestSttProvider implements VoiceProvider {
     ) {
       const error: VoiceError = {
         code: 'MIC_UNSUPPORTED',
-        message:
-          '当前浏览器不支持麦克风采集（需要 HTTPS 或 localhost 环境）。',
+        message: pickL(
+          this.locale,
+          'Microphone capture is unsupported in this browser (requires HTTPS or localhost).',
+          '当前浏览器不支持麦克风采集（需要 HTTPS 或 localhost 环境）。'
+        ),
       };
       this.state = 'error';
       this.emit('error', error);
@@ -293,7 +314,11 @@ export class VadRestSttProvider implements VoiceProvider {
     if (!AudioContextCtor) {
       const error: VoiceError = {
         code: 'MIC_UNSUPPORTED',
-        message: '当前浏览器不支持 Web Audio API。',
+        message: pickL(
+          this.locale,
+          'Web Audio API is unavailable in this browser.',
+          '当前浏览器不支持 Web Audio API。'
+        ),
       };
       this.state = 'error';
       this.emit('error', error);
@@ -332,7 +357,7 @@ export class VadRestSttProvider implements VoiceProvider {
       }
     } catch (err) {
       void audioCtx.close().catch(() => {});
-      const mapped = mapGetUserMediaError(err);
+      const mapped = mapGetUserMediaError(err, this.locale);
       this.state = 'error';
       this.emit('error', mapped);
       throw err;
@@ -416,7 +441,11 @@ export class VadRestSttProvider implements VoiceProvider {
       void audioCtx.close().catch(() => {});
       const error: VoiceError = {
         code: 'MIC_UNSUPPORTED',
-        message: '初始化麦克风音频管线失败。',
+        message: pickL(
+          this.locale,
+          'Failed to initialize the microphone audio pipeline.',
+          '初始化麦克风音频管线失败。'
+        ),
       };
       this.state = 'error';
       this.emit('error', error);
@@ -541,21 +570,12 @@ export class VadRestSttProvider implements VoiceProvider {
     this.lastOpenThreshold = this.vad.getOpenThreshold();
   }
 
-  setByokConfig(cfg: Partial<ByokConfig>): void {
-    if (cfg.apiKey !== undefined) {
-      this.byok.apiKey = cfg.apiKey;
-      // Re-enable cloud /api/stt immediately once user supplies a BYOK key
-      if (cfg.apiKey.trim() && this.webSpeechFallbackActive) {
-        this.stopWebSpeechFallback();
-        this.consecutiveFailures = 0;
-      }
-    }
-    if (cfg.baseUrl !== undefined) {
-      this.byok.baseUrl = cfg.baseUrl;
-    }
-    if (cfg.sttModel !== undefined) {
-      this.byok.sttModel = cfg.sttModel;
-    }
+  /**
+   * Deprecated no-op kept for VoiceProvider interface compatibility.
+   * Client-side BYOK headers are disabled to prevent SSRF and rate-limit bypass.
+   */
+  setByokConfig(_cfg: Partial<ByokConfig>): void {
+    void _cfg;
   }
 
   getDiagnostics(): VadDiagnostics {
@@ -648,21 +668,9 @@ export class VadRestSttProvider implements VoiceProvider {
       formData.append('file', wavBlob, 'utterance.wav');
       formData.append('locale', this.locale);
 
-      const headers: Record<string, string> = {};
-      if (this.byok.apiKey.trim()) {
-        headers['x-ai-api-key'] = this.byok.apiKey.trim();
-      }
-      if (this.byok.baseUrl.trim()) {
-        headers['x-ai-base-url'] = this.byok.baseUrl.trim();
-      }
-      if (this.byok.sttModel.trim()) {
-        headers['x-stt-model'] = this.byok.sttModel.trim();
-      }
-
       const response = await fetch(this.sttUrl, {
         method: 'POST',
         body: formData,
-        headers,
         signal: controller.signal,
       });
 
@@ -680,7 +688,11 @@ export class VadRestSttProvider implements VoiceProvider {
       if (response.status === 429) {
         this.recordSttFailure(
           'STT_RATE_LIMITED',
-          '语音识别请求过于频繁，请稍后再试。'
+          pickL(
+            this.locale,
+            'Speech API rate-limited. Please retry in a moment.',
+            '语音识别请求过于频繁，请稍后再试。'
+          )
         );
         return;
       }
@@ -693,32 +705,43 @@ export class VadRestSttProvider implements VoiceProvider {
       }
 
       if (!response.ok || !data || data.ok !== true) {
+        const errorToken = data?.code || data?.error;
         const mappedCode: VoiceErrorCode =
-          data?.error === 'STT_RATE_LIMITED'
+          errorToken === 'STT_RATE_LIMITED'
             ? 'STT_RATE_LIMITED'
-            : data?.error === 'STT_TIMEOUT'
+            : errorToken === 'STT_TIMEOUT'
               ? 'STT_TIMEOUT'
               : 'STT_UNAVAILABLE';
 
-        // If /api/stt has no API key configured, seamlessly activate browser
-        // SpeechRecognition / webkitSpeechRecognition (e.g. macOS Safari) so
-        // real-mic playtesting still converts speech into word bullets.
+        // If cloud STT is unavailable (503 / fallbackRecommended), activate
+        // built-in browser SpeechRecognition on non-Safari browsers only
+        // (Safari safety: never run webkitSpeechRecognition alongside getUserMedia).
         if (
-          mappedCode === 'STT_UNAVAILABLE' &&
-          !this.byok.apiKey.trim() &&
+          (mappedCode === 'STT_UNAVAILABLE' ||
+            response.status === 503 ||
+            data?.fallbackRecommended === true) &&
           this.tryStartWebSpeechFallback()
         ) {
           this.emit('error', {
             code: 'STT_UNAVAILABLE',
-            message:
-              '未配置云端 STT Key：已自动启用 Safari/浏览器内置语音识别（填写硅基流动 BYOK 可获极速精准识别）。',
+            message: pickL(
+              this.locale,
+              'Cloud STT unavailable — switched automatically to built-in browser speech recognition.',
+              '云端语音识别暂不可用：已自动切换为浏览器内置语音识别。'
+            ),
           });
           return;
         }
 
         this.recordSttFailure(
           mappedCode,
-          data?.message || '语音识别暂不可用，可继续使用文本模拟或填写 BYOK。'
+          data?.message ||
+            data?.error ||
+            pickL(
+              this.locale,
+              'Speech recognition unavailable — continue with Mock Voice (Shift+D).',
+              '语音识别暂不可用，可继续使用文本模拟（Shift+D）。'
+            )
         );
         return;
       }
@@ -752,11 +775,22 @@ export class VadRestSttProvider implements VoiceProvider {
         err instanceof Error &&
         (err.name === 'AbortError' || err.name === 'TimeoutError');
       if (isAbort) {
-        this.recordSttFailure('STT_TIMEOUT', '语音识别请求超时（>5s）。');
+        this.recordSttFailure(
+          'STT_TIMEOUT',
+          pickL(
+            this.locale,
+            'Speech recognition request timed out (>5s).',
+            '语音识别请求超时（>5s）。'
+          )
+        );
       } else {
         this.recordSttFailure(
           'STT_NETWORK_ERROR',
-          '语音识别网络异常，请检查网络连接。'
+          pickL(
+            this.locale,
+            'Speech recognition network error — please check your connection.',
+            '语音识别网络异常，请检查网络连接。'
+          )
         );
       }
     } finally {
@@ -792,7 +826,11 @@ export class VadRestSttProvider implements VoiceProvider {
     if (this.consecutiveFailures >= REPEATED_FAILURE_THRESHOLD) {
       this.emit('error', {
         code: 'STT_REPEATED_FAILURE',
-        message: '语音识别连续失败，可展开文本模拟（Shift+D）或填写 BYOK API Key。',
+        message: pickL(
+          this.locale,
+          'Speech recognition failed repeatedly — open Mock Voice (Shift+D).',
+          '语音识别连续失败，可展开文本模拟（Shift+D）。'
+        ),
       });
     }
   }
@@ -800,6 +838,12 @@ export class VadRestSttProvider implements VoiceProvider {
   private tryStartWebSpeechFallback(): boolean {
     if (this.webSpeechFallbackActive) return true;
     if (this.webSpeechDisabledByError || !this.running) return false;
+
+    // Safari safety guard: running webkitSpeechRecognition in parallel with an
+    // active getUserMedia MediaStream corrupts/stalls Safari audio capture.
+    if (isSafariBrowser() && this.mediaStream !== null) {
+      return false;
+    }
 
     const audioGlobal = globalThis as AudioGlobal;
     const SpeechCtor =

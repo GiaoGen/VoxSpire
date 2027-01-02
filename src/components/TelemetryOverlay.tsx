@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { ENGINE_CONSTANTS } from '@/game/core/constants';
 import type { GameEngineHandle } from '@/game/core/types';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 import type { VoiceState } from '@/voice/types';
 
@@ -54,6 +55,7 @@ function formatMs(ms: number | null): string {
 export default function TelemetryOverlay({ engineRef }: TelemetryOverlayProps) {
   const snapshot = useGameStore((s) => s.snapshot);
   const toggleTelemetry = useGameStore((s) => s.toggleTelemetry);
+  const { pickL } = useT();
   const [exportStatus, setExportStatus] = useState<'idle' | 'exported'>('idle');
 
   const { telemetry } = snapshot;
@@ -102,7 +104,7 @@ export default function TelemetryOverlay({ engineRef }: TelemetryOverlayProps) {
         <div className="flex items-center gap-2">
           <span className="inline-block h-2 w-2 bg-[#FFD166]" />
           <span className="font-pixel-12 text-xs tracking-wide text-[#FFD166]">
-            F3 · 实时遥测 TELEMETRY
+            {pickL('F3 · LIVE TELEMETRY', 'F3 · 实时遥测 TELEMETRY')}
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -117,7 +119,7 @@ export default function TelemetryOverlay({ engineRef }: TelemetryOverlayProps) {
             type="button"
             onClick={toggleTelemetry}
             className="cursor-pointer border border-[#5A3D30] bg-[#3B2621] px-1.5 py-0.5 font-pixel-8 text-[10px] leading-none text-[#F4E6CC] hover:bg-[#563A2B]"
-            title="关闭 F3 遥测"
+            title={pickL('Close F3 Telemetry', '关闭 F3 遥测')}
           >
             ×
           </button>
@@ -384,7 +386,7 @@ export default function TelemetryOverlay({ engineRef }: TelemetryOverlayProps) {
       <div className="border-b-2 border-[#3B2621] p-2.5 text-xs">
         <div className="mb-1.5 flex items-center justify-between gap-1">
           <span className="font-pixel-8 text-[10px] tracking-wider text-[#FFD166]">
-            LAST UTTERANCE · 语句密度解析
+            {pickL('LAST UTTERANCE', 'LAST UTTERANCE · 语句密度解析')}
           </span>
           {u && (
             <div className="flex flex-wrap items-center gap-1">
@@ -417,8 +419,11 @@ export default function TelemetryOverlay({ engineRef }: TelemetryOverlayProps) {
         </div>
 
         {!u ? (
-          <div className="border border-[#3B2621] bg-[#1F2A22] px-2 py-2 text-[11px] text-[#B8946A]">
-            尚无已结算语句 — 请开启真实麦克风说话，或通过下方 DebugVoiceBar 发送模拟文本。
+          <div className="border border-[#3B2621] bg-[#1F2A22] px-2 py-2 text-[11px] leading-snug text-[#B8946A]">
+            {pickL(
+              'No settled utterances yet — speak via Live Mic or send mock text in Debug Bar.',
+              '尚无已结算语句 — 请开启真实麦克风说话，或通过下方 DebugVoiceBar 发送模拟文本。'
+            )}
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -440,7 +445,7 @@ export default function TelemetryOverlay({ engineRef }: TelemetryOverlayProps) {
                 CLEAN
               </div>
               <div className="mt-0.5 break-words text-[#DFC9A4]">
-                {u.cleanText || '(空)'}
+                {u.cleanText || pickL('(empty)', '(空)')}
               </div>
             </div>
 
@@ -478,7 +483,9 @@ export default function TelemetryOverlay({ engineRef }: TelemetryOverlayProps) {
                 </span>
               </div>
               {u.convertedWords.length === 0 ? (
-                <div className="text-[11px] text-[#B8946A]">(无转化词条)</div>
+                <div className="text-[11px] text-[#B8946A]">
+                  {pickL('(no converted tokens)', '(无转化词条)')}
+                </div>
               ) : (
                 <div className="flex flex-wrap gap-1">
                   {u.convertedWords.map((word, idx) => (
@@ -508,11 +515,14 @@ export default function TelemetryOverlay({ engineRef }: TelemetryOverlayProps) {
               ? 'border-[#B5CF6A] bg-[#2C5234] text-[#FFF8E7]'
               : 'border-[#FFD166] bg-[#3E2A20] text-[#FFF1B8] hover:bg-[#563A2B]'
           }`}
-          title="导出包含延迟 P50/P90、字弹密度、藤蔓能量基线的试玩 JSON 日志"
+          title={pickL(
+            'Export playtest JSON report (P50/P90 latency, bullet density, telemetry baseline)',
+            '导出包含延迟 P50/P90、字弹密度、藤蔓能量基线的试玩 JSON 日志'
+          )}
         >
           {exportStatus === 'exported'
-            ? '✓ 已导出试玩日志 JSON'
-            : '导出试玩日志 JSON'}
+            ? pickL('✓ Exported Playtest JSON', '✓ 已导出试玩日志 JSON')
+            : pickL('Export Playtest JSON', '导出试玩日志 JSON')}
         </button>
       </div>
     </aside>

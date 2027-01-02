@@ -3,6 +3,8 @@
 
 import React, { useEffect, useState } from 'react';
 import type { GameEngineHandle } from '@/game/core/types';
+import type { MessageKey } from '@/locales/i18n';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 
 interface CombatFeedRailProps {
@@ -12,10 +14,10 @@ interface CombatFeedRailProps {
 const PIXEL_OUTLINE_SHADOW =
   '1px 1px 0 #141A16, -1px -1px 0 #141A16, 1px -1px 0 #141A16, -1px 1px 0 #141A16, 0 2px 3px rgba(20,26,22,0.85)';
 
-const CARD_EFFECT_DESC: Record<string, string> = {
-  meteor: '召唤巨型逻辑陨石，全屏清场巨额爆发',
-  storm: '3 道言灵旋风绕身 6 秒，自动绞杀与吸金',
-  frost: '冻结全场敌人 4 秒并立刻回满灵感槽',
+const CARD_EFFECT_DESC_KEY: Record<string, MessageKey> = {
+  meteor: 'feed.cardMeteorDesc',
+  storm: 'feed.cardStormDesc',
+  frost: 'feed.cardFrostDesc',
 };
 
 /**
@@ -28,6 +30,7 @@ const CARD_EFFECT_DESC: Record<string, string> = {
 export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
   const snapshot = useGameStore((s) => s.snapshot);
   const setMicGuideOpen = useGameStore((s) => s.setMicGuideOpen);
+  const { t, pickL } = useT();
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Lightweight 250ms tick only while there are live floating items so fade-outs & expiry are snappy
@@ -55,7 +58,7 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
 
   return (
     <div
-      aria-label="对局右侧瞬时浮字与卡片提示"
+      aria-label={t('feed.railAria')}
       className="pointer-events-none absolute right-3 top-14 bottom-20 z-20 flex w-[210px] flex-col items-end justify-start gap-2.5 overflow-hidden text-right sm:w-[250px]"
     >
       {/* Non-blocking STT Notice (compact transparent floating text + inline quick action) */}
@@ -71,9 +74,9 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
             <button
               type="button"
               onClick={() => setMicGuideOpen(true)}
-              className="cursor-pointer border border-[#FFD166] bg-[#141A16]/75 px-1.5 py-0.5 text-[10px] text-[#FFD166]"
+              className="cursor-pointer border border-[#FFD166] bg-[#141A16]/75 px-1.5 py-0.5 text-[11px] text-[#FFD166]"
             >
-              麦克风指引
+              {t('feed.micGuide')}
             </button>
             {isMicMode && (
               <button
@@ -81,9 +84,9 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
                 onClick={() =>
                   void engineRef.current?.setVoiceInputSource('mock')
                 }
-                className="cursor-pointer border border-[#5F94B8] bg-[#141A16]/75 px-1.5 py-0.5 text-[10px] text-[#A9D8EC]"
+                className="cursor-pointer border border-[#5F94B8] bg-[#141A16]/75 px-1.5 py-0.5 text-[11px] text-[#A9D8EC]"
               >
-                切模拟
+                {t('feed.switchMock')}
               </button>
             )}
             <button
@@ -103,8 +106,8 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
           className="text-xs leading-snug text-[#FFF1B8]"
           style={{ textShadow: PIXEL_OUTLINE_SHADOW }}
         >
-          <span className="font-pixel-8 text-[10px] text-[#B5CF6A]">
-            💡 聊聊：
+          <span className="font-pixel-12 text-[11px] text-[#B5CF6A]">
+            {t('feed.sparkPrefix')}{' '}
           </span>
           {snapshot.activeSpark}
         </div>
@@ -119,10 +122,11 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
         // Complete Visual Skill Card Popup on the right edge!
         if (item.kind === 'card' && item.card) {
           const card = item.card;
+          const descKey = CARD_EFFECT_DESC_KEY[card.kind];
           return (
             <div
               key={item.id}
-              className="w-[172px] border-2 bg-[#1F2A22]/94 p-2 text-left transition-opacity duration-200"
+              className="w-[184px] border-2 bg-[#1F2A22]/94 p-2 text-left transition-opacity duration-200"
               style={{
                 opacity,
                 borderColor: card.legendary ? '#FFD166' : '#C2973F',
@@ -132,12 +136,12 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
               }}
             >
               <div className="flex items-center justify-between gap-1">
-                <span className="font-pixel-8 text-[9px] text-[#FFD166]">
+                <span className="font-pixel-12 text-[11px] text-[#FFD166]">
                   {item.title}
                 </span>
                 {card.legendary && (
                   <span className="font-pixel-8 text-[9px] text-[#FFF1B8]">
-                    ★ 传说
+                    {t('common.legendary')}
                   </span>
                 )}
               </div>
@@ -156,18 +160,18 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
                   <div className="truncate text-xs text-[#FFF8E7]">
                     {card.name}
                   </div>
-                  <div className="mt-0.5 font-pixel-8 text-[9px] text-[#B5CF6A]">
+                  <div className="mt-0.5 font-pixel-12 text-[11px] leading-snug text-[#B5CF6A]">
                     {card.badge}
                   </div>
                 </div>
               </div>
 
-              <p className="mt-1.5 text-[10px] leading-snug text-[#DFC9A4]">
-                {CARD_EFFECT_DESC[card.kind] ?? '按数字键 1-3 施放强力绝招'}
+              <p className="mt-1.5 font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
+                {descKey ? t(descKey) : t('feed.cardFallbackDesc')}
               </p>
               {card.quoteSnippet && (
-                <div className="mt-1 truncate text-[10px] text-[#FFD166]">
-                  「{card.quoteSnippet}」
+                <div className="mt-1 truncate font-pixel-12 text-[11px] text-[#FFD166]">
+                  {pickL(`“${card.quoteSnippet}”`, `「${card.quoteSnippet}」`)}
                 </div>
               )}
             </div>
@@ -183,12 +187,12 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
           >
             <div className="flex items-center justify-end gap-1.5">
               {item.points !== undefined && item.points > 0 && (
-                <span className="font-pixel-12 text-xs text-[#FFD166]">
+                <span className="font-pixel-tabular text-xs text-[#FFD166]">
                   +{item.points}
                 </span>
               )}
               <span
-                className="font-pixel-8 text-[10px]"
+                className="font-pixel-12 text-[11px]"
                 style={{ color: item.accentHex }}
               >
                 {item.title}
@@ -200,7 +204,7 @@ export default function CombatFeedRail({ engineRef }: CombatFeedRailProps) {
               </div>
             )}
             {item.keywords && item.keywords.length > 0 && (
-              <div className="mt-0.5 text-[10px] text-[#FFD166]">
+              <div className="mt-0.5 font-pixel-12 text-[11px] text-[#FFD166]">
                 {item.keywords.map((kw) => `#${kw}`).join(' ')}
               </div>
             )}

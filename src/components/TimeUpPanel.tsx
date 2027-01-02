@@ -3,6 +3,8 @@
 
 import React from 'react';
 import type { GameEngineHandle } from '@/game/core/types';
+import type { MessageKey } from '@/locales/i18n';
+import { useT } from '@/locales/useT';
 import { useGameStore } from '@/store/useGameStore';
 
 interface TimeUpPanelProps {
@@ -12,9 +14,9 @@ interface TimeUpPanelProps {
 interface TimeUpChoice {
   keyNum: 1 | 2 | 3;
   action: 'settle' | 'extend_2m' | 'unlimited';
-  title: string;
-  voiceHint: string;
-  subDesc: string;
+  titleKey: MessageKey;
+  voiceHintKey: MessageKey;
+  subDescKey: MessageKey;
   borderHex: string;
   bgHex: string;
   hoverBgHex: string;
@@ -25,9 +27,9 @@ const TIME_UP_CHOICES: readonly TimeUpChoice[] = [
   {
     keyNum: 1,
     action: 'settle',
-    title: '结算',
-    voiceHint: '说「结算 / 结束」',
-    subDesc: '结束本局攀登并查看战绩',
+    titleKey: 'timeUp.settleTitle',
+    voiceHintKey: 'timeUp.settleVoice',
+    subDescKey: 'timeUp.settleDesc',
     borderHex: '#FFD166',
     bgHex: '#3E2A20',
     hoverBgHex: '#563A2B',
@@ -36,9 +38,9 @@ const TIME_UP_CHOICES: readonly TimeUpChoice[] = [
   {
     keyNum: 2,
     action: 'extend_2m',
-    title: '再说 2 分钟',
-    voiceHint: '说「继续 / 再来」',
-    subDesc: '立刻加时 +02:00 继续冲高',
+    titleKey: 'timeUp.extendTitle',
+    voiceHintKey: 'timeUp.extendVoice',
+    subDescKey: 'timeUp.extendDesc',
     borderHex: '#86AE4C',
     bgHex: '#1E3A2A',
     hoverBgHex: '#2C5234',
@@ -47,9 +49,9 @@ const TIME_UP_CHOICES: readonly TimeUpChoice[] = [
   {
     keyNum: 3,
     action: 'unlimited',
-    title: '不限时',
-    voiceHint: '说「不限时 / 说到尽兴」',
-    subDesc: '切换 ∞ 自由畅说，随时可暂停结算',
+    titleKey: 'timeUp.unlimitedTitle',
+    voiceHintKey: 'timeUp.unlimitedVoice',
+    subDescKey: 'timeUp.unlimitedDesc',
     borderHex: '#A9D8EC',
     bgHex: '#34506A',
     hoverBgHex: '#426483',
@@ -60,6 +62,7 @@ const TIME_UP_CHOICES: readonly TimeUpChoice[] = [
 export default function TimeUpPanel({ engineRef }: TimeUpPanelProps) {
   const snapshot = useGameStore((s) => s.snapshot);
   const runSetupOpen = useGameStore((s) => s.runSetupOpen);
+  const { t } = useT();
 
   if (runSetupOpen || snapshot.runPhase !== 'TIME_UP') {
     return null;
@@ -69,7 +72,7 @@ export default function TimeUpPanel({ engineRef }: TimeUpPanelProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="自由攀登时间到"
+      aria-label={t('timeUp.aria')}
       className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#141A16]/85 p-3 text-[#F4E6CC]"
     >
       <div
@@ -84,17 +87,18 @@ export default function TimeUpPanel({ engineRef }: TimeUpPanelProps) {
             TIME UP · ENDLESS RUN
           </div>
           <h2 className="mt-1 text-base text-[#FFD166] sm:text-lg">
-            ⏱ 时间到！当前总分 {snapshot.score.toLocaleString()}
+            {t('timeUp.title', { score: snapshot.score.toLocaleString() })}
           </h2>
-          <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-[#DFC9A4]">
+          <div className="mt-1.5 flex flex-wrap items-center justify-center gap-2 font-pixel-12 text-[11px] text-[#DFC9A4]">
             <span className="border border-[#3B2621] bg-[#141A16] px-2 py-0.5">
-              当前 {snapshot.layerName}
+              {t('timeUp.currentLayer', { layer: snapshot.layerName })}
             </span>
             <span className="border border-[#3B2621] bg-[#141A16] px-2 py-0.5">
-              击杀 <strong className="text-[#B5CF6A]">{snapshot.kills}</strong>
+              {t('hud.kills')}{' '}
+              <strong className="text-[#B5CF6A]">{snapshot.kills}</strong>
             </span>
             <span className="border border-[#3B2621] bg-[#141A16] px-2 py-0.5">
-              金句{' '}
+              {t('common.wow')}{' '}
               <strong className="text-[#FFD166]">{snapshot.wowCount}</strong>
             </span>
           </div>
@@ -122,22 +126,22 @@ export default function TimeUpPanel({ engineRef }: TimeUpPanelProps) {
                 className="mt-2 text-sm font-bold sm:text-base"
                 style={{ color: opt.titleHex }}
               >
-                {opt.title}
+                {t(opt.titleKey)}
               </div>
 
-              <div className="mt-1.5 border border-[#3B2621] bg-[#141A16]/80 px-2 py-0.5 text-[11px] text-[#FFD166]">
-                {opt.voiceHint}
+              <div className="mt-1.5 border border-[#3B2621] bg-[#141A16]/80 px-2 py-0.5 font-pixel-12 text-[11px] text-[#FFD166]">
+                {t(opt.voiceHintKey)}
               </div>
 
-              <p className="mt-1.5 text-[10px] leading-snug text-[#DFC9A4]">
-                {opt.subDesc}
+              <p className="mt-1.5 font-pixel-12 text-[11px] leading-snug text-[#DFC9A4]">
+                {t(opt.subDescKey)}
               </p>
             </button>
           ))}
         </div>
 
         {/* Voice / Hotkey Footer */}
-        <div className="mt-3 flex items-center justify-center gap-2 border border-[#3B2621] bg-[#141A16]/90 px-2.5 py-1 text-[11px] text-[#DFC9A4]">
+        <div className="mt-3 flex items-center justify-center gap-2 border border-[#3B2621] bg-[#141A16]/90 px-2.5 py-1 font-pixel-12 text-[11px] text-[#DFC9A4]">
           <img
             src="/assets/ui/icon_mic.png"
             alt=""
@@ -145,7 +149,7 @@ export default function TimeUpPanel({ engineRef }: TimeUpPanelProps) {
             height={12}
             className="pixel-art shrink-0"
           />
-          <span>游戏已暂停 · 直接开口说出指令、点击按钮或按键盘 1 / 2 / 3</span>
+          <span>{t('timeUp.footerHint')}</span>
         </div>
       </div>
     </div>

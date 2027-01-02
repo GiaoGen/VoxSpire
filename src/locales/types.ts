@@ -1,4 +1,5 @@
 export type LocaleCode = 'zh-CN' | 'en-US';
+export type LocaleId = LocaleCode;
 
 export interface LocaleConfig {
   readonly code: LocaleCode;

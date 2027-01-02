@@ -542,7 +542,7 @@ export class ShopSystem {
     // 3. Hone level up (only if not explicitly asking to buy a numbered slot)
     if (
       /(磨砺|升一级|加一级|直接升级|花钱升级)/.test(raw) ||
-      ((raw === '升级' || raw === 'level up') && !/[一二三四1234]/.test(raw)) ||
+      (/^(?:升级|level up)$/i.test(raw) && !/[一二三四1234]/.test(raw)) ||
       /\b(level\s*up|hone|train)\b/i.test(raw)
     ) {
       return { type: 'hone_level' };
@@ -580,10 +580,10 @@ export class ShopSystem {
       if (/(买三|第三|选三|三号|第3|选3|买3|第三个)/.test(raw)) return 2;
       if (/(买四|第四|选四|四号|第4|选4|买4|第四个)/.test(raw)) return 3;
       const compact = raw.replace(/[\s,.;:!?，。！？、~～"'“”‘’()（）]/g, '');
-      const has1 = compact === '一' || compact === '1';
-      const has2 = compact === '二' || compact === '两' || compact === '2';
-      const has3 = compact === '三' || compact === '3';
-      const has4 = compact === '四' || compact === '4';
+      const has1 = /^(?:一|1)$/.test(compact);
+      const has2 = /^(?:二|两|2)$/.test(compact);
+      const has3 = /^(?:三|3)$/.test(compact);
+      const has4 = /^(?:四|4)$/.test(compact);
       if (has1) return 0;
       if (has2) return 1;
       if (has3) return 2;

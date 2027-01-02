@@ -5,14 +5,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { HERO_CONFIGS } from '@/config/characters';
 import {
   ENDLESS_BOARD_KEY,
-  LEADERBOARD_BOARDS,
   MAX_LEADERBOARD_ENTRIES,
   buildChallengeTargetFromEntry,
   getBoardSpec,
+  getLeaderboardBoardsForLocale,
   mergeLeaderboardEntries,
   resolveAdhdSeedEmoji,
 } from '@/config/leaderboard';
-import { DEBATE_TOPICS, getTopicById } from '@/config/topics';
+import { getTopicById, getTopicsForLocale } from '@/config/topics';
 import {
   WEAPON_RARITY_META,
   getStarterWeaponId,
@@ -25,6 +25,8 @@ import type {
   WeaponId,
   WowType,
 } from '@/game/core/types';
+import { pickL, t as translateForLocale, type LocaleId, type MessageKey } from '@/locales/i18n';
+import { useT } from '@/locales/useT';
 import { useMetaStore } from '@/store/useMetaStore';
 
 export interface LeaderboardPanelProps {
@@ -57,13 +59,33 @@ interface LeaderboardApiResponse {
 }
 
 const WOW_BADGE_MAP: Readonly<
-  Record<WowType, { zh: string; en: string; color: string; bg: string }>
+  Record<WowType, { labelKey: MessageKey; color: string; bg: string }>
 > = {
-  ANALOGY: { zh: '妙喻', en: 'ANALOGY', color: '#FFD166', bg: '#3E2A20' },
-  REBUTTAL: { zh: '反杀', en: 'REBUTTAL', color: '#FF9E64', bg: '#3D221D' },
-  HUMOR: { zh: '幽默', en: 'HUMOR', color: '#B5CF6A', bg: '#213426' },
-  INSIGHT: { zh: '洞见', en: 'INSIGHT', color: '#A9D8EC', bg: '#1D3342' },
-  STORY: { zh: '故事', en: 'STORY', color: '#E0B0FF', bg: '#33223F' },
+  ANALOGY: {
+    labelKey: 'leaderboard.wowAnalogy',
+    color: '#FFD166',
+    bg: '#3E2A20',
+  },
+  REBUTTAL: {
+    labelKey: 'leaderboard.wowRebuttal',
+    color: '#FF9E64',
+    bg: '#3D221D',
+  },
+  HUMOR: {
+    labelKey: 'leaderboard.wowHumor',
+    color: '#B5CF6A',
+    bg: '#213426',
+  },
+  INSIGHT: {
+    labelKey: 'leaderboard.wowInsight',
+    color: '#A9D8EC',
+    bg: '#1D3342',
+  },
+  STORY: {
+    labelKey: 'leaderboard.wowStory',
+    color: '#E0B0FF',
+    bg: '#33223F',
+  },
 };
 
 function formatDuration(sec: number): string {
@@ -128,7 +150,7 @@ export function LeaderboardPanel({
   initialBoardKey = ENDLESS_BOARD_KEY,
   highlightRunId,
   compact = false,
-  isEn = false,
+  isEn: isEnProp,
   onChallenge,
   onSelectTopicToPlay,
   onClose,
@@ -136,6 +158,19 @@ export function LeaderboardPanel({
 }: LeaderboardPanelProps) {
   const localLeaderboards = useMetaStore((s) => s.leaderboards);
   const guestId = useMetaStore((s) => s.guestId);
+  const storeT = useT();
+  const locale: LocaleId =
+    isEnProp === undefined
+      ? storeT.locale
+      : isEnProp
+        ? 'en-US'
+        : 'zh-CN';
+  const isEn = locale !== 'zh-CN';
+  const t = useCallback(
+    (key: MessageKey, vars?: Record<string, string | number>) =>
+      translateForLocale(locale, key, vars),
+    [locale]
+  );
 
   const [selection, setSelection] = useState<{ base: string; active: string }>({
     base: initialBoardKey,
@@ -246,13 +281,15 @@ export function LeaderboardPanel({
   const currentBoard = getBoardSpec(selectedKey);
   const isEndless = selectedKey === ENDLESS_BOARD_KEY;
   const topicBoards = useMemo(
-    () => LEADERBOARD_BOARDS.filter((b) => b.kind === 'topic'),
-    []
+    () =>
+      getLeaderboardBoardsForLocale(locale).filter((b) => b.kind === 'topic'),
+    [locale]
   );
   const lastTopicKey = useMemo(() => {
     if (!isEndless && currentBoard.kind === 'topic') return selectedKey;
-    return `topic:${DEBATE_TOPICS[0].id}`;
-  }, [isEndless, currentBoard.kind, selectedKey]);
+    const firstTopic = getTopicsForLocale(locale)[0];
+    return `topic:${firstTopic.id}`;
+  }, [isEndless, currentBoard.kind, selectedKey, locale]);
 
   const endlessLocalCount = (localLeaderboards[ENDLESS_BOARD_KEY] ?? []).length;
 
@@ -273,7 +310,9 @@ export function LeaderboardPanel({
 
   const handleChallengeSelected = useCallback(() => {
     if (selectedEntry) {
-      fireChallenge(buildChallengeTargetFromEntry(selectedEntry, selectedKey));
+      fireChallenge(
+        buildChallengeTargetFromEntry(selectedEntry, selectedKey, locale)
+      );
       return;
     }
     if (isEndless) {
@@ -282,7 +321,8 @@ export function LeaderboardPanel({
         boardKey: ENDLESS_BOARD_KEY,
       });
     } else {
-      const topicId = currentBoard.topicId ?? DEBATE_TOPICS[0].id;
+      const fallbackTopic = getTopicsForLocale(locale)[0];
+      const topicId = currentBoard.topicId ?? fallbackTopic.id;
       const topicDef = getTopicById(topicId);
       fireChallenge({
         mode: 'topic',
@@ -295,7 +335,15 @@ export function LeaderboardPanel({
           : undefined,
       });
     }
-  }, [selectedEntry, selectedKey, isEndless, currentBoard.topicId, isEn, fireChallenge]);
+  }, [
+    selectedEntry,
+    selectedKey,
+    locale,
+    isEndless,
+    currentBoard.topicId,
+    isEn,
+    fireChallenge,
+  ]);
 
   const handlePickRow = useCallback(
     (entryId: string) => {
@@ -312,12 +360,10 @@ export function LeaderboardPanel({
           <div className="my-auto py-6">
             <div className="text-2xl">{isEndless ? '⚡' : currentBoard.emoji ?? '⚔'}</div>
             <div className="mt-2 text-sm text-[#FFD166]">
-              {isEn ? 'Board Awaiting First Champion' : '本榜虚位以待'}
+              {t('leaderboard.emptyTitle')}
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#B8946A]">
-              {isEn
-                ? 'Start a run now to claim the #1 throne and leave your quotes & trail for others to challenge.'
-                : '立刻开局夺取首杀榜首，留下你的高光金句或思维路线，供后来者发起挑战！'}
+            <p className="mt-1.5 font-pixel-12 text-xs leading-relaxed text-[#B8946A]">
+              {t('leaderboard.emptyDesc')}
             </p>
           </div>
           {(onChallenge || (!isEndless && onSelectTopicToPlay)) && (
@@ -327,7 +373,7 @@ export function LeaderboardPanel({
               className="w-full cursor-pointer border-2 border-[#FFD166] bg-[#5E3A22] px-3 py-2.5 text-xs font-bold text-[#FFF8E7] transition-colors hover:bg-[#7A4D2E] active:translate-y-px"
               style={{ boxShadow: '0 3px 0 #2A1A14' }}
             >
-              {isEn ? '⚔ Claim #1 Now' : '⚔ 立即开局 · 抢占榜首'}
+              {t('leaderboard.claimFirst')}
             </button>
           )}
         </div>
@@ -377,9 +423,9 @@ export function LeaderboardPanel({
           <button
             type="button"
             onClick={() => setMobileDetailOpen(false)}
-            className="cursor-pointer font-pixel-8 text-[10px] text-[#B5CF6A] hover:text-[#FFF8E7]"
+            className="cursor-pointer font-pixel-12 text-[11px] text-[#B5CF6A] hover:text-[#FFF8E7]"
           >
-            {isEn ? '← Back to Ranks' : '← 返回榜单'}
+            {t('leaderboard.backToRanks')}
           </button>
           <span className="font-pixel-8 text-[10px] text-[#FFD166]">
             {rankStyle.medal}
@@ -431,16 +477,16 @@ export function LeaderboardPanel({
                   </span>
                   {isMine && (
                     <span className="border border-[#B5CF6A] bg-[#1E3A2A] px-1 font-pixel-8 text-[9px] text-[#E8F5B8]">
-                      {isEn ? 'YOU' : '我'}
+                      {t('common.you')}
                     </span>
                   )}
                   {isHighlighted && (
                     <span className="border border-[#FFD166] bg-[#6B3320] px-1 font-pixel-8 text-[9px] text-[#FFD166]">
-                      {isEn ? 'THIS RUN' : '本局'}
+                      {t('common.thisRun')}
                     </span>
                   )}
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 font-pixel-8 text-[9px] text-[#B8946A]">
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 font-pixel-12 text-[11px] text-[#B8946A]">
                   <span style={{ color: hero.accentHex }}>
                     {isEn ? hero.nameEn : hero.name}
                   </span>
@@ -468,48 +514,42 @@ export function LeaderboardPanel({
           <div className="border border-[#5A3D30] bg-[#1D2720]/90 p-2.5">
             <div className="flex items-baseline justify-between gap-2">
               <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                {isEn ? 'FINAL SCORE' : '最终总分'}
+                {t('leaderboard.finalScore')}
               </span>
-              <span className="font-pixel-12 text-lg text-[#FFD166]">
+              <span className="font-pixel-tabular text-lg text-[#FFD166]">
                 {selectedEntry.finalScore.toLocaleString()}
               </span>
             </div>
-            <div className="mt-1 flex items-center justify-between font-pixel-8 text-[9px] text-[#B5CF6A]">
+            <div className="mt-1 flex items-center justify-between font-pixel-12 text-[11px] text-[#B5CF6A]">
               <span>
-                {isEn ? 'Realtime' : '实时战斗'}{' '}
+                {t('leaderboard.realtime')}{' '}
                 {selectedEntry.realtimeScore.toLocaleString()}
               </span>
               <span>
-                + {isEn ? 'AI Bonus' : 'AI 加分'}{' '}
+                + {t('leaderboard.aiBonus')}{' '}
                 {selectedEntry.settlementBonus.toLocaleString()}
               </span>
             </div>
             <div className="mt-2 grid grid-cols-3 gap-1.5 border-t border-[#3B2621] pt-2 text-center font-pixel-8 text-[9px]">
               <div className="border border-[#3B2621] bg-[#141A16] py-1">
                 <div className="text-[#9E8060]">
-                  {isEndless
-                    ? isEn
-                      ? 'WAVE'
-                      : '波次'
-                    : isEn
-                      ? 'FLOOR'
-                      : '层数'}
+                  {isEndless ? t('common.wave') : t('common.floor')}
                 </div>
-                <div className="mt-0.5 text-[11px] text-[#FFF1B8]">
+                <div className="mt-0.5 font-pixel-tabular text-[11px] text-[#FFF1B8]">
                   {isEndless
                     ? `W${selectedEntry.maxFloor}`
                     : `L${selectedEntry.maxFloor}`}
                 </div>
               </div>
               <div className="border border-[#3B2621] bg-[#141A16] py-1">
-                <div className="text-[#9E8060]">{isEn ? 'KILLS' : '击杀'}</div>
-                <div className="mt-0.5 text-[11px] text-[#FFF1B8]">
+                <div className="text-[#9E8060]">{t('common.kills')}</div>
+                <div className="mt-0.5 font-pixel-tabular text-[11px] text-[#FFF1B8]">
                   {selectedEntry.kills}
                 </div>
               </div>
               <div className="border border-[#3B2621] bg-[#141A16] py-1">
-                <div className="text-[#9E8060]">{isEn ? 'TIME' : '用时'}</div>
-                <div className="mt-0.5 text-[11px] text-[#FFF1B8]">
+                <div className="text-[#9E8060]">{t('common.time')}</div>
+                <div className="mt-0.5 font-pixel-tabular text-[11px] text-[#FFF1B8]">
                   {formatDuration(selectedEntry.durationSec)}
                 </div>
               </div>
@@ -520,23 +560,23 @@ export function LeaderboardPanel({
           {isEndless ? (
             <div className="border border-[#5A3D30] bg-[#1A2422] p-2.5">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="font-pixel-8 text-[9px] text-[#FFD166]">
-                  {isEn ? '⚡ ADHD MIND TRAIL' : '⚡ 思维漫游路线'}
+                <span className="font-pixel-12 text-[11px] text-[#FFD166]">
+                  {t('leaderboard.adhdTrail')}
                 </span>
-                <div className="flex items-center gap-1.5 font-pixel-8 text-[9px]">
+                <div className="flex items-center gap-1.5 font-pixel-12 text-[11px]">
                   {selectedEntry.adhdMaxDrift !== undefined && (
                     <span className="border border-[#86E0B8]/60 bg-[#1B3830] px-1.5 py-0.5 text-[#A7F3D0]">
-                      {isEn
-                        ? `Drift ${selectedEntry.adhdMaxDrift}%`
-                        : `跨度 ${selectedEntry.adhdMaxDrift}%`}
+                      {t('leaderboard.driftBadge', {
+                        pct: selectedEntry.adhdMaxDrift,
+                      })}
                     </span>
                   )}
                   {selectedEntry.adhdDomainsCount !== undefined &&
                     selectedEntry.adhdDomainsCount > 0 && (
                       <span className="border border-[#5A3D30] bg-[#141A16] px-1.5 py-0.5 text-[#DFC9A4]">
-                        {isEn
-                          ? `${selectedEntry.adhdDomainsCount} Domains`
-                          : `${selectedEntry.adhdDomainsCount} 领域`}
+                        {t('leaderboard.domainsBadge', {
+                          count: selectedEntry.adhdDomainsCount,
+                        })}
                       </span>
                     )}
                 </div>
@@ -545,7 +585,7 @@ export function LeaderboardPanel({
               {seedWord && (
                 <div className="mt-1.5 flex items-center gap-1.5 text-xs text-[#FFF8E7]">
                   <span className="font-pixel-8 text-[9px] text-[#B8946A]">
-                    {isEn ? 'SEED:' : '起点词'}
+                    {t('leaderboard.seedLabel')}
                   </span>
                   <span className="border border-[#FFD166]/70 bg-[#3E2A20] px-2 py-0.5 text-xs text-[#FFD166]">
                     {seedEmoji} {seedWord}
@@ -581,26 +621,24 @@ export function LeaderboardPanel({
                   {selectedEntry.topQuote}
                 </div>
               ) : (
-                <div className="mt-1.5 text-[11px] text-[#8A755E]">
-                  {isEn
-                    ? 'Legacy record (route not recorded).'
-                    : '早期历史战绩，未记录详细思维节点。'}
+                <div className="mt-1.5 font-pixel-12 text-[11px] text-[#8A755E]">
+                  {t('leaderboard.legacyNoNodes')}
                 </div>
               )}
             </div>
           ) : (
             <div className="border border-[#5A3D30] bg-[#1D2720]/80 px-2.5 py-2">
               <div className="flex items-center justify-between gap-1.5">
-                <span className="font-pixel-8 text-[9px] text-[#B5CF6A]">
-                  {isEn ? '⚔ DEBATE TOPIC' : '⚔ 辩论议题'}
+                <span className="font-pixel-12 text-[11px] text-[#B5CF6A]">
+                  {t('leaderboard.debateTopic')}
                 </span>
                 {topicObj && (
-                  <span className="border border-[#5A3D30] bg-[#141A16] px-1.5 py-0.5 font-pixel-8 text-[9px] text-[#DFC9A4]">
+                  <span className="border border-[#5A3D30] bg-[#141A16] px-1.5 py-0.5 font-pixel-8 text-[8px] uppercase text-[#DFC9A4]">
                     {isEn ? topicObj.categoryEn : topicObj.categoryZh}
                   </span>
                 )}
               </div>
-              <div className="mt-1 text-xs font-bold text-[#FFF1B8]">
+              <div className="mt-1 line-clamp-2 text-xs font-bold leading-snug text-[#FFF1B8]">
                 {topicObj?.emoji ? `${topicObj.emoji} ` : ''}
                 {displayTopicTitle}
               </div>
@@ -609,8 +647,8 @@ export function LeaderboardPanel({
 
           {/* Top Highlights / Quotes */}
           <div className="space-y-1.5">
-            <div className="font-pixel-8 text-[9px] text-[#FFD166]">
-              {isEn ? '✦ GOLDEN QUOTES' : '✦ 本局高光金句'}
+            <div className="font-pixel-12 text-[11px] text-[#FFD166]">
+              {t('leaderboard.goldenQuotes')}
             </div>
             {highlights.length > 0 ? (
               <div className="space-y-1.5">
@@ -631,11 +669,11 @@ export function LeaderboardPanel({
                               color: badge.color,
                             }}
                           >
-                            {isEn ? badge.en : badge.zh}
+                            {t(badge.labelKey)}
                           </span>
                         )}
-                        <p className="text-xs leading-snug text-[#FFF3D1]">
-                          「{h.text}」
+                        <p className="break-words text-xs leading-snug text-[#FFF3D1]">
+                          {pickL(locale, `“${h.text}”`, `「${h.text}」`)}
                         </p>
                       </div>
                     </div>
@@ -643,10 +681,8 @@ export function LeaderboardPanel({
                 })}
               </div>
             ) : (
-              <div className="border border-[#3B2621] bg-[#171C18] px-2.5 py-2 text-[11px] text-[#8A755E]">
-                {isEn
-                  ? 'No golden quotes archived for this run.'
-                  : '本局未收录高光金句。'}
+              <div className="border border-[#3B2621] bg-[#171C18] px-2.5 py-2 font-pixel-12 text-[11px] text-[#8A755E]">
+                {t('leaderboard.noQuotes')}
               </div>
             )}
           </div>
@@ -654,8 +690,8 @@ export function LeaderboardPanel({
           {/* AI Comment */}
           {selectedEntry.aiComment && (
             <div className="border border-[#3B523E] bg-[#19281E] px-2.5 py-2">
-              <div className="font-pixel-8 text-[9px] text-[#B5CF6A]">
-                {isEn ? '🌿 CANOPY SPIRIT COMMENT' : '🌿 树灵评语'}
+              <div className="font-pixel-12 text-[11px] text-[#B5CF6A]">
+                {t('leaderboard.spiritComment')}
               </div>
               <p className="mt-1 text-xs leading-relaxed text-[#E8F5B8]">
                 {selectedEntry.aiComment}
@@ -675,15 +711,16 @@ export function LeaderboardPanel({
             >
               {isEndless
                 ? seedWord
-                  ? isEn
-                    ? `⚔ Challenge "${seedWord}" (${selectedEntry.finalScore.toLocaleString()})`
-                    : `⚔ 用「${seedWord}」挑战 · 冲击 ${selectedEntry.finalScore.toLocaleString()} 分`
-                  : isEn
-                    ? `⚔ Challenge ADHD Board`
-                    : `⚔ 发起 ADHD 挑战 · 冲击 ${selectedEntry.finalScore.toLocaleString()} 分`
-                : isEn
-                  ? `⚔ Challenge Topic (${selectedEntry.finalScore.toLocaleString()})`
-                  : `⚔ 挑战此议题 · 冲击 ${selectedEntry.finalScore.toLocaleString()} 分`}
+                  ? t('leaderboard.challengeSeed', {
+                      seed: seedWord,
+                      score: selectedEntry.finalScore.toLocaleString(),
+                    })
+                  : t('leaderboard.challengeAdhd', {
+                      score: selectedEntry.finalScore.toLocaleString(),
+                    })
+                : t('leaderboard.challengeTopic', {
+                    score: selectedEntry.finalScore.toLocaleString(),
+                  })}
             </button>
           </div>
         )}
@@ -704,25 +741,21 @@ export function LeaderboardPanel({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b-2 border-[#3B2621] pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="border border-[#FFD166] bg-[#3E2A20] px-2 py-0.5 font-pixel-8 text-[10px] text-[#FFD166]">
-            {isEn ? '🏆 LEADERBOARDS' : '🏆 言灵荣耀榜'}
+            {t('leaderboard.title')}
           </span>
           <h2 className="text-sm font-bold text-[#FFF1B8]">
             {isEn ? currentBoard.labelEn : currentBoard.labelZh}
           </h2>
           <span
-            className={`border px-1.5 py-0.5 font-pixel-8 text-[9px] ${
+            className={`border px-1.5 py-0.5 font-pixel-12 text-[11px] ${
               storageMode === 'postgres'
                 ? 'border-[#B5CF6A] bg-[#1E3A2A] text-[#E8F5B8]'
                 : 'border-[#5A3D30] bg-[#141A16] text-[#DFC9A4]'
             }`}
           >
             {storageMode === 'postgres'
-              ? isEn
-                ? '☁ Cloud'
-                : '☁ 云端榜单'
-              : isEn
-                ? '💾 Local'
-                : '💾 本地榜单'}
+              ? t('leaderboard.cloudBadge')
+              : t('leaderboard.localBadge')}
           </span>
         </div>
 
@@ -731,15 +764,15 @@ export function LeaderboardPanel({
             type="button"
             disabled={loading}
             onClick={() => setRefreshNonce((n) => n + 1)}
-            className="cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-2 py-1 font-pixel-8 text-[10px] text-[#DFC9A4] hover:border-[#B5CF6A] hover:text-[#FFF8E7] disabled:opacity-60"
+            className="cursor-pointer border border-[#5A3D30] bg-[#2A1A14] px-2 py-1 font-pixel-12 text-[11px] text-[#DFC9A4] hover:border-[#B5CF6A] hover:text-[#FFF8E7] disabled:opacity-60"
           >
-            {loading ? '...' : isEn ? '↻ Refresh' : '↻ 刷新'}
+            {loading ? '...' : t('common.refresh')}
           </button>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              aria-label={isEn ? 'Close leaderboard' : '关闭排行榜'}
+              aria-label={t('leaderboard.closeAria')}
               className="cursor-pointer border border-[#8A6244] bg-[#2A1A14] px-2.5 py-1 font-pixel-8 text-[10px] text-[#FFD166] hover:border-[#FFD166] hover:bg-[#3E2A20]"
             >
               ✕
@@ -760,7 +793,7 @@ export function LeaderboardPanel({
                 : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
             }`}
           >
-            <span>{isEn ? '⚡ ADHD Drift' : '⚡ ADHD 漫游榜'}</span>
+            <span>{t('leaderboard.adhdTab')}</span>
             {endlessLocalCount > 0 && (
               <span className="border border-[#5A3D30] bg-[#1F2A22] px-1 font-pixel-8 text-[9px] text-[#B5CF6A]">
                 {endlessLocalCount}
@@ -780,11 +813,11 @@ export function LeaderboardPanel({
                   : 'border-[#3B2621] bg-[#141A16] text-[#DFC9A4] hover:border-[#8A6244]'
               }`}
             >
-              {isEn ? '⚔ Topics (12)' : '⚔ 精选议题榜'}
+              {t('leaderboard.topicsTab')}
             </button>
 
             <select
-              aria-label={isEn ? 'Select official debate topic' : '选择官方精选议题榜'}
+              aria-label={t('leaderboard.selectTopicAria')}
               value={!isEndless && currentBoard.kind === 'topic' ? selectedKey : lastTopicKey}
               onChange={(e) => setSelectedKey(e.target.value)}
               className="min-w-[180px] flex-1 cursor-pointer border-2 border-[#5A3D30] bg-[#141A16] px-2 py-1 text-xs text-[#FFF1B8] outline-none hover:border-[#B5CF6A] focus:border-[#FFD166]"
@@ -820,14 +853,10 @@ export function LeaderboardPanel({
           {mergedEntries.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center border-2 border-[#3B2621] bg-[#141A16]/90 px-4 py-8 text-center">
               <div className="text-sm text-[#FFD166]">
-                {isEn
-                  ? 'No chronicles recorded on this board yet.'
-                  : '该榜单尚未留下战绩，快去拿下首位榜首！'}
+                {t('leaderboard.noEntries')}
               </div>
-              <p className="mt-1 text-xs text-[#B8946A]">
-                {isEn
-                  ? 'Finish any run to publish your score, golden quotes, and trail.'
-                  : '完成一局即可自动登榜，点击任意名次可查看详情并发起挑战。'}
+              <p className="mt-1 font-pixel-12 text-xs text-[#B8946A]">
+                {t('leaderboard.autoRankTip')}
               </p>
             </div>
           ) : (
@@ -847,7 +876,9 @@ export function LeaderboardPanel({
                 ? entry.seedWord
                   ? `${resolveAdhdSeedEmoji(entry.seedWord)} ${entry.seedWord}${
                       entry.adhdMaxDrift !== undefined
-                        ? ` · 跨度 ${entry.adhdMaxDrift}%`
+                        ? t('leaderboard.driftInline', {
+                            pct: entry.adhdMaxDrift,
+                          })
                         : ''
                     }`
                   : entry.topQuote
@@ -887,7 +918,7 @@ export function LeaderboardPanel({
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center border border-[#5A3D30] bg-[#1F2A22]">
                         <img
                           src={`/assets/heroes/${entry.heroId}_idle0.png`}
-                          alt={hero.name}
+                          alt={isEn ? hero.nameEn : hero.name}
                           width={24}
                           height={24}
                           className="pixel-art"
@@ -914,21 +945,23 @@ export function LeaderboardPanel({
                           </span>
                           {isMine && (
                             <span className="shrink-0 border border-[#B5CF6A] bg-[#1E3A2A] px-1 font-pixel-8 text-[8px] text-[#E8F5B8]">
-                              {isEn ? 'YOU' : '我'}
+                              {t('common.you')}
                             </span>
                           )}
                           {isHighlighted && (
                             <span className="shrink-0 border border-[#FFD166] bg-[#6B3320] px-1 font-pixel-8 text-[8px] text-[#FFD166]">
-                              {isEn ? 'RUN' : '本局'}
+                              {t('common.runShort')}
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 truncate font-pixel-8 text-[9px] text-[#B8946A]">
-                          <span>
+                        <div className="mt-0.5 flex items-center gap-1.5 truncate font-pixel-12 text-[11px] leading-snug text-[#B8946A]">
+                          <span className="font-pixel-tabular">
                             {isEndless ? `W${entry.maxFloor}` : `L${entry.maxFloor}`}
                           </span>
                           <span>·</span>
-                          <span>{formatDuration(entry.durationSec)}</span>
+                          <span className="font-pixel-tabular">
+                            {formatDuration(entry.durationSec)}
+                          </span>
                           {rowSnippet && (
                             <>
                               <span>·</span>
@@ -943,7 +976,7 @@ export function LeaderboardPanel({
 
                     <div className="flex shrink-0 items-center gap-2">
                       <div className="text-right">
-                        <div className="font-pixel-12 text-sm text-[#FFD166]">
+                        <div className="font-pixel-tabular text-sm text-[#FFD166]">
                           {entry.finalScore.toLocaleString()}
                         </div>
                       </div>
@@ -989,9 +1022,13 @@ export function LeaderboardModal({
   onClose,
   initialBoardKey = ENDLESS_BOARD_KEY,
   highlightRunId,
-  isEn = false,
+  isEn,
   onChallenge,
 }: LeaderboardModalProps) {
+  const { locale } = useT();
+  const resolvedLocale: LocaleId =
+    isEn === undefined ? locale : isEn ? 'en-US' : 'zh-CN';
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1010,8 +1047,8 @@ export function LeaderboardModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={isEn ? 'VoxSpire Leaderboards' : '言灵荣耀排行榜'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A0F0C]/80 p-3 backdrop-blur-[1px] sm:p-4"
+      aria-label={translateForLocale(resolvedLocale, 'leaderboard.aria')}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#141A16]/85 p-3 backdrop-blur-[1px] sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

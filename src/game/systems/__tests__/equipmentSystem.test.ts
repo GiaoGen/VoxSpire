@@ -261,7 +261,7 @@ describe('EquipmentSystem (src/game/systems/EquipmentSystem.ts)', () => {
     if (bootsOffer) {
       expect(bootsOffer.tradeInRefund).toBe(30);
       expect(bootsOffer.netPrice).toBe(bootsOffer.item.price - 30);
-      const speedDiff = bootsOffer.statDiffs.find((d) => d.label === '移速');
+      const speedDiff = bootsOffer.statDiffs.find((d) => d.label === 'Move Spd');
       expect(speedDiff).toBeDefined();
       expect(speedDiff!.deltaText).toMatch(/^\+12% → \+\d+%$/);
       expect(speedDiff!.positive).toBe(true);
@@ -366,9 +366,23 @@ describe('EquipmentSystem (src/game/systems/EquipmentSystem.ts)', () => {
     const autoRes = sys.autoBuyBestOffer(500);
     expect(autoRes.ok).toBe(true);
     expect(autoRes.slotIndex).toBe(expectedBest.slotIndex);
-    expect(sys.getSnapshot()?.lastAutoBoughtName).toBe(expectedBest.item.nameZh);
+    expect(sys.getSnapshot()?.lastAutoBoughtName).toBe(expectedBest.item.nameEn);
     // Won't auto-buy a second time in the same visit
     expect(sys.autoBuyBestOffer(500).ok).toBe(false);
+
+    // Explicit zh-CN locale stores localized Chinese auto-bought name & stat labels
+    const zhSys = new EquipmentSystem(makeDeterministicRng(77));
+    const zhSnap = zhSys.openBlacksmith({
+      completedWave: 3,
+      difficulty: 'standard',
+      runCoins: 500,
+      locale: 'zh-CN',
+    });
+    const zhBest = [...zhSnap.offers]
+      .filter((o) => o.powerDelta > 0 && o.netPrice <= 500)
+      .sort((a, b) => b.powerDelta - a.powerDelta)[0];
+    expect(zhSys.autoBuyBestOffer(500).ok).toBe(true);
+    expect(zhSys.getSnapshot()?.lastAutoBoughtName).toBe(zhBest.item.nameZh);
 
     // Now test NEVER buying a downgrade: equip god-tier items in all 4 slots
     const godSys = new EquipmentSystem(makeDeterministicRng(99));

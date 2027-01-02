@@ -6,7 +6,6 @@ import {
   pickFallbackRebuttal,
 } from '@/ai/fallbacks';
 import type {
-  AnalyzeResponse,
   GuardianPrepResponse,
   TopicPrepResponse,
 } from '@/ai/schemas';
@@ -25,6 +24,7 @@ import {
   DEFAULT_MAP_ID,
   getLayerConfigById,
   getLayerConfigForFloor,
+  getLayerName,
   L0_CAMP_LAYER,
   L1_ROOTS_LAYER,
   polygonCenter,
@@ -79,7 +79,10 @@ import {
   AdhdSystem,
   type AdhdJudgeResultEvent,
 } from '@/game/systems/AdhdSystem';
-import { AiQueueSystem } from '@/game/systems/AiQueueSystem';
+import {
+  AiQueueSystem,
+  type AnalyzeResponseWithAdhd,
+} from '@/game/systems/AiQueueSystem';
 import { AutoMoveSystem } from '@/game/systems/AutoMoveSystem';
 import { BubbleLayer } from '@/game/systems/BubbleLayer';
 import { CameraSystem } from '@/game/systems/CameraSystem';
@@ -101,6 +104,7 @@ import { Telemetry } from '@/game/systems/Telemetry';
 import { TutorialDirector } from '@/game/systems/TutorialDirector';
 import { UpgradeSystem } from '@/game/systems/UpgradeSystem';
 import { WowSystem } from '@/game/systems/WowSystem';
+import { pickL, t } from '@/locales/i18n';
 import type { LocaleCode } from '@/locales/types';
 import { MockTextVoiceProvider } from '@/voice/MockTextVoiceProvider';
 import { VadRestSttProvider } from '@/voice/VadRestSttProvider';
@@ -169,21 +173,21 @@ function classifyMicError(err: unknown, fallbackCode: string | null): string {
   return 'MIC_UNSUPPORTED';
 }
 
-function formatSttNotice(err: VoiceError): string {
+function formatSttNotice(err: VoiceError, locale: LocaleCode): string {
   if (err.message && err.message.trim().length > 0) {
     return err.message.trim();
   }
   switch (err.code) {
     case 'STT_RATE_LIMITED':
-      return '语音识别请求过于频繁，请稍候重试';
+      return t(locale, 'engine.sttRateLimited');
     case 'STT_TIMEOUT':
-      return '语音识别超时，已保留 0ms 声波弹攻击';
+      return t(locale, 'engine.sttTimeout');
     case 'STT_REPEATED_FAILURE':
-      return '语音识别连续失败，建议稍后重试或切换文本模拟模式';
+      return t(locale, 'engine.sttConsecutiveFail');
     case 'STT_NETWORK_ERROR':
-      return '语音识别网络连接异常，请检查网络或切换文本模拟';
+      return t(locale, 'engine.sttNetworkError');
     default:
-      return '语音识别暂不可用，可继续使用声波弹或切换文本模拟';
+      return t(locale, 'engine.sttUnavailable');
   }
 }
 
@@ -426,7 +430,10 @@ export class GameEngine implements GameEngineHandle {
       this.weaponTier = initialOpts?.weaponTier ?? 1;
       this.weaponLevel = clampWeaponLevel(this.weaponTier);
     }
-    this.locale = initialOpts?.locale ?? 'zh-CN';
+    this.locale = initialOpts?.locale ?? 'en-US';
+    this.scoreSystem.setLocale(this.locale);
+    this.equipmentSystem.setLocale(this.locale);
+    this.adhdSystem.setLocale(this.locale);
     this.rendererPreference = initialOpts?.rendererPreference ?? 'canvas';
     this.bgmVolume =
       initialOpts?.bgmVolume !== undefined
@@ -570,7 +577,7 @@ export class GameEngine implements GameEngineHandle {
     const wowSystem = new WowSystem();
     wowSystem.setAutoCastCards(this.initialAutoCastCards);
     const aiQueue = new AiQueueSystem();
-    aiQueue.setByokConfig(this.byokConfig);
+    this.adhdSystem.setMergedAnalyzeMode(true);
 
     const fx = new FxSystem(
       assets,
@@ -578,6 +585,7 @@ export class GameEngine implements GameEngineHandle {
       stage.fxLayer,
       stage.overlayLayer
     );
+    fx.setLocale(this.locale);
 
     const combat = new CombatSystem({
       assets,
@@ -700,8 +708,10 @@ export class GameEngine implements GameEngineHandle {
               );
               this.pushCombatFeed({
                 kind: 'system',
-                title: `⬆ 战意升级 Lv.${this.heroLevel}`,
-                body: '攻击 +10% · 攻速 +3% · 暴击 +1.5%',
+                title: t(this.locale, 'engine.levelUpTitle', {
+                  level: this.heroLevel,
+                }),
+                body: t(this.locale, 'engine.levelUpBody'),
                 accentHex: '#FFD166',
               });
             }
@@ -712,7 +722,7 @@ export class GameEngine implements GameEngineHandle {
               this.wowSystem.cards.length < 3 &&
               Math.random() < 0.45
             ) {
-              this.grantMidCombatSkillCard('精英掉落');
+              this.grantMidCombatSkillCard(t(this.locale, 'engine.eliteDrop'));
             }
           }
           this.runDirector.recordMonsterKill(Boolean(monster.isTopicElite));
@@ -946,7 +956,9 @@ export class GameEngine implements GameEngineHandle {
     this.pushCombatFeed(
       {
         kind: 'card',
-        title: `🃏 ${sourceLabel}获得技能卡`,
+        title: t(this.locale, 'engine.cardGainedTitle', {
+          source: sourceLabel,
+        }),
         body: card.name,
         badge: card.badge,
         accentHex: '#FFD166',
@@ -1123,8 +1135,12 @@ export class GameEngine implements GameEngineHandle {
       this.pushCombatFeed(
         {
           kind: 'rebuttal',
-          title: `⚔ 本轮反驳焦点`,
-          body: `「${this.activeWaveRebuttal.rebuttalText}」`,
+          title: t(this.locale, 'engine.rebuttalFocusTitle'),
+          body: pickL(
+            this.locale,
+            `"${this.activeWaveRebuttal.rebuttalText}"`,
+            `「${this.activeWaveRebuttal.rebuttalText}」`
+          ),
           keywords: this.activeWaveRebuttal.counterKeywords,
           accentHex: '#F08A6E',
         },
@@ -1143,9 +1159,12 @@ export class GameEngine implements GameEngineHandle {
           kind: 'system',
           title:
             this.runDirector.mode === 'topic'
-              ? `👑 终极决战 · 第 ${wave}/${TOPIC_TOTAL_WAVES} 波`
-              : `👑 第 ${wave} 波 · Boss 降临！`,
-          body: '持续发言击碎 Boss 护盾！',
+              ? t(this.locale, 'engine.bossFinalWave', {
+                  wave,
+                  total: TOPIC_TOTAL_WAVES,
+                })
+              : t(this.locale, 'engine.bossWaveArrive', { wave }),
+          body: t(this.locale, 'engine.bossBreakShieldBody'),
           accentHex: '#D9584E',
         },
         4200
@@ -1165,19 +1184,25 @@ export class GameEngine implements GameEngineHandle {
         }
       );
       this.waveMonstersSpawned = spawned;
+      const adhdNode =
+        this.adhdSystem.getSnapshot()?.currentNode ??
+        this.adhdSystem.getSeedWord();
       this.pushCombatFeed(
         {
           kind: 'system',
           title: opts?.continuous
-            ? `🔥 Wave ${wave} · 怪潮加速！`
+            ? t(this.locale, 'engine.waveRushTitle', { wave })
             : this.runDirector.mode === 'topic'
-              ? `⚔ 第 ${wave}/${TOPIC_TOTAL_WAVES} 波开战`
-              : `⚡ ADHD · Wave ${wave} 开战`,
+              ? t(this.locale, 'engine.waveTopicStart', {
+                  wave,
+                  total: TOPIC_TOTAL_WAVES,
+                })
+              : t(this.locale, 'engine.waveAdhdStart', { wave }),
           body: scaling.triggersRestAfterWave
-            ? '撑过本波即可休整开宝箱！'
+            ? t(this.locale, 'engine.waveSurviveForChest')
             : this.runDirector.mode === 'free' && this.adhdSystem.isActive()
-              ? `从「${this.adhdSystem.getSnapshot()?.currentNode ?? this.adhdSystem.getSeedWord()}」继续有逻辑地往远处跳！`
-              : '怪兽将源源不断涌来，保持语流割草！',
+              ? t(this.locale, 'engine.waveAdhdContinue', { node: adhdNode })
+              : t(this.locale, 'engine.waveKeepFlow'),
           accentHex: '#B5CF6A',
         },
         3600
@@ -1208,18 +1233,35 @@ export class GameEngine implements GameEngineHandle {
     const fallbackArg = prep.arguments[argIdx];
     const isBossWave = nextWave >= TOPIC_TOTAL_WAVES;
 
+    const topicDisplay = topicDef
+      ? pickL(this.locale, topicDef.titleEn, topicDef.titleZh)
+      : '';
     const fallbackRebuttal: WaveRebuttalSnapshot = {
       wave: nextWave,
       isBossWave,
       speakerName: isBossWave
-        ? '👑 杠精枭王 · 终极质询'
-        : `⚔ 反方第 ${nextWave} 波反驳`,
+        ? t(this.locale, 'engine.owlKingFinalQuery')
+        : t(this.locale, 'engine.waveRebuttalSpeaker', { wave: nextWave }),
       rebuttalText:
         fallbackArg?.text ??
-        (topicDef
-          ? `你刚才围绕「${topicDef.titleZh}」说的理由太理想化了，现实里真的行得通吗？`
-          : '你刚才的观点只看到了一面，如果换个立场看，根本站不住脚！'),
-      counterKeywords: fallbackArg?.counterKeywords ?? ['现实', '本质', '例子'],
+        (topicDisplay
+          ? pickL(
+              this.locale,
+              `Your argument on "${topicDisplay}" sounds nice in theory, but does it actually hold up in reality?`,
+              `你刚才围绕「${topicDisplay}」说的理由太理想化了，现实里真的行得通吗？`
+            )
+          : pickL(
+              this.locale,
+              'Your take only looks at one side — flip the perspective and it falls apart!',
+              '你刚才的观点只看到了一面，如果换个立场看，根本站不住脚！'
+            )),
+      counterKeywords:
+        fallbackArg?.counterKeywords ??
+        pickL(
+          this.locale,
+          ['reality', 'evidence', 'example'],
+          ['现实', '本质', '例子']
+        ),
       playerQuoteRef: fallbackQuote,
       source: 'fallback',
     };
@@ -1244,10 +1286,13 @@ export class GameEngine implements GameEngineHandle {
           body: JSON.stringify({
             topicId: this.runDirector.topicId,
             topicTitle: this.runDirector.topicTitle,
-            wave: completedWave,
+            wave: nextWave,
+            completedWave,
             nextWave,
             totalWaves: TOPIC_TOTAL_WAVES,
+            locale: this.locale,
             language: this.locale,
+            isBossWave,
             recentUtterances: utterances,
           }),
           signal: controller.signal,
@@ -1358,10 +1403,20 @@ export class GameEngine implements GameEngineHandle {
     this.audio?.playLevelUp();
     this.lighting?.triggerGoldFlash(0.45);
 
+    const healPart =
+      healedHp > 0
+        ? t(this.locale, 'engine.waveClearedHealPart', { hp: healedHp })
+        : '';
     this.pushCombatFeed({
       kind: 'system',
-      title: `✦ 第 ${completedWave} 波清空 · 树心滋养 +${maxHpGained} 上限`,
-      body: `休整 ${diff.restDurationSec}s${healedHp > 0 ? `，恢复 ${healedHp} HP` : ''}，开启宝箱后将进入铁匠铺！`,
+      title: t(this.locale, 'engine.waveClearedTitle', {
+        wave: completedWave,
+        hp: maxHpGained,
+      }),
+      body: t(this.locale, 'engine.waveClearedBody', {
+        sec: diff.restDurationSec,
+        healPart,
+      }),
       accentHex: '#FFD166',
     });
 
@@ -1462,6 +1517,7 @@ export class GameEngine implements GameEngineHandle {
       difficulty: this.difficulty,
       biomeId: this.currentLayerConfig.biomeId,
       runCoins: this.combat?.collectedCoins ?? 0,
+      locale: this.locale,
     });
     this.intermissionSubStage = 'BLACKSMITH_SHOP';
     this.blacksmithElapsedSec = 0;
@@ -1493,12 +1549,20 @@ export class GameEngine implements GameEngineHandle {
             1.25
           );
         }
+        const autoName = pickL(
+          this.locale,
+          autoRes.item.nameEn,
+          autoRes.item.nameZh
+        );
         this.pushCombatFeed(
           {
             kind: 'loot',
-            title: '⚒ 铁匠自动锻装',
-            body: `自动穿戴「${autoRes.item.nameZh}」(${autoRes.netCost}G)`,
-            badge: '自动买装',
+            title: t(this.locale, 'engine.autoForgeTitle'),
+            body: t(this.locale, 'engine.autoForgeBody', {
+              name: autoName,
+              cost: autoRes.netCost,
+            }),
+            badge: t(this.locale, 'engine.autoForgeBadge'),
             accentHex: '#FFD166',
           },
           4200
@@ -1625,11 +1689,21 @@ export class GameEngine implements GameEngineHandle {
     void _phase;
     this.audio?.playOwlHoot();
     this.lighting?.setBossShieldPressure(true);
+    const baseBossName = pickL(
+      this.locale,
+      boss.config.nameEn,
+      boss.config.name
+    );
+    const displayBossName = boss.isGuardian
+      ? t(this.locale, 'engine.bossPhantom', { name: baseBossName })
+      : baseBossName;
     this.pushCombatFeed(
       {
         kind: 'rebuttal',
-        title: `👑 ${boss.isGuardian ? `${boss.config.name}·幻影` : boss.config.name} 展盾质询`,
-        body: `「${question.line}」`,
+        title: t(this.locale, 'engine.bossShieldQuery', {
+          name: displayBossName,
+        }),
+        body: pickL(this.locale, `"${question.line}"`, `「${question.line}」`),
         keywords: question.counterKeywords.slice(0, 3),
         accentHex: '#F08A6E',
       },
@@ -1811,6 +1885,7 @@ export class GameEngine implements GameEngineHandle {
     const spawnedBoss = this.spawner.spawnBoss(
       {
         isGuardian,
+        locale: this.locale,
         elapsedSec: this.elapsedSec,
         mode: this.runDirector.mode,
         score: this.scoreSystem.getTotalScore(),
@@ -1853,22 +1928,9 @@ export class GameEngine implements GameEngineHandle {
   }
 
   private buildAiHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
+    return {
       'Content-Type': 'application/json',
     };
-    if (this.byokConfig.apiKey?.trim()) {
-      headers['x-ai-api-key'] = this.byokConfig.apiKey.trim();
-    }
-    if (this.byokConfig.baseUrl?.trim()) {
-      headers['x-ai-base-url'] = this.byokConfig.baseUrl.trim();
-    }
-    if (this.byokConfig.llmModelFast?.trim()) {
-      headers['x-llm-model-fast'] = this.byokConfig.llmModelFast.trim();
-    }
-    if (this.byokConfig.llmModelSmart?.trim()) {
-      headers['x-llm-model-smart'] = this.byokConfig.llmModelSmart.trim();
-    }
-    return headers;
   }
 
   private prefetchTopicPrep(topicId: string, topicTitle: string): void {
@@ -2058,10 +2120,14 @@ export class GameEngine implements GameEngineHandle {
     const wowPts = this.combat.addWowScoreBonus(granted.legendary);
     this.pushCombatFeed({
       kind: 'wow',
-      title: `✨ ${granted.bannerType} · 妙语爆发`,
-      body: `「${cleanQuote}」`,
+      title: t(this.locale, 'engine.wowBurstTitle', {
+        type: granted.bannerType,
+      }),
+      body: pickL(this.locale, `"${cleanQuote}"`, `「${cleanQuote}」`),
       points: wowPts,
-      badge: granted.legendary ? '传说' : undefined,
+      badge: granted.legendary
+        ? pickL(this.locale, 'LEGEND', '传说')
+        : undefined,
       accentHex: '#FFD166',
     });
 
@@ -2096,7 +2162,7 @@ export class GameEngine implements GameEngineHandle {
       this.pushCombatFeed(
         {
           kind: 'card',
-          title: `🃏 自动释放绝招卡`,
+          title: t(this.locale, 'engine.autoCastCardTitle'),
           body: granted.autoCastCard.name,
           badge: granted.autoCastCard.badge,
           accentHex: '#FFD166',
@@ -2120,7 +2186,7 @@ export class GameEngine implements GameEngineHandle {
         this.pushCombatFeed(
           {
             kind: 'card',
-            title: `🃏 妙语获得技能卡`,
+            title: t(this.locale, 'engine.wowCardGainedTitle'),
             body: newestCard.name,
             badge: newestCard.badge,
             accentHex: '#FFD166',
@@ -2141,9 +2207,35 @@ export class GameEngine implements GameEngineHandle {
     }
   }
 
-  private handleAiAnalyzeResult(res: AnalyzeResponse): void {
+  private handleAiAnalyzeResult(
+    res: AnalyzeResponseWithAdhd,
+    source: 'llm' | 'fallback' = 'fallback'
+  ): void {
     if (this.destroyed || !this.combat || !this.wowSystem || !this.player) {
       return;
+    }
+
+    // 0. V2.0 Merged ADHD decision from the same `/api/analyze` call
+    if (
+      res.adhdDecision &&
+      this.runDirector.mode === 'free' &&
+      this.adhdSystem.isActive() &&
+      !this.player.dead
+    ) {
+      const adhdScaling = computeWaveScaling(
+        this.runDirector.wave,
+        this.difficulty,
+        'free'
+      );
+      this.adhdSystem.applyMergedDecision(
+        res.adhdDecision,
+        {
+          locale: this.locale,
+          difficultyScoreMult: adhdScaling.scoreMult,
+          onResult: (evt) => this.handleAdhdJudgeResult(evt),
+        },
+        source
+      );
     }
 
     // 1. Channel 2 / 3 async AI defense break (supports regular bubbles AND 'boss' shield!)
@@ -2168,11 +2260,15 @@ export class GameEngine implements GameEngineHandle {
       if (evalRes.bonus > 0) {
         this.audio?.playScoreBonusChime();
         const tag =
-          evalRes.popup?.tag || res.contentEval.highlightTag || '深度表达';
+          evalRes.popup?.tag ||
+          res.contentEval.highlightTag ||
+          t(this.locale, 'engine.aiDeepExpression');
         this.pushCombatFeed({
           kind: 'ai_bonus',
-          title: `✦ AI内容加分 · ${tag}`,
-          body: `表达质量 ${Math.round(res.contentEval.totalQuality)} 分 · 逻辑与信息量俱佳`,
+          title: t(this.locale, 'engine.aiBonusTitle', { tag }),
+          body: t(this.locale, 'engine.aiBonusBody', {
+            quality: Math.round(res.contentEval.totalQuality),
+          }),
           points: evalRes.bonus,
           accentHex: '#FFD166',
         });
@@ -2230,9 +2326,9 @@ export class GameEngine implements GameEngineHandle {
       this.pushCombatFeed(
         {
           kind: 'rebuttal',
-          title: '💢 逻辑断层 · 怪群暴怒！',
+          title: t(this.locale, 'engine.logicSnapTitle'),
           body: evt.decision.bridgeSummary,
-          badge: '连跳中断',
+          badge: t(this.locale, 'engine.logicSnapBadge'),
           accentHex: '#D9584E',
         },
         4600
@@ -2247,7 +2343,9 @@ export class GameEngine implements GameEngineHandle {
         this.pushCombatFeed(
           {
             kind: 'system',
-            title: `🌀 原地打转 · 「${evt.fromNode}」`,
+            title: t(this.locale, 'engine.orbitStayTitle', {
+              node: evt.fromNode,
+            }),
             body: evt.decision.bridgeSummary,
             accentHex: '#F5A84A',
           },
@@ -2262,7 +2360,9 @@ export class GameEngine implements GameEngineHandle {
     const isComeback = evt.decision.verdict === 'comeback';
     const gained = this.scoreSystem.addBonusScore(
       evt.points,
-      isComeback ? '神级圆场' : '思维跃迁'
+      isComeback
+        ? t(this.locale, 'engine.clutchSave')
+        : t(this.locale, 'engine.mindLeap')
     );
     this.audio?.playScoreBonusChime();
     this.lighting?.triggerGoldFlash(isComeback ? 0.65 : 0.35);
@@ -2291,14 +2391,23 @@ export class GameEngine implements GameEngineHandle {
       {
         kind: isComeback ? 'wow' : 'ai_bonus',
         title: isComeback
-          ? `🌀 神级圆场！${evt.fromNode} → ${evt.toNode}`
-          : `⚡ ${evt.fromNode} → ${evt.toNode} · 跨度 ${evt.decision.driftFromSeed}%`,
+          ? t(this.locale, 'engine.clutchSaveTitle', {
+              from: evt.fromNode,
+              to: evt.toNode ?? '',
+            })
+          : t(this.locale, 'engine.mindLeapTitle', {
+              from: evt.fromNode,
+              to: evt.toNode ?? '',
+              drift: evt.decision.driftFromSeed,
+            }),
         body: evt.decision.bridgeSummary,
         points: gained,
         badge: evt.decision.isNewDomain
-          ? `新领域:${evt.decision.domain}`
+          ? t(this.locale, 'engine.newDomainBadge', {
+              domain: evt.decision.domain,
+            })
           : evt.streak >= 2
-            ? `${evt.streak}连跳`
+            ? t(this.locale, 'engine.streakBadge', { streak: evt.streak })
             : undefined,
         accentHex: isComeback ? '#F7B3BE' : '#FFD166',
       },
@@ -2306,7 +2415,11 @@ export class GameEngine implements GameEngineHandle {
     );
 
     if (evt.triggersCardReward) {
-      this.grantMidCombatSkillCard(isComeback ? '神级圆场' : '跨界跃迁');
+      this.grantMidCombatSkillCard(
+        isComeback
+          ? t(this.locale, 'engine.clutchSave')
+          : t(this.locale, 'engine.crossDomainLeap')
+      );
     }
 
     this.pushSnapshotNow();
@@ -2411,7 +2524,7 @@ export class GameEngine implements GameEngineHandle {
       if (utterance.text.trim()) {
         this.pushCombatFeed({
           kind: 'utterance',
-          title: '🎙 休整试声',
+          title: t(this.locale, 'engine.restMicCheck'),
           body: utterance.text.trim(),
           accentHex: '#9BE0D8',
         });
@@ -2437,12 +2550,18 @@ export class GameEngine implements GameEngineHandle {
         {
           kind: 'utterance',
           title: result.density.isCrit
-            ? `🔥 暴击 (${result.density.bulletCount} 弹)`
-            : `🎙 发言 (${result.density.bulletCount} 弹)`,
+            ? t(this.locale, 'engine.utteranceCrit', {
+                count: result.density.bulletCount,
+              })
+            : t(this.locale, 'engine.utteranceSpeak', {
+                count: result.density.bulletCount,
+              }),
           body: trimmedText,
           keywords: result.density.contentUnits.slice(0, 4),
           points: result.instantLangScore,
-          badge: utterance.isCharged ? '蓄力' : undefined,
+          badge: utterance.isCharged
+            ? t(this.locale, 'engine.chargedBadge')
+            : undefined,
           accentHex: result.density.isCrit ? '#FFD166' : '#9BE0D8',
         },
         3600
@@ -2456,7 +2575,7 @@ export class GameEngine implements GameEngineHandle {
         this.wowSystem.cards.length < 3
       ) {
         this.validUtterancesSinceCard = 0;
-        this.grantMidCombatSkillCard('连贯表达');
+        this.grantMidCombatSkillCard(t(this.locale, 'engine.fluentFlow'));
       }
 
       // ADHD Mode: feed valid utterances into asynchronous sliding-window Logic Drift Judge!
@@ -2495,10 +2614,10 @@ export class GameEngine implements GameEngineHandle {
         this.camera.addShake(3.2, 0.2);
         this.pushCombatFeed({
           kind: 'rebuttal',
-          title: '⚡ 精准反驳破防！',
-          body: '命中本波反方弱点关键词，全场敌人震慑眩晕！',
+          title: t(this.locale, 'engine.guardBreakTitle'),
+          body: t(this.locale, 'engine.guardBreakBody'),
           points: breakPts,
-          badge: '破防',
+          badge: t(this.locale, 'engine.guardBreakBadge'),
           accentHex: '#FFD166',
         });
       }
@@ -2509,7 +2628,11 @@ export class GameEngine implements GameEngineHandle {
       const quoteSnippet =
         utterance.wowQuote?.trim() ||
         utterance.text.trim().slice(0, 20) ||
-        '甜豆花才是早餐的灵魂！';
+        pickL(
+          this.locale,
+          "Hot dogs have a bun and a filling, so structurally they're basically tacos.",
+          '甜豆花才是早餐的灵魂！'
+        );
       this.applyWowReward({
         wowType,
         score: 4,
@@ -2535,7 +2658,7 @@ export class GameEngine implements GameEngineHandle {
     }
 
     // Non-blocking STT error toast (auto-clears after 6s)
-    this.sttNotice = formatSttNotice(err);
+    this.sttNotice = formatSttNotice(err, this.locale);
     this.sttNoticeTimer = 6.0;
     this.pushSnapshotNow();
   }
@@ -3041,12 +3164,19 @@ export class GameEngine implements GameEngineHandle {
             if (spawnedTreasure) {
               this.audio?.playBuffChime();
               this.lighting?.triggerGoldFlash(0.3);
+              const treasureName = pickL(
+                this.locale,
+                spawnedTreasure.config.nameEn,
+                spawnedTreasure.config.name
+              );
               this.pushCombatFeed(
                 {
                   kind: 'loot',
-                  title: `✨ 宝藏怪「${spawnedTreasure.config.name}」出没！`,
-                  body: '12秒内击杀必掉 50 金币 + 回血露珠！',
-                  badge: '宝藏怪',
+                  title: t(this.locale, 'engine.treasureSpawnTitle', {
+                    name: treasureName,
+                  }),
+                  body: t(this.locale, 'engine.treasureSpawnBody'),
+                  badge: t(this.locale, 'engine.treasureBadge'),
                   accentHex: '#FFD166',
                 },
                 4400
@@ -3064,8 +3194,8 @@ export class GameEngine implements GameEngineHandle {
             this.pushCombatFeed(
               {
                 kind: 'system',
-                title: '🔥 最后 15 秒 · 弹幕狂潮！',
-                body: '刷怪加速！撑住就能开箱逛铁匠铺！',
+                title: t(this.locale, 'engine.final15sTitle'),
+                body: t(this.locale, 'engine.final15sBody'),
                 accentHex: '#F08A6E',
               },
               3800
@@ -3107,8 +3237,16 @@ export class GameEngine implements GameEngineHandle {
               this.pushCombatFeed(
                 {
                   kind: 'system',
-                  title: '✦ 怪潮平息 · 清理残兵准备开箱！',
-                  body: '清完场上剩余怪兽即可进入休整开启随机宝箱',
+                  title: pickL(
+                    this.locale,
+                    '✦ Swarm Clearing · Finish Stragglers for Chest!',
+                    '✦ 怪潮平息 · 清理残兵准备开箱！'
+                  ),
+                  body: pickL(
+                    this.locale,
+                    'Clear the remaining foes to unlock the Supply Chest & Forge.',
+                    '清完场上剩余怪兽即可进入休整开启随机宝箱'
+                  ),
                   accentHex: '#FFD166',
                 },
                 3800
@@ -3192,6 +3330,11 @@ export class GameEngine implements GameEngineHandle {
         }
       }
 
+      const adhdContext =
+        this.runDirector.mode === 'free' && this.adhdSystem.isActive()
+          ? this.adhdSystem.getAnalyzeContext()
+          : null;
+
       this.aiQueue.update(effectiveDt, {
         locale: this.locale,
         mode: this.runDirector.mode,
@@ -3199,6 +3342,7 @@ export class GameEngine implements GameEngineHandle {
         activeBubbles,
         wowOnCooldown: this.getEffectiveWowCooldownRemaining() > 0,
         needStrawman,
+        adhdContext,
         getLiveBubbleIds: () => {
           const ids = new Set<string>();
           for (let i = 0; i < this.monsters.length; i++) {
@@ -3209,8 +3353,8 @@ export class GameEngine implements GameEngineHandle {
           }
           return ids;
         },
-        onResult: (res) => {
-          this.handleAiAnalyzeResult(res);
+        onResult: (res, src) => {
+          this.handleAiAnalyzeResult(res, src);
         },
       });
     }
@@ -3632,7 +3776,7 @@ export class GameEngine implements GameEngineHandle {
             fromFloor: 0,
             toFloor: 1,
             nextLayerId: L1_ROOTS_LAYER.id,
-            nextLayerName: L1_ROOTS_LAYER.name,
+            nextLayerName: getLayerName(L1_ROOTS_LAYER, this.locale),
             themeHex: '#2C5234',
             quoteIndex: 0,
             elapsedSec: Math.max(
@@ -3716,13 +3860,21 @@ export class GameEngine implements GameEngineHandle {
       runPhase,
       floor: isTutorialActive ? 0 : this.runDirector.floor,
       layerId: this.currentLayerConfig.id,
-      layerName: this.currentLayerConfig.name,
+      layerName: getLayerName(this.currentLayerConfig, this.locale),
       layerIntroTitle:
         !isTutorialActive &&
         (runPhase === 'LAYER_INTRO' || runPhase === 'RUN_INTRO')
           ? this.runDirector.mode === 'free'
-            ? `⚡ ADHD 起点：${this.adhdSystem.getSnapshot()?.seedEmoji ?? '⚡'} ${this.adhdSystem.getSeedWord()}`
-            : `${this.runDirector.topicTitle || '辩论赛'} · 论战开始！`
+            ? pickL(
+                this.locale,
+                `⚡ ADHD Seed: ${this.adhdSystem.getSnapshot()?.seedEmoji ?? '⚡'} ${this.adhdSystem.getSeedWord()}`,
+                `⚡ ADHD 起点：${this.adhdSystem.getSnapshot()?.seedEmoji ?? '⚡'} ${this.adhdSystem.getSeedWord()}`
+              )
+            : pickL(
+                this.locale,
+                `${this.runDirector.topicTitle || 'Hot Take Arena'} · Debate Begins!`,
+                `${this.runDirector.topicTitle || '辩论赛'} · 论战开始！`
+              )
           : null,
       heroLevel: this.heroLevel,
       score: scoreSnap.totalScore,
@@ -3809,7 +3961,10 @@ export class GameEngine implements GameEngineHandle {
       elitesShaken: isTutorialActive ? false : this.runDirector.isElitesShaken,
       portraitTransition: isTutorialActive
         ? tutorialPortrait
-        : this.runDirector.getPortraitTransitionSnapshot(this.heroLevel),
+        : this.runDirector.getPortraitTransitionSnapshot(
+            this.heroLevel,
+            this.locale
+          ),
       freeDurationSec: this.runDirector.freeDurationSec,
       remainingTimeSec: isTutorialActive
         ? null
@@ -3824,7 +3979,9 @@ export class GameEngine implements GameEngineHandle {
         : this.upgradeSystem.getCurrentChoices(),
       shop: isTutorialActive ? null : this.shopSystem.getSnapshot(),
       ownedUpgrades: this.upgradeSystem.getOwnedSnapshot(),
-      boss: isTutorialActive ? null : (activeBoss?.getBossSnapshot() ?? null),
+      boss: isTutorialActive
+        ? null
+        : (activeBoss?.getBossSnapshot(this.locale) ?? null),
       tutorial: this.tutorial.getSnapshot(this.locale),
       dead: this.player.dead,
       elapsedSec: this.elapsedSec,
@@ -3894,6 +4051,10 @@ export class GameEngine implements GameEngineHandle {
     if (opts?.locale && opts.locale !== this.locale) {
       this.locale = opts.locale;
       this.combat.setLocale(opts.locale);
+      this.fx?.setLocale(opts.locale);
+      this.scoreSystem.setLocale(opts.locale);
+      this.equipmentSystem.setLocale(opts.locale);
+      this.adhdSystem.setLocale(opts.locale);
     }
 
     this.runFinishedNotified = false;
@@ -4163,7 +4324,11 @@ export class GameEngine implements GameEngineHandle {
         this.activeWaveRebuttal = {
           wave: 1,
           isBossWave: false,
-          speakerName: '⚔ 开场辩题立场',
+          speakerName: pickL(
+            this.locale,
+            '⚔ Opening Debate Stance',
+            '⚔ 开场辩题立场'
+          ),
           rebuttalText: openingArg.text,
           counterKeywords: openingArg.counterKeywords,
           source: 'fallback',
@@ -4171,7 +4336,7 @@ export class GameEngine implements GameEngineHandle {
       }
     } else {
       this.topicPrep = null;
-      const randomSeed = pickRandomAdhdSeed();
+      const randomSeed = pickRandomAdhdSeed(null, this.locale);
       const seedWord =
         opts.adhdSeedWord?.trim() ||
         (this.locale === 'en-US' ? randomSeed.wordEn : randomSeed.wordZh);
@@ -4200,16 +4365,30 @@ export class GameEngine implements GameEngineHandle {
     this.player.reset(center.x, center.y);
     this.activeVoice?.setMode('active');
 
+    const diffLabel = pickL(this.locale, diffPreset.labelEn, diffPreset.labelZh);
+    const chosenLayerName = getLayerName(chosenLayer, this.locale);
     this.pushCombatFeed({
       kind: 'system',
       title:
         mode === 'topic'
-          ? `${diffPreset.labelZh} · ${chosenLayer.name}`
-          : `⚡ ADHD 起点：${this.adhdSystem.getSnapshot()?.seedEmoji ?? '⚡'} ${this.adhdSystem.getSeedWord()}`,
+          ? `${diffLabel} · ${chosenLayerName}`
+          : pickL(
+              this.locale,
+              `⚡ ADHD Seed: ${this.adhdSystem.getSnapshot()?.seedEmoji ?? '⚡'} ${this.adhdSystem.getSeedWord()}`,
+              `⚡ ADHD 起点：${this.adhdSystem.getSnapshot()?.seedEmoji ?? '⚡'} ${this.adhdSystem.getSeedWord()}`
+            ),
       body:
         mode === 'topic'
-          ? `辩论议题：「${topicTitle}」 · 连续割草开箱论战！`
-          : '顺着逻辑往远处发散联想，越远分越高；生硬硬跳会激怒怪群！',
+          ? pickL(
+              this.locale,
+              `Topic: "${topicTitle}" — Speak to strike & conquer the waves!`,
+              `辩论议题：「${topicTitle}」 · 连续割草开箱论战！`
+            )
+          : pickL(
+              this.locale,
+              'Drift logically farther for bigger multipliers — abrupt jumps enrage the swarm!',
+              '顺着逻辑往远处发散联想，越远分越高；生硬硬跳会激怒怪群！'
+            ),
       accentHex: diffPreset.accentHex,
     });
 
@@ -4304,11 +4483,24 @@ export class GameEngine implements GameEngineHandle {
       18,
       1.25
     );
+    const boughtGearName = pickL(
+      this.locale,
+      res.item.nameEn,
+      res.item.nameZh
+    );
     this.pushCombatFeed(
       {
         kind: 'loot',
-        title: `⚒ 装备「${res.item.nameZh}」`,
-        body: `消耗 ${res.netCost}G · 战力 ${res.item.gearPower}`,
+        title: pickL(
+          this.locale,
+          `⚒ Equipped "${boughtGearName}"`,
+          `⚒ 装备「${boughtGearName}」`
+        ),
+        body: pickL(
+          this.locale,
+          `Spent ${res.netCost}G · PWR ${res.item.gearPower}`,
+          `消耗 ${res.netCost}G · 战力 ${res.item.gearPower}`
+        ),
         accentHex: '#FFD166',
       },
       3800
@@ -4345,6 +4537,7 @@ export class GameEngine implements GameEngineHandle {
       difficulty: this.difficulty,
       biomeId: this.currentLayerConfig.biomeId,
       runCoins: this.combat.collectedCoins,
+      locale: this.locale,
     });
     if (!res.ok) return;
 
@@ -4684,7 +4877,7 @@ export class GameEngine implements GameEngineHandle {
 
     const added = this.scoreSystem.addBonusScore(
       Math.max(100, Math.round(points)),
-      '调试加分'
+      pickL(this.locale, 'Debug Bonus', '调试加分')
     );
     if (added > 0) {
       this.audio?.playScoreBonusChime();
@@ -4742,6 +4935,10 @@ export class GameEngine implements GameEngineHandle {
   setLocale(locale: LocaleCode): void {
     this.locale = locale;
     this.combat?.setLocale(locale);
+    this.fx?.setLocale(locale);
+    this.scoreSystem.setLocale(locale);
+    this.equipmentSystem.setLocale(locale);
+    this.adhdSystem.setLocale(locale);
     if (this.activeSpark !== null) {
       const refreshed = pickRandomSpark(locale, null);
       this.activeSpark = refreshed;
@@ -4943,7 +5140,7 @@ export class GameEngine implements GameEngineHandle {
           ? this.runDirector.wave
           : this.runDirector.floor,
       maxLayerId: this.currentLayerConfig.id,
-      maxLayerName: this.currentLayerConfig.name,
+      maxLayerName: getLayerName(this.currentLayerConfig, this.locale),
       altitudeMeters: 0,
       durationSec: Math.round(this.elapsedSec),
       kills: this.combat?.kills ?? 0,
@@ -5124,7 +5321,13 @@ export class GameEngine implements GameEngineHandle {
       return;
     }
 
-    const cleanQuote = quote?.trim() || '甜豆花才是早餐的灵魂！';
+    const cleanQuote =
+      quote?.trim() ||
+      pickL(
+        this.locale,
+        "Hot dogs have a bun and a filling, so structurally they're basically tacos.",
+        '甜豆花才是早餐的灵魂！'
+      );
     const seq = ++this.syntheticMockSeq;
     const utterance: UtteranceResult = {
       id: `debug-wow-${seq}`,

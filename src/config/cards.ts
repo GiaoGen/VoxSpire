@@ -10,6 +10,7 @@ export interface WowRewardSpec {
   badgeEn: string;
   iconPath: string;
   description: string;
+  descriptionEn: string;
 }
 
 export const WOW_REWARD_MAP: Record<WowType, WowRewardSpec> = {
@@ -23,6 +24,8 @@ export const WOW_REWARD_MAP: Record<WowType, WowRewardSpec> = {
     badgeEn: '✨ Brilliant Analogy!',
     iconPath: '/assets/ui/card_meteor.png',
     description: '召唤刻着原话的巨型橡果，全屏巨额伤害清空普通杂兵',
+    descriptionEn:
+      'Drops a giant inscribed acorn for massive full-screen AoE damage',
   },
   HUMOR: {
     wowType: 'HUMOR',
@@ -34,6 +37,8 @@ export const WOW_REWARD_MAP: Record<WowType, WowRewardSpec> = {
     badgeEn: '✨ Humor Crit!',
     iconPath: '/assets/ui/card_storm.png',
     description: '3道落叶旋风绕身6秒，绞杀近身怪并吸取金币',
+    descriptionEn:
+      '3 leaf cyclones orbit you for 6s, shredding foes & pulling coins',
   },
   STORY: {
     wowType: 'STORY',
@@ -45,6 +50,8 @@ export const WOW_REWARD_MAP: Record<WowType, WowRewardSpec> = {
     badgeEn: '✨ Vivid Detail!',
     iconPath: '/assets/ui/card_frost.png',
     description: '霜露冻结全场4秒，并立刻回满灵感槽',
+    descriptionEn:
+      'Freezes all enemies for 4s and instantly refills Inspiration',
   },
   INSIGHT: {
     wowType: 'INSIGHT',
@@ -55,6 +62,7 @@ export const WOW_REWARD_MAP: Record<WowType, WowRewardSpec> = {
     badgeEn: '✨ Deep Insight!',
     iconPath: '/assets/ui/card_charge.png',
     description: '8秒内伤害×1.5、字弹数量×2',
+    descriptionEn: '8s buff: 1.5x damage and 2x word bullets',
   },
   REBUTTAL: {
     wowType: 'REBUTTAL',
@@ -65,5 +73,7 @@ export const WOW_REWARD_MAP: Record<WowType, WowRewardSpec> = {
     badgeEn: '✨ Sharp Rebuttal!',
     iconPath: '/assets/ui/card_speechless.png',
     description: '8秒全场减速50%且易伤25%，论战中直接震碎枭王护盾',
+    descriptionEn:
+      '8s debuff: -50% enemy speed, +25% dmg taken; shatters Owl King shield',
   },
 };

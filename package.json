@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "check:i18n": "node scripts/check-i18n.mjs",
     "test": "vitest run --passWithNoTests",
     "art": "node scripts/art/pixelize.mjs && node scripts/art/palette-swap.mjs && node scripts/art/preview.mjs",
     "assets": "node scripts/gen-assets.mjs && node scripts/gen-v11-assets.mjs && node scripts/gen-v13-assets.mjs && node scripts/check-palette.mjs"

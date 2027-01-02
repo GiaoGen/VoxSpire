@@ -3,11 +3,28 @@
  */
 
 const SENSE_VOICE_TAG_RE = /<\|[^|]*\|>/g;
+const IN_WORD_APOSTROPHE_RE = /([a-z])['’]([a-z])/gi;
 const PUNCTUATION_AND_SYMBOLS_RE = /[^\p{L}\p{N}\s]+/gu;
 const ASCII_ONLY_RE = /^[a-z0-9\s]+$/i;
 
 function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Strips apostrophes inside English contractions (`don't -> dont`, `i'm -> im`,
+ * `it's -> its`, `can't -> cant`, `you're -> youre`, `we've -> weve`, `they'll -> theyll`)
+ * before punctuation splitting so contractions are never fractured into bogus tokens like `don` + `t`.
+ */
+export function normalizeEnglishContractions(text: string): string {
+  let out = text;
+  let next = out.replace(IN_WORD_APOSTROPHE_RE, '$1$2');
+  // Second pass handles chained contractions like `wouldn't've`
+  while (next !== out) {
+    out = next;
+    next = out.replace(IN_WORD_APOSTROPHE_RE, '$1$2');
+  }
+  return out;
 }
 
 /**
@@ -21,8 +38,8 @@ export function stripSenseVoiceTags(raw: string): string {
 /**
  * Builds a deterministic text cleaner that:
  * 1. Strips SenseVoice tags
- * 2. Lowercases text
- * 3. Replaces punctuation/symbols with spaces
+ * 2. Lowercases text and normalizes English contractions (e.g. `don't` -> `dont`)
+ * 3. Replaces remaining punctuation/symbols with spaces
  * 4. Iteratively removes configured fillers (longest-first; ASCII fillers respect
  *    alphanumeric word boundaries so substrings inside real words like `weather`
  *    or `scarcer` are never corrupted)
@@ -34,7 +51,12 @@ export function buildFillerRemover(
   const uniqueNormalized = Array.from(
     new Set(
       fillers
-        .map((f) => f.trim().toLowerCase().replace(/\s+/g, ' '))
+        .map((f) =>
+          normalizeEnglishContractions(f.trim().toLowerCase()).replace(
+            /\s+/g,
+            ' '
+          )
+        )
         .filter((f) => f.length > 0)
     )
   ).sort((a, b) => b.length - a.length);
@@ -71,8 +93,7 @@ export function buildFillerRemover(
       : null;
 
   return (text: string): string => {
-    let out = stripSenseVoiceTags(text)
-      .toLowerCase()
+    let out = normalizeEnglishContractions(stripSenseVoiceTags(text).toLowerCase())
       .replace(PUNCTUATION_AND_SYMBOLS_RE, ' ')
       .replace(/\s+/g, ' ')
       .trim();

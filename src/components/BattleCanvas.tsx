@@ -23,6 +23,8 @@ import {
   getWeaponTierForLevel,
   useMetaStore,
 } from '@/store/useMetaStore';
+import { t as translateForLocale } from '@/locales/i18n';
+import { useT } from '@/locales/useT';
 import BattleHUD from '@/components/BattleHUD';
 import CombatFeedRail from '@/components/CombatFeedRail';
 import TelemetryOverlay from '@/components/TelemetryOverlay';
@@ -82,6 +84,7 @@ export default function BattleCanvas({
   const metaByok = useMetaStore((s) => s.settings.byok);
   const metaCameraMotion = useMetaStore((s) => s.settings.cameraMotion);
   const metaAutoBuyEquipment = useMetaStore((s) => s.settings.autoBuyEquipment);
+  const { t } = useT();
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -267,8 +270,11 @@ export default function BattleCanvas({
         }
       } catch (err) {
         if (!disposed) {
+          const activeLocale = useMetaStore.getState().settings.locale;
           const message =
-            err instanceof Error ? err.message : 'GameEngine 初始化失败';
+            err instanceof Error
+              ? err.message
+              : translateForLocale(activeLocale, 'hud.engineInitFallback');
           setInitError(message);
         }
       }
@@ -546,7 +552,9 @@ export default function BattleCanvas({
           <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#141A16]/80">
             <div className="border-2 border-[#5A3D30] bg-[#1F2A22] px-5 py-3 text-center">
               <div className="text-sm text-[#FFD166]">
-                正在唤醒 {isTutorial ? 'L0 · 树下营地' : snapshot.layerName}...
+                {t('hud.loadingLayer', {
+                  layer: isTutorial ? t('brand.campTag') : snapshot.layerName,
+                })}
               </div>
               <div className="mt-1 font-pixel-8 text-[10px] text-[#DFC9A4]">
                 LOADING PIXEL ASSETS &amp; AUDIO SYNTH
@@ -559,7 +567,9 @@ export default function BattleCanvas({
         {initError && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#141A16]/90 p-4">
             <div className="max-w-md border-2 border-[#D9584E] bg-[#1F2A22] px-5 py-4 text-center">
-              <div className="text-sm text-[#F08A6E]">引擎初始化异常</div>
+              <div className="text-sm text-[#F08A6E]">
+                {t('hud.engineInitError')}
+              </div>
               <p className="mt-2 break-words text-xs text-[#DFC9A4]">
                 {initError}
               </p>

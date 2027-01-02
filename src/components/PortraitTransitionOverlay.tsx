@@ -4,53 +4,41 @@
 import React from 'react';
 import { HERO_CONFIGS } from '@/config/characters';
 import type { GameEngineHandle, HeroId } from '@/game/core/types';
+import { pickL, t as translateForLocale, type LocaleId } from '@/locales/i18n';
 import { useGameStore } from '@/store/useGameStore';
 
 interface PortraitTransitionOverlayProps {
   engineRef: React.RefObject<GameEngineHandle | null>;
 }
 
-const HERO_BATTLE_LINES_ZH: Record<HeroId, readonly [string, string, string, string]> = {
-  acorn_knight: [
-    '言锋所指，密林皆开！',
-    '真理之刃，从不退缩半步！',
-    '区区诡辩，一剑破之！',
-    '树冠之上，自有回响！',
-  ],
-  firefly_weaver: [
-    '以思辨为光，照亮更高树冠！',
-    '萤火虽微，聚而成星河！',
-    '每一句真言，都会织就破晓！',
-    '听见了吗？那是森林的共鸣！',
-  ],
-  feather_ranger: [
-    '下一层的风，会更喧嚣吗？',
-    '瞄准逻辑破绽，箭无虚发！',
-    '顺风疾驰，越过这片叶海！',
-    '好戏还在云顶等着呢！',
-  ],
-};
-
-const HERO_BATTLE_LINES_EN: Record<HeroId, readonly [string, string, string, string]> = {
-  acorn_knight: [
-    'Where words strike true, the forest parts!',
-    'The blade of logic never yields an inch!',
-    'Mere sophistry shatters in one swing!',
-    'Higher up the canopy, our voice echoes!',
-  ],
-  firefly_weaver: [
-    'Weave thought into light across the canopy!',
-    'Small sparks gather into a blazing galaxy!',
-    'Every true phrase weaves the coming dawn!',
-    'Listen closely—the ancient tree answers!',
-  ],
-  feather_ranger: [
-    'Will the wind howl louder on the next tier?',
-    'Lock onto the flaw—every arrow hits home!',
-    'Ride the breeze straight past the boughs!',
-    'The real duel awaits above the clouds!',
-  ],
-};
+function getHeroBattleLine(
+  heroId: HeroId,
+  quoteIndex: number,
+  locale: LocaleId
+): string {
+  const lines: readonly string[] =
+    heroId === 'acorn_knight'
+      ? [
+          pickL(locale, 'Where words strike true, the forest parts!', '言锋所指，密林皆开！'),
+          pickL(locale, 'The blade of logic never yields an inch!', '真理之刃，从不退缩半步！'),
+          pickL(locale, 'Mere sophistry shatters in one swing!', '区区诡辩，一剑破之！'),
+          pickL(locale, 'Higher up the canopy, our voice echoes!', '树冠之上，自有回响！'),
+        ]
+      : heroId === 'firefly_weaver'
+        ? [
+            pickL(locale, 'Weave thought into light across the canopy!', '以思辨为光，照亮更高树冠！'),
+            pickL(locale, 'Small sparks gather into a blazing galaxy!', '萤火虽微，聚而成星河！'),
+            pickL(locale, 'Every true phrase weaves the coming dawn!', '每一句真言，都会织就破晓！'),
+            pickL(locale, 'Listen closely — the ancient tree answers!', '听见了吗？那是森林的共鸣！'),
+          ]
+        : [
+            pickL(locale, 'Will the wind howl louder on the next tier?', '下一层的风，会更喧嚣吗？'),
+            pickL(locale, 'Lock onto the flaw — every arrow hits home!', '瞄准逻辑破绽，箭无虚发！'),
+            pickL(locale, 'Ride the breeze straight past the boughs!', '顺风疾驰，越过这片叶海！'),
+            pickL(locale, 'The real duel awaits above the clouds!', '好戏还在云顶等着呢！'),
+          ];
+  return lines[quoteIndex % lines.length];
+}
 
 const SPEED_LINES = [
   { top: '12%', width: '48%', left: '52%', color: '#FFF1B8', opacity: 0.45 },
@@ -87,12 +75,10 @@ export default function PortraitTransitionOverlay({
   }
 
   const info = snapshot.portraitTransition;
-  const isEn = snapshot.locale === 'en-US';
+  const locale: LocaleId = snapshot.locale === 'zh-CN' ? 'zh-CN' : 'en-US';
+  const isEn = locale !== 'zh-CN';
   const hero = HERO_CONFIGS[info.heroId];
-  const lines = isEn
-    ? HERO_BATTLE_LINES_EN[info.heroId]
-    : HERO_BATTLE_LINES_ZH[info.heroId];
-  const battleLine = lines[info.quoteIndex % lines.length];
+  const battleLine = getHeroBattleLine(info.heroId, info.quoteIndex, locale);
 
   // Progress 0..1 across 2.0s cut-in
   const t = Math.max(0, Math.min(1, info.elapsedSec / Math.max(0.1, info.durationSec)));
@@ -109,7 +95,7 @@ export default function PortraitTransitionOverlay({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={isEn ? 'Stage Clear Transition' : '突破切层转场演出'}
+      aria-label={translateForLocale(locale, 'transition.aria')}
       onClick={() => {
         if (info.canSkip) {
           engineRef.current?.skipPortraitTransition();
@@ -212,9 +198,7 @@ export default function PortraitTransitionOverlay({
             style={{ boxShadow: '3px 3px 0 #2A1A14' }}
           >
             <span className="inline-block h-2 w-2 bg-[#FFD166]" />
-            <span>
-              {isEn ? 'STAGE CLEAR · BREAKTHROUGH' : 'STAGE CLEAR · 突破成功'}
-            </span>
+            <span>{translateForLocale(locale, 'transition.stageClear')}</span>
           </div>
 
           {/* Next Layer Big Headline */}
@@ -222,16 +206,16 @@ export default function PortraitTransitionOverlay({
             className="w-full border-2 border-[#3B2621] bg-[#141A16]/90 px-4 py-2.5"
             style={{ boxShadow: '4px 4px 0 #2A1A14' }}
           >
-            <div className="font-pixel-8 text-[10px] tracking-wider text-[#B5CF6A]">
-              {isEn
-                ? `ADVANCING TO FLOOR ${info.toFloor}`
-                : `即将进入第 ${info.toFloor} 层`}
+            <div className="font-pixel-12 text-[11px] tracking-wider text-[#B5CF6A]">
+              {translateForLocale(locale, 'transition.enteringFloor', {
+                floor: info.toFloor,
+              })}
             </div>
             <h2 className="mt-1 text-lg font-bold tracking-wider text-[#FFF8E7] sm:text-2xl">
               {info.nextLayerName}
             </h2>
             <p className="mt-1.5 border-t border-[#3B2621] pt-1.5 text-xs text-[#FFF1B8] sm:text-sm">
-              「{battleLine}」
+              {pickL(locale, `“${battleLine}”`, `「${battleLine}」`)}
             </p>
           </div>
 
@@ -241,8 +225,8 @@ export default function PortraitTransitionOverlay({
               className="border-2 border-[#C2973F] bg-[#141A16]/92 px-2.5 py-1 text-[#FFD166]"
               style={{ boxShadow: '2px 2px 0 #2A1A14' }}
             >
-              {isEn ? 'SCORE' : '当前总分'}{' '}
-              <strong className="font-pixel-12 text-[#FFF8E7]">
+              {translateForLocale(locale, 'common.score')}{' '}
+              <strong className="font-pixel-tabular text-[#FFF8E7]">
                 {info.score.toLocaleString()}
               </strong>
             </span>
@@ -250,7 +234,7 @@ export default function PortraitTransitionOverlay({
               className="border-2 border-[#86AE4C] bg-[#1E3A2A]/92 px-2.5 py-1 text-[#B5CF6A]"
               style={{ boxShadow: '2px 2px 0 #2A1A14' }}
             >
-              {isEn ? 'HERO' : '英雄等级'}{' '}
+              {translateForLocale(locale, 'common.level')}{' '}
               <strong className="text-[#FFF1B8]">Lv.{info.heroLevel}</strong>
             </span>
           </div>
@@ -263,11 +247,9 @@ export default function PortraitTransitionOverlay({
                 style={{ width: `${Math.round(t * 100)}%` }}
               />
             </div>
-            <span className="shrink-0 font-pixel-8 text-[10px] text-[#DFC9A4]">
+            <span className="shrink-0 font-pixel-12 text-[11px] text-[#DFC9A4]">
               {info.canSkip
-                ? isEn
-                  ? 'CLICK / SPACE TO SKIP »'
-                  : '点击 / Space 跳过 »'
+                ? translateForLocale(locale, 'transition.skipHint')
                 : '...'}
             </span>
           </div>

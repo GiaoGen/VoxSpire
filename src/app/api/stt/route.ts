@@ -1,29 +1,49 @@
 import { checkRateLimit, getClientIp } from '@/ai/rateLimit';
-import { stripSenseVoiceTags } from '@/combat-math/fillers';
+import {
+  STT_MAX_AUDIO_BYTES,
+  STT_MIN_AUDIO_BYTES,
+  isFreeChromeWebSpeechDefault,
+  resolveSttProviderChain,
+  routeSttTranscription,
+} from '@/server/sttRouter';
 
 export const runtime = 'nodejs';
 
-const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
-const UPSTREAM_TIMEOUT_MS = 5000;
-const DEFAULT_BASE_URL = 'https://api.siliconflow.cn/v1';
-const DEFAULT_STT_MODEL = 'FunAudioLLM/SenseVoiceSmall';
+function buildBaseHeaders(): Record<string, string> {
+  return {
+    'X-Free-Chrome-WebSpeech': isFreeChromeWebSpeechDefault()
+      ? 'true'
+      : 'false',
+  };
+}
 
-function isValidHttpUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+/**
+ * Lightweight STT health & feature-flag probe for clients.
+ */
+export async function GET(): Promise<Response> {
+  const providers = resolveSttProviderChain();
+  const freeChromeWebSpeechDefault = isFreeChromeWebSpeechDefault();
+  return Response.json(
+    {
+      ok: true,
+      available: providers.length > 0,
+      providers,
+      freeChromeWebSpeechDefault,
+    },
+    {
+      status: 200,
+      headers: buildBaseHeaders(),
+    }
+  );
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const byokKey = req.headers.get('x-ai-api-key')?.trim() ?? '';
-  const byokBaseUrl = req.headers.get('x-ai-base-url')?.trim() ?? '';
-  const byokModel = req.headers.get('x-stt-model')?.trim() ?? '';
+  const baseHeaders = buildBaseHeaders();
 
+  // Security redline: never accept client-supplied x-ai-api-key / x-ai-base-url
+  // headers (prevents SSRF and daily budget bypass).
   const ip = getClientIp(req);
-  const rate = checkRateLimit('stt', ip, { isByok: Boolean(byokKey) });
+  const rate = checkRateLimit('stt', ip);
   if (!rate.allowed) {
     return Response.json(
       {
@@ -34,29 +54,10 @@ export async function POST(req: Request): Promise<Response> {
       {
         status: 429,
         headers: {
+          ...baseHeaders,
           'Retry-After': String(rate.retryAfterSec),
         },
       }
-    );
-  }
-
-  const apiKey = byokKey || process.env.SILICONFLOW_API_KEY?.trim() || '';
-  const baseUrl = (
-    byokBaseUrl ||
-    process.env.SILICONFLOW_BASE_URL?.trim() ||
-    DEFAULT_BASE_URL
-  ).replace(/\/+$/, '');
-  const model =
-    byokModel || process.env.STT_MODEL?.trim() || DEFAULT_STT_MODEL;
-
-  if (!apiKey) {
-    return Response.json(
-      {
-        ok: false,
-        error: 'STT_UNAVAILABLE',
-        message: '语音识别服务暂未就绪，可使用浏览器自带识别或文本模拟模式',
-      },
-      { status: 200 }
     );
   }
 
@@ -67,10 +68,10 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json(
       {
         ok: false,
-        error: 'INVALID_FORM_DATA',
-        message: '无法解析音频表单数据',
+        error: 'Invalid multipart form data.',
+        code: 'INVALID_FORM_DATA',
       },
-      { status: 400 }
+      { status: 400, headers: baseHeaders }
     );
   }
 
@@ -82,119 +83,70 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json(
       {
         ok: false,
-        error: 'MISSING_AUDIO_FILE',
-        message:
-          locale === 'en-US'
-            ? 'Audio file is required'
-            : '缺少有效的音频文件',
+        error: 'Audio file is required.',
+        code: 'MISSING_AUDIO_FILE',
       },
-      { status: 400 }
+      { status: 400, headers: baseHeaders }
     );
   }
 
-  if (fileEntry.size > MAX_AUDIO_BYTES) {
+  if (fileEntry.size > STT_MAX_AUDIO_BYTES) {
     return Response.json(
       {
         ok: false,
-        error: 'AUDIO_TOO_LARGE',
-        message:
-          locale === 'en-US'
-            ? 'Audio file exceeds the 2MB limit'
-            : '音频文件超过 2MB 限制',
+        error: 'Audio file exceeds the 512KB limit.',
+        code: 'AUDIO_TOO_LARGE',
       },
-      { status: 413 }
+      { status: 413, headers: baseHeaders }
     );
   }
 
-  if (!isValidHttpUrl(baseUrl)) {
+  if (fileEntry.size < STT_MIN_AUDIO_BYTES) {
     return Response.json(
       {
         ok: false,
-        error: 'STT_UNAVAILABLE',
-        message:
-          locale === 'en-US'
-            ? 'Invalid STT API base URL'
-            : 'STT 接口地址无效，请检查设置',
+        error:
+          'Audio payload is too short (minimum 9600 bytes / 300ms required).',
+        code: 'AUDIO_TOO_SHORT',
       },
-      { status: 200 }
+      { status: 400, headers: baseHeaders }
     );
   }
 
-  const upstreamForm = new FormData();
   const fileName =
-    fileEntry instanceof File && fileEntry.name ? fileEntry.name : 'audio.wav';
-  upstreamForm.append('file', fileEntry, fileName);
-  upstreamForm.append('model', model);
+    fileEntry instanceof File && fileEntry.name
+      ? fileEntry.name
+      : 'utterance.wav';
+  const contentType = fileEntry.type || 'audio/wav';
+  const audioBytes = new Uint8Array(await fileEntry.arrayBuffer());
 
-  const startedAt = Date.now();
-  try {
-    const upstreamRes = await fetch(`${baseUrl}/audio/transcriptions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: upstreamForm,
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-    });
+  const result = await routeSttTranscription({
+    audioBytes,
+    fileName,
+    contentType,
+    locale,
+  });
 
-    const latencyMs = Math.max(0, Date.now() - startedAt);
-
-    if (!upstreamRes.ok) {
-      return Response.json(
-        {
-          ok: false,
-          error: 'STT_UNAVAILABLE',
-          message:
-            locale === 'en-US'
-              ? `STT upstream returned HTTP ${upstreamRes.status}`
-              : `语音识别服务暂时不可用（HTTP ${upstreamRes.status}）`,
-        },
-        { status: 200 }
-      );
-    }
-
-    const contentType = upstreamRes.headers.get('content-type') ?? '';
-    let rawText = '';
-
-    if (contentType.includes('application/json')) {
-      const payload = (await upstreamRes.json()) as { text?: unknown };
-      rawText = typeof payload?.text === 'string' ? payload.text : '';
-    } else {
-      const bodyText = await upstreamRes.text();
-      try {
-        const parsed = JSON.parse(bodyText) as { text?: unknown };
-        rawText = typeof parsed?.text === 'string' ? parsed.text : bodyText;
-      } catch {
-        rawText = bodyText;
-      }
-    }
-
-    const text = stripSenseVoiceTags(rawText);
-    return Response.json(
-      {
-        ok: true,
-        text,
-        latencyMs,
-      },
-      { status: 200 }
-    );
-  } catch (err) {
-    const isTimeout =
-      err instanceof Error &&
-      (err.name === 'TimeoutError' || err.name === 'AbortError');
+  if (!result.ok) {
     return Response.json(
       {
         ok: false,
-        error: 'STT_UNAVAILABLE',
-        message: isTimeout
-          ? locale === 'en-US'
-            ? 'STT request timed out'
-            : '语音识别请求超时，请稍后再试'
-          : locale === 'en-US'
-            ? 'STT service is currently unavailable'
-            : '语音识别服务连接失败，可切换文本模拟',
+        error: result.error,
+        code: result.code,
+        fallbackRecommended: result.fallbackRecommended,
       },
-      { status: 200 }
+      { status: 503, headers: baseHeaders }
     );
   }
+
+  return Response.json(
+    {
+      ok: true,
+      text: result.text,
+      provider: result.provider,
+      latencyMs: result.latencyMs,
+      durationSecEstimate: result.durationSecEstimate,
+    },
+    { status: 200, headers: baseHeaders }
+  );
 }

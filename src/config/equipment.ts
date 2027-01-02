@@ -7,6 +7,11 @@ import type {
   GearSlot,
   GearStats,
 } from '@/game/core/types';
+import type { LocaleId } from '@/locales/types';
+
+export interface LocalizedGearAffix extends GearAffix {
+  readonly labelEn: string;
+}
 
 export interface GearRarityMeta {
   readonly id: GearRarity;
@@ -371,11 +376,50 @@ const SLOT_AFFIX_POOLS: Readonly<Record<GearSlot, readonly GearAffix['id'][]>> =
   ],
 };
 
+function formatGearAffixEn(id: GearAffix['id'], value: number): string {
+  switch (id) {
+    case 'graze_counter':
+      return `Graze Counter: Fires a ${value}-DMG homing bolt on Graze`;
+    case 'graze_heal':
+      return `Graze Mend: Restores ${value} HP on every Graze`;
+    case 'crit_chain':
+      return `Crit Lightning: ${Math.round(value * 100)}% chance to arc chain lightning on Crit`;
+    case 'thorns_wave':
+      return `Thorn Shockwave: Releases a ${value}-DMG knockback pulse when hit`;
+    case 'speech_shield_bonus':
+      return `Mic Bastion: +${Math.round(value * 100)}% extra Mic Shield DR while speaking`;
+    case 'fever_extend':
+      return `Fever Burn: Flow Fever duration +${value}s`;
+    case 'wave_shield':
+      return `Wave Barrier: Gain ${value} temp shield at wave start`;
+    case 'magnet_boost':
+      return `Magnet Vortex: Coin & dew pickup radius +${Math.round(value * 100)}%`;
+    case 'break_dmg_bonus':
+      return `Guard Shatter: +${Math.round(value * 100)}% bonus Guard Break damage`;
+    case 'invuln_extend':
+      return `Shadow Ward: Post-hit invulnerability +${value}s`;
+  }
+}
+
+/**
+ * Returns the localized label for any GearAffix (supports both LocalizedGearAffix and legacy GearAffix).
+ */
+export function getGearAffixLabel(
+  affix: GearAffix | LocalizedGearAffix,
+  locale: LocaleId
+): string {
+  if (locale === 'zh-CN') return affix.labelZh;
+  if ('labelEn' in affix && typeof affix.labelEn === 'string' && affix.labelEn) {
+    return affix.labelEn;
+  }
+  return formatGearAffixEn(affix.id, affix.value);
+}
+
 function buildAffix(
   id: GearAffix['id'],
   rarityMult: number,
   itemLevel: number
-): GearAffix {
+): LocalizedGearAffix {
   const lvScale = 1 + (itemLevel - 1) * 0.08;
   switch (id) {
     case 'graze_counter': {
@@ -384,6 +428,7 @@ function buildAffix(
         id,
         value,
         labelZh: `擦弹反击：擦弹自动发射 ${value} 伤害追踪箭`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'graze_heal': {
@@ -392,6 +437,7 @@ function buildAffix(
         id,
         value,
         labelZh: `擦弹回春：每次擦弹回复 ${value} 点生命`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'crit_chain': {
@@ -400,6 +446,7 @@ function buildAffix(
         id,
         value,
         labelZh: `暴击连雷：暴击时 ${Math.round(value * 100)}% 触发连锁雷击`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'thorns_wave': {
@@ -408,6 +455,7 @@ function buildAffix(
         id,
         value,
         labelZh: `荆棘震波：受击释放 ${value} 伤害击退波`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'speech_shield_bonus': {
@@ -416,6 +464,7 @@ function buildAffix(
         id,
         value,
         labelZh: `言灵壁垒：说话期间减伤额外 +${Math.round(value * 100)}%`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'fever_extend': {
@@ -424,6 +473,7 @@ function buildAffix(
         id,
         value,
         labelZh: `沸腾延烧：语流沸腾持续时间 +${value}秒`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'wave_shield': {
@@ -432,6 +482,7 @@ function buildAffix(
         id,
         value,
         labelZh: `开波护盾：每波开始获得 ${value} 点临时护盾`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'magnet_boost': {
@@ -440,6 +491,7 @@ function buildAffix(
         id,
         value,
         labelZh: `磁力漩涡：金币与露珠吸附范围 +${Math.round(value * 100)}%`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'break_dmg_bonus': {
@@ -448,6 +500,7 @@ function buildAffix(
         id,
         value,
         labelZh: `破防重创：反驳破防伤害额外 +${Math.round(value * 100)}%`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
     case 'invuln_extend': {
@@ -456,6 +509,7 @@ function buildAffix(
         id,
         value,
         labelZh: `残影庇护：受击无敌时间 +${value}秒`,
+        labelEn: formatGearAffixEn(id, value),
       };
     }
   }

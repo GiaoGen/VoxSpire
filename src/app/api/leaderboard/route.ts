@@ -5,18 +5,26 @@ import {
   ENDLESS_BOARD_KEY,
   LEADERBOARD_LIMITS,
   MAX_LEADERBOARD_ENTRIES,
+  buildLeaderboardMetadataJson,
   isValidBoardKey,
   sanitizeLeaderboardDetail,
   sanitizePlayerName,
   sanitizeTopQuote,
   utf8ByteLength,
 } from '@/config/leaderboard';
-import type { LeaderboardEntry } from '@/game/core/types';
-import { getLeaderboardRepository } from '@/server/leaderboardRepo';
+import type { PlanTierId } from '@/config/plans';
+import {
+  getLeaderboardRepository,
+  isRunIdConsumed,
+  markRunIdConsumed,
+  type CloudLeaderboardEntry,
+} from '@/server/leaderboardRepo';
+import { verifyRunToken } from '@/server/runToken';
 
 const WINDOW_MS = 60_000;
 const GET_LIMIT_PER_MIN = 60;
 const POST_LIMIT_PER_MIN = 20;
+const MAX_SETTLEMENT_BONUS = 1500;
 
 const getRateMap = new Map<string, number[]>();
 const postRateMap = new Map<string, number[]>();
@@ -87,6 +95,9 @@ const SubmitLeaderboardSchema = z.object({
   seedWord: z.string().max(64).optional(),
   adhdMaxDrift: z.number().min(0).max(100).optional(),
   adhdDomainsCount: z.number().min(0).max(50).optional(),
+  // V2.0 anti-cheat & localization fields
+  runToken: z.string().trim().max(2048).optional(),
+  locale: z.enum(['en-US', 'zh-CN']).optional(),
   createdAt: z.string().trim().min(8).max(64).optional(),
 });
 
@@ -174,6 +185,24 @@ export async function POST(req: Request) {
     );
   }
 
+  // Layer 4 pre-check: reject oversized raw metadata object if caller manually injects one
+  if (
+    body &&
+    typeof body === 'object' &&
+    'metadata' in body &&
+    (body as Record<string, unknown>).metadata != null
+  ) {
+    const rawMetaBytes = utf8ByteLength(
+      JSON.stringify((body as Record<string, unknown>).metadata)
+    );
+    if (rawMetaBytes > LEADERBOARD_LIMITS.MAX_METADATA_BYTES) {
+      return NextResponse.json(
+        { ok: false, error: 'METADATA_TOO_LARGE' },
+        { status: 400 }
+      );
+    }
+  }
+
   const parsed = SubmitLeaderboardSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -183,6 +212,80 @@ export async function POST(req: Request) {
   }
 
   const data = parsed.data;
+
+  // === Anti-Cheat Layer 1: RunToken HMAC verification & Anti-Replay ===
+  const enforceRunToken = process.env.ENFORCE_RUN_TOKEN === 'true';
+  let verified = false;
+  let verifiedRunId: string | null = null;
+  let verifiedUserId: string | null = null;
+  let badgeTier: PlanTierId = 'guest';
+
+  if (data.runToken || enforceRunToken) {
+    if (!data.runToken) {
+      return NextResponse.json(
+        { ok: false, error: 'RUN_TOKEN_REQUIRED' },
+        { status: 403 }
+      );
+    }
+    const tokenRes = verifyRunToken(data.runToken);
+    if (!tokenRes.valid) {
+      return NextResponse.json(
+        { ok: false, error: 'INVALID_RUN_TOKEN', reason: tokenRes.reason },
+        { status: 403 }
+      );
+    }
+    if (
+      tokenRes.payload.boardKey &&
+      tokenRes.payload.boardKey !== data.boardKey
+    ) {
+      return NextResponse.json(
+        { ok: false, error: 'RUN_TOKEN_BOARD_MISMATCH' },
+        { status: 403 }
+      );
+    }
+    if (isRunIdConsumed(tokenRes.payload.runId)) {
+      return NextResponse.json(
+        { ok: false, error: 'DUPLICATE_RUN_SUBMISSION' },
+        { status: 409 }
+      );
+    }
+    verified = true;
+    verifiedRunId = tokenRes.payload.runId;
+    badgeTier = tokenRes.payload.tier;
+    if (tokenRes.payload.subjectKey.startsWith('user:')) {
+      verifiedUserId = tokenRes.payload.subjectKey.slice('user:'.length);
+    }
+  }
+
+  // === Anti-Cheat Layer 2: Settlement Bonus Cap & Exact Score Arithmetic ===
+  if (data.settlementBonus > MAX_SETTLEMENT_BONUS) {
+    return NextResponse.json(
+      { ok: false, error: 'INVALID_SETTLEMENT_BONUS' },
+      { status: 400 }
+    );
+  }
+  if (data.finalScore !== data.realtimeScore + data.settlementBonus) {
+    return NextResponse.json(
+      { ok: false, error: 'SCORE_ARITHMETIC_MISMATCH' },
+      { status: 400 }
+    );
+  }
+
+  // === Anti-Cheat Layer 3: Plausible Duration & Score Velocity ===
+  if (data.finalScore > 0 && data.durationSec < 5) {
+    return NextResponse.json(
+      { ok: false, error: 'IMPLAUSIBLE_DURATION' },
+      { status: 400 }
+    );
+  }
+  const maxPlausibleRealtimeScore = Math.max(2500, data.durationSec * 120);
+  if (data.realtimeScore > maxPlausibleRealtimeScore) {
+    return NextResponse.json(
+      { ok: false, error: 'IMPLAUSIBLE_SCORE_VELOCITY' },
+      { status: 400 }
+    );
+  }
+
   const detail = sanitizeLeaderboardDetail(
     {
       highlights: data.highlights,
@@ -196,11 +299,11 @@ export async function POST(req: Request) {
     data.boardKey
   );
 
-  const entry: LeaderboardEntry = {
+  const entry: CloudLeaderboardEntry = {
     id: data.id,
     boardKey: data.boardKey,
     guestId: data.guestId,
-    userId: null, // Guest mode; auth claim binds userId once Auth lands
+    userId: verifiedUserId,
     playerName: sanitizePlayerName(data.playerName),
     heroId: data.heroId,
     finalWeaponId: data.finalWeaponId,
@@ -214,8 +317,25 @@ export async function POST(req: Request) {
     durationSec: data.durationSec,
     topQuote: sanitizeTopQuote(data.topQuote),
     ...detail,
+    runId: verifiedRunId,
+    verified,
+    locale: data.locale ?? 'en-US',
+    badgeTier,
     createdAt: data.createdAt || new Date().toISOString(),
   };
+
+  // === Anti-Cheat Layer 4: Bounded Metadata <= 1024 bytes ===
+  const metaJson = buildLeaderboardMetadataJson(entry);
+  if (utf8ByteLength(JSON.stringify(metaJson)) > LEADERBOARD_LIMITS.MAX_METADATA_BYTES) {
+    return NextResponse.json(
+      { ok: false, error: 'METADATA_TOO_LARGE' },
+      { status: 400 }
+    );
+  }
+
+  if (verifiedRunId) {
+    markRunIdConsumed(verifiedRunId);
+  }
 
   const repo = getLeaderboardRepository();
   try {

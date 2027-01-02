@@ -90,6 +90,7 @@ export interface GearAffix {
     | 'break_dmg_bonus'
     | 'invuln_extend';
   readonly labelZh: string;
+  readonly labelEn?: string;
   readonly value: number;
 }
 
@@ -253,7 +254,9 @@ export interface ChestLootItem {
   nameZh: string;
   nameEn: string;
   tagZh: string;
+  tagEn: string;
   descZh: string;
+  descEn: string;
   iconPath: string;
   accentHex: string;
   weaponId?: WeaponId;

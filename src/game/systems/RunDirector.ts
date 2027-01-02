@@ -3,7 +3,7 @@ import {
   getDifficultyPreset,
   TOPIC_TOTAL_WAVES,
 } from '@/config/difficulty';
-import { getLayerConfigForFloor } from '@/config/layers';
+import { getLayerConfigForFloor, getLayerName } from '@/config/layers';
 import {
   computeEndlessScaling,
   ENDLESS_BOSS_SCORE_INTERVAL,
@@ -24,6 +24,7 @@ import type {
   PortraitTransitionSnapshot,
   RunPhase,
 } from '@/game/core/types';
+import { pickL } from '@/locales/i18n';
 import type { LocaleCode } from '@/locales/types';
 
 export interface RunDirectorStartOpts {
@@ -57,20 +58,6 @@ export interface RunDirectorTickResult {
 }
 
 export type TimeUpAction = 'settle' | 'extend_2m' | 'unlimited';
-
-const ZH_ORDINALS = [
-  '',
-  '一',
-  '二',
-  '三',
-  '四',
-  '五',
-  '六',
-  '七',
-  '八',
-  '九',
-  '十',
-] as const;
 
 const FLOOR_THEME_COLORS: Readonly<Record<number, string>> = {
   1: '#1E3A2A',
@@ -586,7 +573,10 @@ export class RunDirector {
     return this.finishPortraitTransition('PORTRAIT_TRANSITION');
   }
 
-  getPortraitTransitionSnapshot(heroLevel = 1): PortraitTransitionSnapshot | null {
+  getPortraitTransitionSnapshot(
+    heroLevel = 1,
+    locale: LocaleCode = 'en-US'
+  ): PortraitTransitionSnapshot | null {
     if (this._phase !== 'PORTRAIT_TRANSITION') return null;
     const toFloor = Math.min(4, this._floor + 1);
     const nextLayer = getLayerConfigForFloor(toFloor);
@@ -595,7 +585,7 @@ export class RunDirector {
       fromFloor: this._floor,
       toFloor,
       nextLayerId: nextLayer.id,
-      nextLayerName: nextLayer.name,
+      nextLayerName: getLayerName(nextLayer, locale),
       themeHex: FLOOR_THEME_COLORS[toFloor] ?? '#2C5234',
       quoteIndex: this.portraitQuoteIndex,
       elapsedSec: this.phaseElapsedSec,
@@ -827,9 +817,9 @@ export class RunDirector {
         /[\s,.;:!?，。！？、~～"'“”‘’()（）]/g,
         ''
       );
-      if (compact === '一' || compact === '1') return 'settle';
-      if (compact === '二' || compact === '2') return 'extend_2m';
-      if (compact === '三' || compact === '3') return 'unlimited';
+      if (/^(?:一|1)$/.test(compact)) return 'settle';
+      if (/^(?:二|2)$/.test(compact)) return 'extend_2m';
+      if (/^(?:三|3)$/.test(compact)) return 'unlimited';
       return null;
     };
 
@@ -917,10 +907,23 @@ export class RunDirector {
     };
   }
 
-  getLayerTitle(floor: number, layerName: string): string {
+  getLayerTitle(
+    floor: number,
+    layerName: string,
+    locale: LocaleCode = 'en-US'
+  ): string {
     const f = Math.max(1, Math.floor(floor));
-    const ordinal = f <= 10 ? ZH_ORDINALS[f] : String(f);
+    const zhOrdinals = pickL(
+      locale,
+      '',
+      '一二三四五六七八九十'
+    );
+    const ordinal = f <= 10 && zhOrdinals ? zhOrdinals[f - 1] : String(f);
     const cleanedName = layerName.replace(/^L\d+\+?\s*·\s*/i, '').trim();
-    return cleanedName ? `第${ordinal}层 · ${cleanedName}` : `第${ordinal}层`;
+    return pickL(
+      locale,
+      cleanedName ? `Floor ${f} · ${cleanedName}` : `Floor ${f}`,
+      cleanedName ? `第${ordinal}层 · ${cleanedName}` : `第${ordinal}层`
+    );
   }
 }
